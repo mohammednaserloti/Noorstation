@@ -1,0 +1,8 @@
+{
+  "name": "Remix محطة النور لعزل النفط والغاز 3D",
+  "description": "تطبيق تدريب وشرح تفاعلي ثلاثي الأبعاد لمحطة النور لعزل النفط والغاز - تصميم وتنفيذ المهندس محمد الخفاجي",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

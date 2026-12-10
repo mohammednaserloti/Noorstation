@@ -1,0 +1,249 @@
+import React from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Droplets,
+  Flame,
+  PowerOff,
+  Square,
+  Wind,
+  X,
+} from 'lucide-react';
+import { ActiveFaultScenario, SimulationState } from '../scene/types';
+
+interface FaultSimulationModalProps {
+  isOpen: boolean;
+  inspectorOpen?: boolean;
+  sim: SimulationState;
+  onClosePicker: () => void;
+  onLaunchFault: (scenario: Exclude<ActiveFaultScenario, 'none'>) => void;
+  onStopSimulation: () => void;
+  onFocusFault: (scenario: Exclude<ActiveFaultScenario, 'none'>) => void;
+}
+
+const FAULT_SCENARIOS: {
+  id: Exclude<ActiveFaultScenario, 'none'>;
+  titleAr: string;
+  titleEn: string;
+  effectAr: string;
+  hintAr: string;
+  icon: React.ReactNode;
+}[] = [
+  {
+    id: 'carry_over',
+    titleAr: 'هروب النفط مع الغاز (Carry Over)',
+    titleEn: 'Carry Over Fault',
+    effectAr:
+      'يرتفع مستوى النفط في العازلة S1 فوق 50/60 وتنتقل قطرات النفط من أعلى العازلة عبر خط الغاز إلى السكربر.',
+    hintAr:
+      'للمعالجة: اضغط على صمام نفط S1 أو العازلة S1 ← تبويب «تحكم»، افتح صمامات العزل / Bypass وأعد الفتح التلقائي.',
+    icon: <Droplets className="h-5 w-5 text-emerald-400" />,
+  },
+  {
+    id: 'gas_blow_by',
+    titleAr: 'هروب الغاز مع النفط (Gas Blow-by)',
+    titleEn: 'Gas Blow-by Fault',
+    effectAr:
+      'يهبط مستوى السائل في S1 قرب الصفر (< 6/60) فتندفع فقاعات الغاز من أسفل العازلة عبر أنبوب النفط نحو S2.',
+    hintAr:
+      'للمعالجة: اضغط على صمام نفط S1 أو العازلة S1 ← تبويب «تحكم»، أغلق الـ Bypass وأرجع صمام السيطرة للوضع التلقائي (AUTO).',
+    icon: <Flame className="h-5 w-5 text-amber-400" />,
+  },
+  {
+    id: 'air_loss',
+    titleAr: 'فقدان هواء السيطرة (Instrument Air Loss)',
+    titleEn: 'Control Air Failure',
+    effectAr:
+      'انقطاع الكهرباء وهبوط ضغط خزان الهواء إلى الصفر؛ فتُغلق صمامات النفط وغاز المضخات (ATO) وتنفتح صمامات الغاز (ATC).',
+    hintAr:
+      'للمعالجة: توجه إلى الضاغطات / بناية الكهرباء ← تبويب «تحكم»، شغّل ضاغطة الديزل أو أعد الكهرباء وافتح صمام الهواء.',
+    icon: <Wind className="h-5 w-5 text-red-400" />,
+  },
+];
+
+export const FaultSimulationModal: React.FC<FaultSimulationModalProps> = ({
+  isOpen,
+  inspectorOpen = false,
+  sim,
+  onClosePicker,
+  onLaunchFault,
+  onStopSimulation,
+  onFocusFault,
+}) => {
+  // 1. Resolution Report Dialog when user successfully fixed the fault from 3D elements
+  if (sim.faultResolvedReport) {
+    const rep = sim.faultResolvedReport;
+    return (
+      <div className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-stone-950/75 p-4">
+        <div className="w-full max-w-md rounded-2xl border border-emerald-600/80 bg-stone-900 p-5 shadow-2xl space-y-3.5">
+          <div className="flex items-center gap-2.5 text-emerald-400">
+            <CheckCircle2 className="h-6 w-6 shrink-0" />
+            <h2 className="text-base sm:text-lg font-bold text-stone-50">
+              {rep.resultTitleAr}
+            </h2>
+          </div>
+
+          <div className="rounded-xl border border-stone-800 bg-stone-950/70 p-3 space-y-2 text-xs sm:text-sm">
+            <div>
+              <span className="font-bold text-amber-300">سبب المشكلة: </span>
+              <span className="text-stone-200 leading-relaxed">{rep.causeAr}</span>
+            </div>
+            <div className="border-t border-stone-800 pt-2">
+              <span className="font-bold text-emerald-300">الإجراء التصحيحي المتخذ: </span>
+              <span className="text-stone-200 leading-relaxed">{rep.fixSummaryAr}</span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2 pt-1">
+            <button
+              type="button"
+              onClick={onStopSimulation}
+              className="flex-1 min-h-[44px] rounded-xl bg-emerald-500 px-4 py-2 text-xs sm:text-sm font-bold text-stone-950 hover:bg-emerald-400 cursor-pointer"
+            >
+              إيقاف المحاكاة والعودة للوضع الطبيعي
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // 2. Active Fault Non-Blocking Floating Banner (while trainee solves it from 3D elements)
+  // On desktop/landscape tablets (md:+), dock left opposite EquipmentInspector (right-aligned).
+  // On mobile/portrait (<md) when an equipment inspector is open, collapse into a slim 1-row top strip above the inspector.
+  if (sim.activeFault !== 'none' && !isOpen) {
+    const activeMeta = FAULT_SCENARIOS.find((f) => f.id === sim.activeFault);
+    if (!activeMeta) return null;
+
+    return (
+      <div
+        className={`pointer-events-auto absolute z-20 rounded-2xl border border-red-600/80 bg-stone-900/96 shadow-2xl transition-all ${
+          inspectorOpen
+            ? 'top-[58px] inset-x-2.5 px-2.5 py-1.5 md:top-[68px] md:left-4 md:right-auto md:w-[325px] lg:w-[370px] md:p-3'
+            : 'top-16 md:top-[68px] left-1/2 -translate-x-1/2 md:translate-x-0 md:left-4 w-[calc(100%-1.25rem)] max-w-xl md:w-[370px] p-3'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0 text-xs sm:text-sm font-bold text-red-300">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-red-400" />
+            <span className="shrink-0">{activeMeta.icon}</span>
+            <span className="truncate">عطل نشط: {activeMeta.titleAr}</span>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => onFocusFault(activeMeta.id)}
+              className="rounded-lg border border-stone-700 bg-stone-800 px-2 py-1 text-[11px] font-bold text-amber-300 hover:bg-stone-700 cursor-pointer"
+              title="توجيه الكاميرا للعطل"
+            >
+              <span className={inspectorOpen ? 'md:inline hidden' : ''}>توجيه الكاميرا للعطل</span>
+              {inspectorOpen && <span className="md:hidden">الكاميرا</span>}
+            </button>
+            <button
+              type="button"
+              onClick={onStopSimulation}
+              className="flex items-center gap-1 rounded-lg bg-red-600 px-2 py-1 text-[11px] font-bold text-stone-50 hover:bg-red-500 cursor-pointer"
+            >
+              <Square className="h-3 w-3 fill-current" />
+              <span>إيقاف</span>
+            </button>
+          </div>
+        </div>
+        <p
+          className={`mt-1.5 text-[11px] sm:text-xs text-stone-300 leading-relaxed ${
+            inspectorOpen ? 'hidden md:block' : ''
+          }`}
+        >
+          {activeMeta.hintAr}
+        </p>
+      </div>
+    );
+  }
+
+  if (!isOpen) return null;
+
+  // 3. Fault Scenario Picker Modal
+  return (
+    <div className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-stone-950/75 p-3 sm:p-4">
+      <div className="w-full max-w-xl rounded-2xl border border-stone-700 bg-stone-900 shadow-2xl overflow-hidden flex flex-col max-h-[88vh]">
+        <div className="flex items-center justify-between border-b border-stone-800 px-4 py-3">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-5 w-5 text-amber-400" />
+            <div>
+              <h2 className="text-sm sm:text-base font-bold text-stone-50">
+                المحاكاة والأعطال التشغيلية
+              </h2>
+              <p className="text-[11px] text-stone-400">
+                اختر عطلاً لتوجيه الكاميرا ورؤية تأثيره ثم معالجته من المعدات
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClosePicker}
+            className="rounded-lg p-1.5 text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer"
+            aria-label="إغلاق"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+          {FAULT_SCENARIOS.map((sc) => {
+            const isRunningThis = sim.activeFault === sc.id;
+            return (
+              <div
+                key={sc.id}
+                className={`rounded-xl border p-3.5 transition-colors ${
+                  isRunningThis
+                    ? 'border-red-500/80 bg-red-950/30'
+                    : 'border-stone-800 bg-stone-950/70'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    <div className="mt-0.5 shrink-0">{sc.icon}</div>
+                    <div>
+                      <h3 className="text-xs sm:text-sm font-bold text-stone-100">
+                        {sc.titleAr}
+                      </h3>
+                      <p className="mt-1 text-xs text-stone-300 leading-relaxed">
+                        {sc.effectAr}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-3 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onLaunchFault(sc.id)}
+                    className="min-h-[40px] rounded-xl bg-amber-500 px-4 py-1.5 text-xs font-bold text-stone-950 hover:bg-amber-400 cursor-pointer"
+                  >
+                    تشغيل المحاكاة والتوجه للعطل
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {sim.activeFault !== 'none' && (
+          <div className="border-t border-stone-800 bg-stone-950/80 p-3 flex justify-between items-center">
+            <span className="text-xs text-red-300 font-bold">يوجد عطل قيد المحاكاة حالياً</span>
+            <button
+              type="button"
+              onClick={onStopSimulation}
+              className="flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-stone-50 hover:bg-red-500 cursor-pointer"
+            >
+              <PowerOff className="h-4 w-4" />
+              <span>إيقاف المحاكاة</span>
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
