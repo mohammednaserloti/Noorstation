@@ -133,6 +133,7 @@ export class StationSceneEngine {
   private lastHoverCheck = 0;
   private selectionEnabled = true;
   private stationEntered = false;
+  private appBackgrounded = false;
 
   private audio = new StationAudioEngine();
   private faultBeaconGroup: THREE.Group;
@@ -580,8 +581,36 @@ export class StationSceneEngine {
     this.callbacks.onContextLost?.(false);
   };
 
+  private onAppPause = (): void => {
+    this.appBackgrounded = true;
+    this.activeAction = null;
+    this.audio.setAppPaused(true);
+  };
+
+  private onAppResume = (): void => {
+    if (document.hidden) return;
+    this.appBackgrounded = false;
+    this.audio.setAppPaused(false);
+    this.clock.getDelta();
+  };
+
+  private onVisibilityChange = (): void => {
+    if (document.hidden) {
+      this.onAppPause();
+    } else {
+      this.onAppResume();
+    }
+  };
+
   private bindEvents(): void {
     window.addEventListener('resize', this.onResize);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
+    window.addEventListener('pagehide', this.onAppPause);
+    window.addEventListener('blur', this.onAppPause);
+    document.addEventListener('pause', this.onAppPause);
+    window.addEventListener('pageshow', this.onAppResume);
+    window.addEventListener('focus', this.onAppResume);
+    document.addEventListener('resume', this.onAppResume);
     const canvas = this.renderer.domElement;
     canvas.addEventListener('pointerdown', this.onPointerDown);
     canvas.addEventListener('pointerup', this.onPointerUp);
@@ -840,6 +869,15 @@ export class StationSceneEngine {
   private startLoop(): void {
     const tick = () => {
       if (this.disposed) return;
+      if (this.appBackgrounded || document.hidden) {
+        this.audio.setAppPaused(true);
+        if (this.isSoftwareGl) {
+          this.frameId = window.setTimeout(tick, 250);
+        } else {
+          this.frameId = requestAnimationFrame(tick);
+        }
+        return;
+      }
       const delta = Math.min(0.1, this.clock.getDelta());
       const elapsed = this.clock.elapsedTime;
 
@@ -945,6 +983,13 @@ export class StationSceneEngine {
     this.highlightEquipment(null);
 
     window.removeEventListener('resize', this.onResize);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    window.removeEventListener('pagehide', this.onAppPause);
+    window.removeEventListener('blur', this.onAppPause);
+    document.removeEventListener('pause', this.onAppPause);
+    window.removeEventListener('pageshow', this.onAppResume);
+    window.removeEventListener('focus', this.onAppResume);
+    document.removeEventListener('resume', this.onAppResume);
     const canvas = this.renderer.domElement;
     canvas.removeEventListener('pointerdown', this.onPointerDown);
     canvas.removeEventListener('pointerup', this.onPointerUp);

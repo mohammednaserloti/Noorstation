@@ -18,6 +18,7 @@ import {
   Gamepad2,
   Hand,
   Home,
+  Loader2,
   LogIn,
   Moon,
   MousePointerClick,
@@ -30,6 +31,8 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import appIconImg from './assets/images/station_app_icon_1796948623635.jpg';
+import splashBgImg from './assets/images/station_splash_bg_1796948624071.jpg';
 import {
   CAMERA_PRESETS,
   CameraButtonAction,
@@ -75,11 +78,14 @@ export default function App() {
   );
   const [selectedEquipmentId, setSelectedEquipmentId] = useState<string | null>(null);
   const [contextLost, setContextLost] = useState(false);
+  const [bootProgress, setBootProgress] = useState(12);
+  const [bootReady, setBootReady] = useState(false);
 
   useEffect(() => {
     const el = mountRef.current;
     if (!el) return;
 
+    setBootProgress(38);
     const engine = new StationSceneEngine(el, {
       onFocusTag: (tag) => setFocusedTag(tag),
       onSelectEquipment: (id) => {
@@ -93,8 +99,14 @@ export default function App() {
       onContextLost: (lost) => setContextLost(lost),
     });
     engineRef.current = engine;
+    setBootProgress(78);
+
+    const t1 = window.setTimeout(() => setBootProgress(100), 360);
+    const t2 = window.setTimeout(() => setBootReady(true), 880);
 
     return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
       engine.dispose();
       engineRef.current = null;
     };
@@ -232,7 +244,7 @@ export default function App() {
       <div
         ref={mountRef}
         className="absolute inset-0 w-full h-full"
-        aria-label="منظور ثلاثي الأبعاد لمحطة النور لعزل الغاز"
+        aria-label="منظور ثلاثي الأبعاد لمحاكاة محطة عزل غاز نور"
       />
 
       {/* WebGL Context Lost Fallback */}
@@ -249,13 +261,74 @@ export default function App() {
         </div>
       )}
 
-      {/* Clean Entry Screen: Title + 3 Uniform Transparent Buttons */}
-      {!entered && (
+      {/* Opening Splash & Loading Screen */}
+      {!bootReady && (
+        <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-stone-950 p-6">
+          <img
+            src={splashBgImg}
+            alt="محاكاة محطة عزل غاز نور"
+            referrerPolicy="no-referrer"
+            className="absolute inset-0 h-full w-full object-cover opacity-50"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-stone-950 via-stone-950/70 to-stone-950/60" />
+
+          <div className="relative z-10 flex w-full max-w-xs flex-col items-center text-center space-y-5">
+            <img
+              src={appIconImg}
+              alt="أيقونة محاكاة محطة عزل غاز نور"
+              referrerPolicy="no-referrer"
+              className="h-24 w-24 rounded-3xl border border-amber-400/50 object-cover shadow-2xl"
+            />
+            <div className="space-y-1">
+              <h1 className="text-2xl font-bold text-stone-50 drop-shadow">
+                محاكاة محطة عزل غاز نور
+              </h1>
+              <p className="text-xs text-stone-300">
+                جاري تحميل المحطة ثلاثية الأبعاد...
+              </p>
+            </div>
+
+            <div className="w-full space-y-2">
+              <div className="h-2 w-full overflow-hidden rounded-full bg-stone-800/90 border border-stone-700/70">
+                <div
+                  className="h-full rounded-full bg-amber-400 transition-all duration-300"
+                  style={{ width: `${bootProgress}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-center gap-2 text-xs font-mono-num text-amber-300">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>{bootProgress}%</span>
+              </div>
+            </div>
+          </div>
+
+          <footer className="pointer-events-none absolute bottom-4 inset-x-0 z-10 text-center text-[11px] text-stone-400/70 select-none">
+            تصميم وتنفيذ المهندس محمد الخفاجي
+          </footer>
+        </div>
+      )}
+
+      {/* Clean Entry Screen: Splash Artwork + App Icon + Title + 3 Uniform Transparent Buttons */}
+      {bootReady && !entered && (
         <div className="absolute inset-0 z-40 flex items-center justify-center bg-stone-950/60 p-5">
-          <div className="w-full max-w-md rounded-2xl border border-stone-300/25 bg-stone-950/45 p-7 text-center shadow-2xl space-y-6">
-            <h1 className="text-2xl sm:text-3xl font-bold text-stone-50 leading-snug drop-shadow">
-              محطة النور لعزل الغاز
-            </h1>
+          <img
+            src={splashBgImg}
+            alt="منظر محاكاة محطة عزل غاز نور"
+            referrerPolicy="no-referrer"
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-35"
+          />
+          <div className="relative z-10 w-full max-w-md rounded-2xl border border-stone-300/25 bg-stone-950/55 p-7 text-center shadow-2xl space-y-5">
+            <div className="flex flex-col items-center gap-3">
+              <img
+                src={appIconImg}
+                alt="شعار محاكاة محطة عزل غاز نور"
+                referrerPolicy="no-referrer"
+                className="h-16 w-16 rounded-2xl border border-amber-400/40 object-cover shadow-lg"
+              />
+              <h1 className="text-2xl sm:text-3xl font-bold text-stone-50 leading-snug drop-shadow">
+                محاكاة محطة عزل غاز نور
+              </h1>
+            </div>
 
             <div className="flex flex-col gap-2.5">
               <button
@@ -363,7 +436,7 @@ export default function App() {
                 <Home className="h-4 w-4" />
               </button>
               <span className="text-xs sm:text-base font-bold text-stone-50 whitespace-nowrap">
-                محطة النور لعزل الغاز
+                محاكاة محطة عزل غاز نور
               </span>
               {focusedTag && (
                 <>

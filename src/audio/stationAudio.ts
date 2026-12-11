@@ -27,7 +27,34 @@ export class StationAudioEngine {
   private initializedNodes = false;
   private lastAlarmTime = -10;
   private muted = false;
+  private appPaused = false;
   private disposed = false;
+
+  public setAppPaused(paused: boolean): void {
+    this.appPaused = paused;
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (paused) {
+      this.masterGain?.gain.cancelScheduledValues(now);
+      this.masterGain?.gain.setValueAtTime(0, now);
+      this.compGain?.gain.setValueAtTime(0, now);
+      this.pumpGain?.gain.setValueAtTime(0, now);
+      this.flareGain?.gain.setValueAtTime(0, now);
+      this.flowGain?.gain.setValueAtTime(0, now);
+      this.elecGain?.gain.setValueAtTime(0, now);
+      if (this.ctx.state === 'running') {
+        void this.ctx.suspend().catch(() => {});
+      }
+    } else {
+      if (this.ctx.state === 'suspended') {
+        void this.ctx.resume().catch(() => {});
+      }
+      if (this.masterGain) {
+        this.masterGain.gain.cancelScheduledValues(now);
+        this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.72, now, 0.05);
+      }
+    }
+  }
 
   public unlock(): void {
     if (this.disposed || typeof window === 'undefined') return;
@@ -186,6 +213,7 @@ export class StationAudioEngine {
   }
 
   public playToggleSound(enabled: boolean): void {
+    if (this.appPaused) return;
     this.unlock();
     if (!this.ctx || !this.masterGain || this.muted) return;
     const now = this.ctx.currentTime;
@@ -206,6 +234,7 @@ export class StationAudioEngine {
   }
 
   public playClickSound(equipmentId: string): void {
+    if (this.appPaused) return;
     this.unlock();
     if (!this.ctx || !this.masterGain || this.muted) return;
     const ctx = this.ctx;
@@ -348,7 +377,7 @@ export class StationAudioEngine {
   }
 
   public playFaultWarningAlarm(): void {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    if (!this.ctx || !this.masterGain || this.muted || this.appPaused) return;
     const ctx = this.ctx;
     const now = ctx.currentTime;
 
@@ -405,12 +434,12 @@ export class StationAudioEngine {
     if (this.disposed || !this.ctx || !this.initializedNodes) return;
     const now = this.ctx.currentTime;
 
-    if (!entered || this.muted) {
-      this.compGain?.gain.setTargetAtTime(0, now, 0.12);
-      this.pumpGain?.gain.setTargetAtTime(0, now, 0.12);
-      this.flareGain?.gain.setTargetAtTime(0, now, 0.12);
-      this.flowGain?.gain.setTargetAtTime(0, now, 0.12);
-      this.elecGain?.gain.setTargetAtTime(0, now, 0.12);
+    if (!entered || this.muted || this.appPaused) {
+      this.compGain?.gain.setTargetAtTime(0, now, 0.08);
+      this.pumpGain?.gain.setTargetAtTime(0, now, 0.08);
+      this.flareGain?.gain.setTargetAtTime(0, now, 0.08);
+      this.flowGain?.gain.setTargetAtTime(0, now, 0.08);
+      this.elecGain?.gain.setTargetAtTime(0, now, 0.08);
       return;
     }
 
