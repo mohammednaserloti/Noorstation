@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
@@ -19,15 +19,25 @@ import { CalibrationCutawaySVG } from './CalibrationCutawaySVG';
 interface CalibrationPanelProps {
   initialModuleId?: CalibrationModuleId;
   contextNoteAr?: string;
+  singleModuleOnly?: boolean;
+  deviceHeaderAr?: string;
 }
 
 export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
   initialModuleId = 'wet_cal_2502',
   contextNoteAr,
+  singleModuleOnly = false,
+  deviceHeaderAr,
 }) => {
   const [subTab, setSubTab] = useState<'calibrate' | 'faults'>('calibrate');
   const [moduleId, setModuleId] = useState<CalibrationModuleId>(initialModuleId);
   const [stepIdx, setStepIdx] = useState(0);
+
+  useEffect(() => {
+    setModuleId(initialModuleId);
+    setStepIdx(0);
+    setStepFeedback(null);
+  }, [initialModuleId]);
 
   // Interactive bench tuning controls (started slightly off-cal so trainee tunes Zero & Span)
   const [inputPct, setInputPct] = useState(0);
@@ -48,12 +58,18 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
   const [selectedQuizAnswer, setSelectedQuizAnswer] = useState<Record<string, string>>({});
   const [faultScoreMap, setFaultScoreMap] = useState<Record<string, boolean>>({});
 
+  const visibleFaults = useMemo(() => {
+    if (!singleModuleOnly) return CALIBRATION_FAULTS;
+    const filtered = CALIBRATION_FAULTS.filter((f) => f.affectedDevice === moduleId);
+    return filtered.length > 0 ? filtered : CALIBRATION_FAULTS;
+  }, [singleModuleOnly, moduleId]);
+
   const mod = useMemo(
     () => CALIBRATION_MODULES.find((m) => m.id === moduleId) ?? CALIBRATION_MODULES[0],
     [moduleId],
   );
   const currentStep = mod.steps[stepIdx] ?? mod.steps[0];
-  const activeFaultSpec = CALIBRATION_FAULTS[activeFaultIdx] ?? CALIBRATION_FAULTS[0];
+  const activeFaultSpec = visibleFaults[activeFaultIdx] ?? visibleFaults[0];
   const simFault: CalibrationFaultId = subTab === 'faults' ? activeFaultSpec.id : 'none';
 
   const calOut = useMemo(
@@ -188,38 +204,45 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
 
       {subTab === 'calibrate' ? (
         <>
-          {/* Instrument Selector */}
-          <div className="grid grid-cols-2 gap-1.5">
-            {CALIBRATION_MODULES.map((m) => {
-              const active = m.id === moduleId;
-              const doneCount = m.steps.filter((s) => completedSteps[s.id]).length;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => selectModule(m.id)}
-                  className={`rounded-xl border p-2 text-right transition-colors cursor-pointer ${
-                    active
-                      ? 'border-amber-500 bg-amber-950/60 text-amber-100'
-                      : 'border-stone-700 bg-stone-800/70 text-stone-300 hover:bg-stone-800'
-                  }`}
-                >
-                  <div className="font-bold text-[11px] truncate">
-                    {m.id === 'wet_cal_2502'
-                      ? 'معايرة المستوى بالگاز (2502/2503)'
-                      : m.id === 'masoneilan_12813'
-                        ? 'Masoneilan 12813 (S3)'
-                        : m.id === 'pressure_4150k'
-                          ? 'مسيطر الغاز Fisher 4150K'
-                          : 'Fisher 3582 Positioner'}
-                  </div>
-                  <div className="mt-0.5 text-[10px] text-stone-400 font-mono-num">
-                    {doneCount}/{m.steps.length} خطوات
-                  </div>
-                </button>
-              );
-            })}
-          </div>
+          {singleModuleOnly ? (
+            deviceHeaderAr && (
+              <div className="rounded-xl border border-amber-500/70 bg-amber-950/50 px-3 py-2 text-right text-xs font-bold text-amber-200">
+                معايرة خاصة بـ: {deviceHeaderAr}
+              </div>
+            )
+          ) : (
+            <div className="grid grid-cols-2 gap-1.5">
+              {CALIBRATION_MODULES.map((m) => {
+                const active = m.id === moduleId;
+                const doneCount = m.steps.filter((s) => completedSteps[s.id]).length;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => selectModule(m.id)}
+                    className={`rounded-xl border p-2 text-right transition-colors cursor-pointer ${
+                      active
+                        ? 'border-amber-500 bg-amber-950/60 text-amber-100'
+                        : 'border-stone-700 bg-stone-800/70 text-stone-300 hover:bg-stone-800'
+                    }`}
+                  >
+                    <div className="font-bold text-[11px] truncate">
+                      {m.id === 'wet_cal_2502'
+                        ? 'معايرة المستوى بالگاز (2502/2503)'
+                        : m.id === 'masoneilan_12813'
+                          ? 'Masoneilan 12813 (S3)'
+                          : m.id === 'pressure_4150k'
+                            ? 'مسيطر الغاز Fisher 4150K'
+                            : 'Fisher 3582 Positioner'}
+                    </div>
+                    <div className="mt-0.5 text-[10px] text-stone-400 font-mono-num">
+                      {doneCount}/{m.steps.length} خطوات
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {/* Step pills */}
           <div className="rounded-xl border border-stone-800 bg-stone-950/60 p-2.5">
@@ -453,7 +476,7 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
       ) : (
         <div className="space-y-2.5">
           <div className="grid grid-cols-2 gap-1.5">
-            {CALIBRATION_FAULTS.map((f, idx) => {
+            {visibleFaults.map((f, idx) => {
               const active = idx === activeFaultIdx;
               const answered = faultScoreMap[f.id];
               return (

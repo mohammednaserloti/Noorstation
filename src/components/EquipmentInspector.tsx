@@ -18,8 +18,8 @@ import {
   EquipmentInfo,
   SeparatorId,
   SimulationState,
-  WellRoute,
 } from '../scene/types';
+import { setManualValveOpening } from '../simulation/stationSimulation';
 import { CalibrationModuleId } from '../data/calibrationModules';
 import { EquipmentCutawaySVG } from './EquipmentCutawaySVG';
 import { CalibrationPanel } from './CalibrationPanel';
@@ -33,7 +33,7 @@ interface EquipmentInspectorProps {
   onZoomTo: (equipmentId: string) => void;
 }
 
-type InspectorTab = 'info' | 'control' | 'calibration';
+type InspectorTab = 'none' | 'info' | 'control' | 'calibration';
 type ValveTrainKey = keyof SimulationState['valveTrains'];
 
 function resolveDefaultCalibrationModule(id: string): {
@@ -58,20 +58,9 @@ function resolveDefaultCalibrationModule(id: string): {
       note: 'معايرة متموضع الصمام Fisher 3582 Positioner لضمان تطابق فتحة الساق مع إشارة 3–15 psi.',
     };
   }
-  if (
-    id.startsWith('sep_') ||
-    id.startsWith('lc_') ||
-    id.endsWith('_float') ||
-    id.endsWith('_gauge_glass')
-  ) {
-    return {
-      moduleId: 'wet_cal_2502',
-      note: 'أهم معايرة عملية: معايرة المستوى بالگاز (الديزل) عبر عزل الطوافة، تفريغ النفط من الـ Drain، ثم ضبط الصفر (3 psi) والمدى (15 psi).',
-    };
-  }
   return {
     moduleId: 'wet_cal_2502',
-    note: 'هذه المعدة لا تملك معايرة مسيطر مباشرة، ويمكنك التدرب هنا على معايرة المستوى بالگاز (أهم معايرة في المحطة).',
+    note: 'أهم معايرة عملية: معايرة المستوى بالگاز (الديزل) عبر عزل الطوافة، تفريغ النفط من الـ Drain، ثم ضبط الصفر (3 psi) والمدى (15 psi).',
   };
 }
 
@@ -102,6 +91,40 @@ function resolveSeparatorId(rawId: string): SeparatorId | null {
   return null;
 }
 
+function equipmentHasControls(
+  id: string,
+  trainKey: ValveTrainKey | null,
+  sepKey: SeparatorId | null,
+): boolean {
+  if (trainKey || sepKey) return true;
+  if (id === 'manifold' || id.startsWith('manifold_') || id.startsWith('well_')) return true;
+  if (id.startsWith('test_pd_')) return true;
+  if (id === 'high_flare' || id === 'low_flare') return true;
+  if (
+    id === 'pump_a' ||
+    id === 'pump_b' ||
+    id === 'pump_c' ||
+    id === 'export_metering_pd' ||
+    id === 'export_line_valve' ||
+    id === 'roher_pump'
+  ) {
+    return true;
+  }
+  if (id === 'scrubber' || id === 'sump_pit') return true;
+  if (
+    id === 'elec_building' ||
+    id === 'gen_a' ||
+    id === 'gen_b' ||
+    id === 'comp_a' ||
+    id === 'comp_b' ||
+    id === 'comp_diesel' ||
+    id === 'air_tank'
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
   info,
   sim,
@@ -110,7 +133,11 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
   onClose,
   onZoomTo,
 }) => {
-  const [tab, setTab] = useState<InspectorTab>('info');
+  const [tab, setTab] = useState<InspectorTab>('none');
+
+  const toggleTab = (next: Exclude<InspectorTab, 'none'>) => {
+    setTab((prev) => (prev === next ? 'none' : next));
+  };
 
   const statusIcon =
     info.statusTone === 'active' ? (
@@ -135,6 +162,12 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
   const calDefaults = resolveDefaultCalibrationModule(info.id);
   const trainKey = resolveValveTrainKey(info.id);
   const sepKey = resolveSeparatorId(info.id);
+  const hasControls = equipmentHasControls(info.id, trainKey, sepKey);
+  const hasCalibration =
+    Boolean(trainKey || sepKey) ||
+    info.id.includes('12813') ||
+    info.id.startsWith('pc_') ||
+    info.id.includes('_cv');
 
   const renderToggleRow = (
     label: string,
@@ -171,18 +204,18 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
   const renderControls = () => {
     const id = info.id;
 
-    // 1. Manifold (clicking anywhere in manifold opens ALL 18 wells & header valves)
+    // 1. Manifold (18 wells, 2 valves each: Test & S1)
     if (id === 'manifold' || id.startsWith('manifold_') || id.startsWith('well_')) {
-      const testCount = sim.wells.filter((w) => w.isoValveOpen && w.route === 'test').length;
-      const prodCount = sim.wells.filter((w) => w.isoValveOpen && w.route === 'prod').length;
-      const closedCount = sim.wells.length - testCount - prodCount;
+      const testCount = sim.wells.filter((w) => w.testValveOpen > 0.04).length;
+      const prodCount = sim.wells.filter((w) => w.s1ValveOpen > 0.04).length;
+      const closedCount = sim.wells.filter((w) => w.testValveOpen <= 0.04 && w.s1ValveOpen <= 0.04).length;
 
       return (
         <div className="space-y-3">
           <div className="rounded-xl border border-amber-800/60 bg-amber-950/30 p-2.5 text-xs text-amber-200">
-            اضغط على صمام أي بئر من الآبار الـ 18 لفتحه أو إغلاقه وتوجيهه إلى الإنتاج (S1) أو الاختبار (Test).
+            لكل بئر من الآبار الـ 18 صمامان مستقلان: صمام لخط الاختبار (Test) وصمام لخط الإنتاج (S1).
             <div className="mt-1 font-mono-num text-[11px] text-stone-300">
-              إنتاج (S1): {prodCount} · اختبار (Test): {testCount} · مغلق: {closedCount}
+              مفتوح نحو S1: {prodCount} · مفتوح نحو Test: {testCount} · مغلق كلياً: {closedCount}
             </div>
           </div>
 
@@ -192,10 +225,9 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
               'يغذي عازلة الاختبار Test بضغط 10 kg/cm²',
               sim.manifoldToTestOpen,
               () =>
-                onUpdateSim((p) => ({
-                  ...p,
-                  manifoldToTestOpen: !p.manifoldToTestOpen,
-                })),
+                onUpdateSim((p) =>
+                  setManualValveOpening(p, 'manifold_to_test_valve', p.manifoldToTestOpen ? 0 : 1),
+                ),
               'مفتوح',
               'مغلق',
             )}
@@ -204,10 +236,9 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
               'يتجاوز عازلة Test ويغذي S1 مباشرة',
               sim.manifoldToSep1Open,
               () =>
-                onUpdateSim((p) => ({
-                  ...p,
-                  manifoldToSep1Open: !p.manifoldToSep1Open,
-                })),
+                onUpdateSim((p) =>
+                  setManualValveOpening(p, 'manifold_to_sep1_valve', p.manifoldToSep1Open ? 0 : 1),
+                ),
               'مفتوح',
               'مغلق',
             )}
@@ -217,94 +248,93 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
             <button
               type="button"
               onClick={() =>
-                onUpdateSim((p) => ({
-                  ...p,
-                  wells: p.wells.map((w) => ({
-                    ...w,
-                    isoValveOpen: true,
-                    route: w.wellNumber === 1 ? 'test' : 'prod',
-                  })),
-                }))
+                onUpdateSim((p) => {
+                  let next = p;
+                  for (let i = 1; i <= 18; i++) {
+                    next = setManualValveOpening(next, `well_${i}_test_valve`, i === 1 ? 1 : 0);
+                    next = setManualValveOpening(next, `well_${i}_s1_valve`, i === 1 ? 0 : 1);
+                  }
+                  return next;
+                })
               }
               className="flex-1 rounded-lg border border-stone-700 bg-stone-800 py-2 text-[11px] font-bold text-stone-200 hover:bg-stone-700 cursor-pointer"
             >
-              فتح كل الآبار (الوضع القياسي)
+              الوضع القياسي (بئر 1 لـ Test)
             </button>
             <button
               type="button"
               onClick={() =>
-                onUpdateSim((p) => ({
-                  ...p,
-                  wells: p.wells.map((w) => ({ ...w, isoValveOpen: false })),
-                }))
+                onUpdateSim((p) => {
+                  let next = p;
+                  for (let i = 1; i <= 18; i++) {
+                    next = setManualValveOpening(next, `well_${i}_test_valve`, 0);
+                    next = setManualValveOpening(next, `well_${i}_s1_valve`, 0);
+                  }
+                  return next;
+                })
               }
               className="flex-1 rounded-lg border border-red-800/70 bg-red-950/60 py-2 text-[11px] font-bold text-red-200 hover:bg-red-900/60 cursor-pointer"
             >
-              إغلاق كل الآبار
+              إغلاق كل صمامات الآبار
             </button>
           </div>
 
           <div className="max-h-60 overflow-y-auto space-y-1.5 pl-1">
-            {sim.wells.map((w) => (
-              <div
-                key={w.wellNumber}
-                className="flex items-center justify-between gap-2 rounded-xl border border-stone-800 bg-stone-950/75 px-2.5 py-2 text-xs"
-              >
-                <span className="font-mono-num font-bold text-amber-300">
-                  بئر #{String(w.wellNumber).padStart(2, '0')}
-                </span>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateSim((p) => ({
-                        ...p,
-                        wells: p.wells.map((item) =>
-                          item.wellNumber === w.wellNumber
-                            ? { ...item, isoValveOpen: !item.isoValveOpen }
-                            : item,
-                        ),
-                      }))
-                    }
-                    className={`rounded-lg border px-2 py-1 text-[11px] font-bold cursor-pointer ${
-                      w.isoValveOpen
-                        ? 'border-emerald-700 bg-emerald-950/70 text-emerald-200'
-                        : 'border-red-700 bg-red-950/70 text-red-200'
-                    }`}
-                  >
-                    {w.isoValveOpen ? 'العزل: مفتوح' : 'العزل: مغلق'}
-                  </button>
-
-                  {(['prod', 'test', 'closed'] as WellRoute[]).map((rt) => (
+            {sim.wells.map((w) => {
+              const tPct = Math.round(w.testValveOpen * 100);
+              const sPct = Math.round(w.s1ValveOpen * 100);
+              return (
+                <div
+                  key={w.wellNumber}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-stone-800 bg-stone-950/75 px-2.5 py-2 text-xs"
+                >
+                  <span className="font-mono-num font-bold text-amber-300">
+                    بئر #{String(w.wellNumber).padStart(2, '0')}
+                  </span>
+                  <div className="flex items-center gap-1.5">
                     <button
-                      key={rt}
                       type="button"
                       onClick={() =>
-                        onUpdateSim((p) => ({
-                          ...p,
-                          wells: p.wells.map((item) =>
-                            item.wellNumber === w.wellNumber
-                              ? { ...item, route: rt, isoValveOpen: rt !== 'closed' }
-                              : item,
+                        onUpdateSim((p) =>
+                          setManualValveOpening(
+                            p,
+                            `well_${w.wellNumber}_test_valve`,
+                            tPct > 4 ? 0 : 1,
                           ),
-                        }))
+                        )
                       }
-                      className={`rounded-lg px-2 py-1 text-[11px] font-bold cursor-pointer ${
-                        w.route === rt && (rt === 'closed' || w.isoValveOpen)
-                          ? rt === 'test'
-                            ? 'bg-amber-500 text-stone-950'
-                            : rt === 'prod'
-                              ? 'bg-emerald-600 text-stone-950'
-                              : 'bg-stone-600 text-stone-100'
-                          : 'bg-stone-800 text-stone-400 hover:bg-stone-700'
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
+                        tPct > 4
+                          ? 'border-amber-500 bg-amber-500 text-stone-950'
+                          : 'border-stone-700 bg-stone-800 text-stone-300 hover:bg-stone-700'
                       }`}
                     >
-                      {rt === 'prod' ? 'S1' : rt === 'test' ? 'Test' : 'إيقاف'}
+                      صمام Test: {tPct > 4 ? `${tPct}%` : 'مغلق'}
                     </button>
-                  ))}
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateSim((p) =>
+                          setManualValveOpening(
+                            p,
+                            `well_${w.wellNumber}_s1_valve`,
+                            sPct > 4 ? 0 : 1,
+                          ),
+                        )
+                      }
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
+                        sPct > 4
+                          ? 'border-emerald-600 bg-emerald-600 text-stone-950'
+                          : 'border-stone-700 bg-stone-800 text-stone-300 hover:bg-stone-700'
+                      }`}
+                    >
+                      صمام S1: {sPct > 4 ? `${sPct}%` : 'مغلق'}
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       );
@@ -329,7 +359,10 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
             'صمام العزل اليدوي قبل العداد (Upstream)',
             'عزل دخول النفط لعداد Test PD Meter',
             sim.testPdUpOpen,
-            () => onUpdateSim((p) => ({ ...p, testPdUpOpen: !p.testPdUpOpen })),
+            () =>
+              onUpdateSim((p) =>
+                setManualValveOpening(p, 'test_pd_up_bv', p.testPdUpOpen ? 0 : 1),
+              ),
             'مفتوح',
             'مغلق',
           )}
@@ -337,7 +370,10 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
             'صمام العزل اليدوي بعد العداد (Downstream)',
             'عزل خروج النفط من العداد نحو صمام السيطرة',
             sim.testPdDownOpen,
-            () => onUpdateSim((p) => ({ ...p, testPdDownOpen: !p.testPdDownOpen })),
+            () =>
+              onUpdateSim((p) =>
+                setManualValveOpening(p, 'test_pd_down_bv', p.testPdDownOpen ? 0 : 1),
+              ),
             'مفتوح',
             'مغلق',
           )}
@@ -345,7 +381,10 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
             'صمام الباي باص (PD Meter Bypass)',
             'يمرر النفط حول العداد أثناء صيانة أو فحص العداد',
             sim.testPdBypassOpen,
-            () => onUpdateSim((p) => ({ ...p, testPdBypassOpen: !p.testPdBypassOpen })),
+            () =>
+              onUpdateSim((p) =>
+                setManualValveOpening(p, 'test_pd_bypass', p.testPdBypassOpen ? 0 : 1),
+              ),
             'مفتوح',
             'مغلق',
           )}
@@ -653,13 +692,13 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
       );
     }
 
-    // 5. Flares (Moved here from deleted top-bar flare button)
+    // 5. Flares
     if (id === 'high_flare' || id === 'low_flare') {
       return (
         <div className="space-y-2.5">
           {renderToggleRow(
             'شعلة الفلير العالي (High Flare)',
-            'يحرق الغاز العالي الفائض من السكربر وصمامات PSV',
+            'يحرق حصة الغاز الموزّعة من Test و S1 و S2 وصمامات PSV',
             sim.highFlareLit,
             () => onUpdateSim((p) => ({ ...p, highFlareLit: !p.highFlareLit })),
             'مشتعل',
@@ -667,7 +706,7 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
           )}
           {renderToggleRow(
             'شعلة الفلير الواطئ (Low Flare)',
-            'يحرق غاز S3 وفائض غاز المضخات الترددية',
+            'يحرق غاز أعلى السكربر وغاز S3 وفائض غاز المضخات الترددية',
             sim.lowFlareLit,
             () => onUpdateSim((p) => ({ ...p, lowFlareLit: !p.lowFlareLit })),
             'مشتعل',
@@ -735,7 +774,10 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
             'صمام تصريف السكربر السفلي (Scrubber Drain)',
             'تفريغ المتكثفات والسوائل الهاربة من أسفل السكربر إلى حوض المُعدة',
             sim.scrubberDrainOpen,
-            () => onUpdateSim((p) => ({ ...p, scrubberDrainOpen: !p.scrubberDrainOpen })),
+            () =>
+              onUpdateSim((p) =>
+                setManualValveOpening(p, 'scrubber_drain_valve', p.scrubberDrainOpen ? 0 : 1),
+              ),
             'مفتوح',
             'مغلق',
           )}
@@ -844,11 +886,9 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
             'الصمام الرئيسي الخارج من خزان الهواء إلى المسيطرات',
             sim.airHeaderValveOpen && sim.instrumentAirOk,
             () =>
-              onUpdateSim((p) => ({
-                ...p,
-                airHeaderValveOpen: !p.airHeaderValveOpen,
-                instrumentAirOk: !p.airHeaderValveOpen ? true : p.instrumentAirOk,
-              })),
+              onUpdateSim((p) =>
+                setManualValveOpening(p, 'air_header_valve', p.airHeaderValveOpen ? 0 : 1),
+              ),
             'مفتوح',
             'مغلق',
           )}
@@ -857,7 +897,10 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
             'صمام Drain أسفل خزان الهواء',
             'تفريغ الرطوبة المتكثفة من الخزان العمودي (يُغلق بعد التصريف)',
             sim.airTankDrainOpen,
-            () => onUpdateSim((p) => ({ ...p, airTankDrainOpen: !p.airTankDrainOpen })),
+            () =>
+              onUpdateSim((p) =>
+                setManualValveOpening(p, 'air_tank_drain_valve', p.airTankDrainOpen ? 0 : 1),
+              ),
             'مفتوح',
             'مغلق',
           )}
@@ -872,19 +915,26 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
     );
   };
 
+  const buttonColsClass =
+    hasControls && hasCalibration
+      ? 'grid-cols-3'
+      : hasControls || hasCalibration
+        ? 'grid-cols-2'
+        : 'grid-cols-1';
+
   return (
     <aside
       aria-label="تفاصيل المعدة المختارة"
-      className={`pointer-events-auto absolute right-2.5 left-2.5 sm:left-auto sm:w-[400px] lg:w-[410px] z-20 flex flex-col overflow-hidden rounded-2xl border border-stone-700/90 bg-stone-900/96 shadow-2xl ${
+      className={`pointer-events-auto absolute right-2.5 left-2.5 sm:left-auto sm:w-[390px] z-20 flex flex-col overflow-hidden rounded-2xl border border-amber-500/70 bg-stone-900/96 shadow-2xl ${
         compactTopOffset
           ? 'top-[106px] md:top-[68px] max-h-[calc(100vh-13.5rem)] md:max-h-[calc(100vh-11.5rem)]'
           : 'top-16 sm:top-[68px] max-h-[calc(100vh-11.5rem)]'
       }`}
     >
-      {/* Header */}
-      <div className="flex items-start justify-between gap-2 border-b border-stone-800 px-4 pt-3.5 pb-2.5">
+      {/* Compact Header */}
+      <div className="flex items-start justify-between gap-2 border-b border-stone-800 px-3.5 pt-3 pb-2">
         <div className="min-w-0">
-          <h2 className="text-sm sm:text-base font-bold text-stone-50 leading-snug truncate">
+          <h2 className="text-sm font-bold text-stone-50 leading-snug truncate">
             {info.nameAr}
           </h2>
           <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-stone-400 font-mono-num">
@@ -898,7 +948,7 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
           <button
             type="button"
             onClick={() => onZoomTo(info.id)}
-            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border border-stone-700 bg-stone-800 text-amber-300 hover:bg-stone-700 cursor-pointer"
+            className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg border border-stone-700 bg-stone-800 text-amber-300 hover:bg-stone-700 cursor-pointer"
             title="تقريب الكاميرا على هذه المعدة"
             aria-label="تقريب الكاميرا"
           >
@@ -907,7 +957,7 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer"
+            className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer"
             aria-label="إغلاق النافذة"
           >
             <X className="h-4 w-4" />
@@ -915,119 +965,129 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
         </div>
       </div>
 
-      {/* 3 Required Tabs: معلومات | تحكم | معايرة */}
-      <div className="grid grid-cols-3 gap-1 border-b border-stone-800 bg-stone-950/60 px-3 py-2">
+      {/* Collapsed Compact Action Icons */}
+      <div
+        className={`grid gap-1.5 border-b border-stone-800 bg-stone-950/65 px-3 py-2 ${buttonColsClass}`}
+      >
         <button
           type="button"
-          onClick={() => setTab('info')}
-          className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+          onClick={() => toggleTab('info')}
+          className={`flex min-h-[42px] flex-col items-center justify-center gap-1 rounded-xl border py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
             tab === 'info'
-              ? 'bg-amber-500 text-stone-950'
-              : 'bg-stone-800/80 text-stone-300 hover:bg-stone-700'
+              ? 'border-amber-400 bg-amber-500 text-stone-950'
+              : 'border-stone-700 bg-stone-800/80 text-stone-200 hover:bg-stone-700'
           }`}
         >
-          <Info className="h-3.5 w-3.5" />
-          <span>معلومات</span>
+          <Info className="h-4 w-4" />
+          <span>التفاصيل</span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => setTab('control')}
-          className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-            tab === 'control'
-              ? 'bg-amber-500 text-stone-950'
-              : 'bg-stone-800/80 text-stone-300 hover:bg-stone-700'
-          }`}
-        >
-          {info.category === 'flare' ? (
-            <Flame className="h-3.5 w-3.5" />
-          ) : (
-            <Wrench className="h-3.5 w-3.5" />
-          )}
-          <span>تحكم</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setTab('calibration')}
-          className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-            tab === 'calibration'
-              ? 'bg-amber-500 text-stone-950'
-              : 'bg-stone-800/80 text-stone-300 hover:bg-stone-700'
-          }`}
-        >
-          <Sliders className="h-3.5 w-3.5" />
-          <span>معايرة</span>
-        </button>
-      </div>
-
-      {/* Scrollable Body */}
-      <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
-        {tab === 'info' && (
-          <>
-            <div>
-              <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-stone-400">
-                <Activity className="h-3.5 w-3.5 text-amber-400" />
-                <span>الحالة الحالية</span>
-              </div>
-              <div
-                className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium ${statusToneClasses}`}
-              >
-                {statusIcon}
-                <span>{info.statusLabel}</span>
-              </div>
-            </div>
-
-            <div>
-              <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-stone-400">
-                <Wrench className="h-3.5 w-3.5 text-amber-400" />
-                <span>الوظيفة الهندسية</span>
-              </div>
-              <p className="text-xs sm:text-sm text-stone-200 leading-relaxed">
-                {info.functionAr}
-              </p>
-            </div>
-
-            <div>
-              <div className="mb-1.5 text-xs font-semibold text-stone-400">
-                طريقة العمل (مقطع متحرك)
-              </div>
-              <EquipmentCutawaySVG type={info.cutawayType} tagCode={info.tagCode} />
-              <p className="mt-2 text-xs text-stone-300 leading-relaxed">
-                {info.howItWorksAr}
-              </p>
-            </div>
-
-            {info.specs.length > 0 && (
-              <div className="border-t border-stone-800 pt-3">
-                <dl className="grid grid-cols-1 gap-1.5 text-xs">
-                  {info.specs.map((sp, idx) => (
-                    <div
-                      key={idx}
-                      className="flex items-center justify-between gap-2 rounded-lg bg-stone-950/70 px-2.5 py-1.5"
-                    >
-                      <dt className="text-stone-400">{sp.label}</dt>
-                      <dd className="font-mono-num font-medium text-stone-100 text-left">
-                        {sp.value}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              </div>
+        {hasControls && (
+          <button
+            type="button"
+            onClick={() => toggleTab('control')}
+            className={`flex min-h-[42px] flex-col items-center justify-center gap-1 rounded-xl border py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
+              tab === 'control'
+                ? 'border-amber-400 bg-amber-500 text-stone-950'
+                : 'border-stone-700 bg-stone-800/80 text-stone-200 hover:bg-stone-700'
+            }`}
+          >
+            {info.category === 'flare' ? (
+              <Flame className="h-4 w-4" />
+            ) : (
+              <Wrench className="h-4 w-4" />
             )}
-          </>
+            <span>التشغيل والتحكم</span>
+          </button>
         )}
 
-        {tab === 'control' && renderControls()}
-
-        {tab === 'calibration' && (
-          <CalibrationPanel
-            key={`${info.id}_${calDefaults.moduleId}`}
-            initialModuleId={calDefaults.moduleId}
-            contextNoteAr={calDefaults.note}
-          />
+        {hasCalibration && (
+          <button
+            type="button"
+            onClick={() => toggleTab('calibration')}
+            className={`flex min-h-[42px] flex-col items-center justify-center gap-1 rounded-xl border py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
+              tab === 'calibration'
+                ? 'border-amber-400 bg-amber-500 text-stone-950'
+                : 'border-stone-700 bg-stone-800/80 text-stone-200 hover:bg-stone-700'
+            }`}
+          >
+            <Sliders className="h-4 w-4" />
+            <span>المعايرة</span>
+          </button>
         )}
       </div>
+
+      {/* Expandable Body (Collapsed by default) */}
+      {tab !== 'none' && (
+        <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
+          {tab === 'info' && (
+            <>
+              <div>
+                <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-stone-400">
+                  <Activity className="h-3.5 w-3.5 text-amber-400" />
+                  <span>الحالة الحالية</span>
+                </div>
+                <div
+                  className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium ${statusToneClasses}`}
+                >
+                  {statusIcon}
+                  <span>{info.statusLabel}</span>
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-stone-400">
+                  <Wrench className="h-3.5 w-3.5 text-amber-400" />
+                  <span>الوظيفة الهندسية</span>
+                </div>
+                <p className="text-xs sm:text-sm text-stone-200 leading-relaxed">
+                  {info.functionAr}
+                </p>
+              </div>
+
+              <div>
+                <div className="mb-1.5 text-xs font-semibold text-stone-400">
+                  طريقة العمل (مقطع متحرك)
+                </div>
+                <EquipmentCutawaySVG type={info.cutawayType} tagCode={info.tagCode} />
+                <p className="mt-2 text-xs text-stone-300 leading-relaxed">
+                  {info.howItWorksAr}
+                </p>
+              </div>
+
+              {info.specs.length > 0 && (
+                <div className="border-t border-stone-800 pt-3">
+                  <dl className="grid grid-cols-1 gap-1.5 text-xs">
+                    {info.specs.map((sp, idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-center justify-between gap-2 rounded-lg bg-stone-950/70 px-2.5 py-1.5"
+                      >
+                        <dt className="text-stone-400">{sp.label}</dt>
+                        <dd className="font-mono-num font-medium text-stone-100 text-left">
+                          {sp.value}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+              )}
+            </>
+          )}
+
+          {tab === 'control' && renderControls()}
+
+          {tab === 'calibration' && (
+            <CalibrationPanel
+              key={`${info.id}_${calDefaults.moduleId}`}
+              initialModuleId={calDefaults.moduleId}
+              singleModuleOnly={true}
+              deviceHeaderAr={info.nameAr}
+              contextNoteAr={calDefaults.note}
+            />
+          )}
+        </div>
+      )}
     </aside>
   );
 };

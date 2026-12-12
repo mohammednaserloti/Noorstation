@@ -4,12 +4,14 @@ import {
   CheckCircle2,
   Droplets,
   Flame,
+  Gauge,
   PowerOff,
   Square,
   Wind,
   X,
+  Zap,
 } from 'lucide-react';
-import { ActiveFaultScenario, SimulationState } from '../scene/types';
+import { ActiveFaultScenario, SeparatorId, SimulationState } from '../scene/types';
 
 interface FaultSimulationModalProps {
   isOpen: boolean;
@@ -19,7 +21,15 @@ interface FaultSimulationModalProps {
   onLaunchFault: (scenario: Exclude<ActiveFaultScenario, 'none'>) => void;
   onStopSimulation: () => void;
   onFocusFault: (scenario: Exclude<ActiveFaultScenario, 'none'>) => void;
+  onFocusCarryOverSep?: (sepId: SeparatorId) => void;
 }
+
+const SEP_NAMES_AR: Record<SeparatorId, string> = {
+  sep_test: 'عازلة الاختبار (Test)',
+  sep_1: 'العازلة الأولى (S1)',
+  sep_2: 'العازلة الثانية (S2)',
+  sep_3: 'العازلة الثالثة (S3)',
+};
 
 const FAULT_SCENARIOS: {
   id: Exclude<ActiveFaultScenario, 'none'>;
@@ -34,9 +44,9 @@ const FAULT_SCENARIOS: {
     titleAr: 'هروب النفط مع الغاز (Carry Over)',
     titleEn: 'Carry Over Fault',
     effectAr:
-      'يرتفع مستوى النفط في العازلة S1 فوق 50/60 وتنتقل قطرات النفط من أعلى العازلة عبر خط الغاز إلى السكربر.',
+      'انغلاق الصمام اليدوي بعد صمام سيطرة نفط S1 يرفع المستوى فوق 50/60، فيخرج الغاز بلون أسود من العازلة ويتصاعد دخان أسود من الشعلة.',
     hintAr:
-      'للمعالجة: اضغط على صمام نفط S1 أو العازلة S1 ← تبويب «تحكم»، افتح صمامات العزل / Bypass وأعد الفتح التلقائي.',
+      'للمعالجة: اضغط على الصمام اليدوي المغلق بعد صمام سيطرة نفط S1 وافتحه (100%) لينخفض المستوى ويختفي التحذير والدخان الأسود.',
     icon: <Droplets className="h-5 w-5 text-emerald-400" />,
   },
   {
@@ -44,9 +54,9 @@ const FAULT_SCENARIOS: {
     titleAr: 'هروب الغاز مع النفط (Gas Blow-by)',
     titleEn: 'Gas Blow-by Fault',
     effectAr:
-      'يهبط مستوى السائل في S1 قرب الصفر (< 6/60) فتندفع فقاعات الغاز من أسفل العازلة عبر أنبوب النفط نحو S2.',
+      'بقاء صمام المسار الجانبي (Bypass) مفتوحاً يهبط بالمستوى في S1 قرب الصفر (< 6/60) فيندفع الغاز عبر أنبوب النفط نحو S2.',
     hintAr:
-      'للمعالجة: اضغط على صمام نفط S1 أو العازلة S1 ← تبويب «تحكم»، أغلق الـ Bypass وأرجع صمام السيطرة للوضع التلقائي (AUTO).',
+      'للمعالجة: اضغط على صمام الباي باص اليدوي المفتوح على خط نفط S1 وأغلقه (0%) حتى يعود المستوى للاستقرار.',
     icon: <Flame className="h-5 w-5 text-amber-400" />,
   },
   {
@@ -54,10 +64,40 @@ const FAULT_SCENARIOS: {
     titleAr: 'فقدان هواء السيطرة (Instrument Air Loss)',
     titleEn: 'Control Air Failure',
     effectAr:
-      'انقطاع الكهرباء وهبوط ضغط خزان الهواء إلى الصفر؛ فتُغلق صمامات النفط وغاز المضخات (ATO) وتنفتح صمامات الغاز (ATC).',
+      'انغلاق صمام تغذية هواء السيطرة الرئيسي يخفض ضغط الهواء؛ فتُغلق صمامات النفط وغاز المضخات (ATO) وتنفتح صمامات الغاز (ATC).',
     hintAr:
-      'للمعالجة: توجه إلى الضاغطات / بناية الكهرباء ← تبويب «تحكم»، شغّل ضاغطة الديزل أو أعد الكهرباء وافتح صمام الهواء.',
+      'للمعالجة: اضغط على الصمام اليدوي عند مخرج خزان الهواء العمودي وافتحه (100%) لاستعادة ضغط هواء السيطرة.',
     icon: <Wind className="h-5 w-5 text-red-400" />,
+  },
+  {
+    id: 'overpressure_psv',
+    titleAr: 'ارتفاع الضغط وفتح صمام الأمان (PSV Lift)',
+    titleEn: 'Overpressure & PSV Lift',
+    effectAr:
+      'انغلاق الصمام اليدوي لخط غاز S1 يحبس الغاز ويرفع الضغط فوق 12 kg/cm²، فيفتح صمام الأمان (PSV) لتصريف الغاز مباشرة إلى الفلير العالي.',
+    hintAr:
+      'للمعالجة: اضغط على الصمام اليدوي المغلق على خط غاز S1 وافتحه (أو افتح الباي باص) لينخفض الضغط ويُغلق صمام الأمان.',
+    icon: <Gauge className="h-5 w-5 text-orange-400" />,
+  },
+  {
+    id: 'pump_export_block',
+    titleAr: 'انسداد خط تصدير المضخات (Export Block)',
+    titleEn: 'Export Line Blockage',
+    effectAr:
+      'انغلاق صمام خط التصدير الرئيسي يوقف تصريف النفط من S3 فيرتفع مستواها إلى Carry Over ويتصاعد دخان أسود من الفلير الواطئ.',
+    hintAr:
+      'للمعالجة: اضغط على صمام خط التصدير اليدوي المغلق في منطقة المضخات وافتحه (100%) لاستئناف الضخ وخفض مستوى S3.',
+    icon: <AlertTriangle className="h-5 w-5 text-rose-400" />,
+  },
+  {
+    id: 'power_blackout',
+    titleAr: 'انقطاع الكهرباء وهبوط الهواء (Power Blackout)',
+    titleEn: 'Power & Compressors Trip',
+    effectAr:
+      'توقف التغذية الكهربائية والمولدات يوقف الضواغط الكهربائية فينخفض ضغط خزان الهواء وتدخل صمامات المحطة وضع الأمان.',
+    hintAr:
+      'للمعالجة: افتح غرفة الكهرباء والمولدات أو ضاغط الديزل الاحتياطي وأعد تشغيل المولد/الكهرباء أو ضاغط الديزل.',
+    icon: <Zap className="h-5 w-5 text-yellow-400" />,
   },
 ];
 
@@ -69,6 +109,7 @@ export const FaultSimulationModal: React.FC<FaultSimulationModalProps> = ({
   onLaunchFault,
   onStopSimulation,
   onFocusFault,
+  onFocusCarryOverSep,
 }) => {
   // 1. Resolution Report Dialog when user successfully fixed the fault from 3D elements
   if (sim.faultResolvedReport) {
@@ -109,8 +150,6 @@ export const FaultSimulationModal: React.FC<FaultSimulationModalProps> = ({
   }
 
   // 2. Active Fault Non-Blocking Floating Banner (while trainee solves it from 3D elements)
-  // On desktop/landscape tablets (md:+), dock left opposite EquipmentInspector (right-aligned).
-  // On mobile/portrait (<md) when an equipment inspector is open, collapse into a slim 1-row top strip above the inspector.
   if (sim.activeFault !== 'none' && !isOpen) {
     const activeMeta = FAULT_SCENARIOS.find((f) => f.id === sim.activeFault);
     if (!activeMeta) return null;
@@ -156,6 +195,51 @@ export const FaultSimulationModal: React.FC<FaultSimulationModalProps> = ({
           }`}
         >
           {activeMeta.hintAr}
+        </p>
+      </div>
+    );
+  }
+
+  // 2B. Spontaneous Carry Over Alert (when manual valve closure triggers Carry Over on any separator)
+  const liveCarrySep = (['sep_test', 'sep_1', 'sep_2', 'sep_3'] as SeparatorId[]).find(
+    (sid) => sim.separators[sid].carryOverActive,
+  );
+  if (sim.activeFault === 'none' && liveCarrySep && !isOpen) {
+    return (
+      <div
+        className={`pointer-events-auto absolute z-20 rounded-2xl border border-red-600/85 bg-stone-900/96 shadow-2xl transition-all ${
+          inspectorOpen
+            ? 'top-[58px] inset-x-2.5 px-2.5 py-1.5 md:top-[68px] md:left-4 md:right-auto md:w-[325px] lg:w-[370px] md:p-3'
+            : 'top-16 md:top-[68px] left-1/2 -translate-x-1/2 md:translate-x-0 md:left-4 w-[calc(100%-1.25rem)] max-w-xl md:w-[370px] p-3'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0 text-xs sm:text-sm font-bold text-red-300">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-red-400" />
+            <Droplets className="h-4 w-4 shrink-0 text-amber-400" />
+            <span className="truncate">
+              تنبيه Carry Over في {SEP_NAMES_AR[liveCarrySep]}
+            </span>
+          </div>
+
+          {onFocusCarryOverSep && (
+            <button
+              type="button"
+              onClick={() => onFocusCarryOverSep(liveCarrySep)}
+              className="rounded-lg border border-stone-700 bg-stone-800 px-2 py-1 text-[11px] font-bold text-amber-300 hover:bg-stone-700 cursor-pointer shrink-0"
+              title="توجيه الكاميرا للعازلة"
+            >
+              <span className={inspectorOpen ? 'md:inline hidden' : ''}>الكاميرا للعازلة</span>
+              {inspectorOpen && <span className="md:hidden">الكاميرا</span>}
+            </button>
+          )}
+        </div>
+        <p
+          className={`mt-1.5 text-[11px] sm:text-xs text-stone-300 leading-relaxed ${
+            inspectorOpen ? 'hidden md:block' : ''
+          }`}
+        >
+          ارتفع مستوى النفط فوق الحد الآمن بسبب انغلاق صمام التصريف اليدوي أو انحباس الخط؛ أعد فتح الصمام المغلق لإزالة التنبيه والدخان الأسود.
         </p>
       </div>
     );

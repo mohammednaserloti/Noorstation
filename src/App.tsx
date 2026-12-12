@@ -25,14 +25,17 @@ import {
   Move,
   PointerOff,
   RotateCcw,
+  Sparkles,
   Sun,
   UserCheck,
   X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import appIconImg from './assets/images/station_app_icon_1796948623635.jpg';
-import splashBgImg from './assets/images/station_splash_bg_1796948624071.jpg';
+const APP_ICON_URL = './assets/aistudio/icon_05b049dc.jpg';
+const INTRO_VIDEO_URL = './assets/aistudio/video__17__d5d7d8fc.mp4';
+const APP_UPDATE_VERSION = '2026.12.1';
+const UPDATE_NOTICE_STORAGE_KEY = 'noor_simu_seen_update_version';
 import {
   CAMERA_PRESETS,
   CameraButtonAction,
@@ -42,7 +45,8 @@ import {
   ActiveFaultScenario,
   CameraMode,
   CameraPresetId,
-  EquipmentTag,
+  PipeSelectionInfo,
+  SeparatorId,
   SimulationState,
 } from './scene/types';
 import {
@@ -51,6 +55,19 @@ import {
 } from './simulation/stationSimulation';
 import { getEquipmentInfo } from './data/equipmentCatalog';
 import { EquipmentInspector } from './components/EquipmentInspector';
+import {
+  ControllerPopup,
+  ControlValvePopup,
+  FloatAndGaugePopup,
+  isControllerId,
+  isControlValveId,
+  isFloatOrGaugeId,
+  isManualValveId,
+  isSeparatorId,
+  ManualValvePopup,
+  PipePathPopup,
+  SeparatorPopup,
+} from './components/StationPopups';
 import { DepartmentMenusBar } from './components/DepartmentMenusBar';
 import { FaultSimulationModal } from './components/FaultSimulationModal';
 import { TroubleshootingModal } from './components/TroubleshootingModal';
@@ -68,7 +85,6 @@ export default function App() {
   const [dockOpen, setDockOpen] = useState(true);
   const [nightMode, setNightMode] = useState(false);
   const [selectionEnabled, setSelectionEnabled] = useState(true);
-  const [focusedTag, setFocusedTag] = useState<EquipmentTag | null>(null);
   const [showFaultPicker, setShowFaultPicker] = useState(false);
   const [showTroubleshooting, setShowTroubleshooting] = useState(false);
   const [taskNotice, setTaskNotice] = useState<string | null>(null);
@@ -77,9 +93,74 @@ export default function App() {
     createInitialSimulationState(),
   );
   const [selectedEquipmentId, setSelectedEquipmentId] = useState<string | null>(null);
+  const [selectedPipe, setSelectedPipe] = useState<PipeSelectionInfo | null>(null);
+  const [transparentSeps, setTransparentSeps] = useState<Record<SeparatorId, boolean>>({
+    sep_test: false,
+    sep_1: false,
+    sep_2: false,
+    sep_3: false,
+  });
   const [contextLost, setContextLost] = useState(false);
   const [bootProgress, setBootProgress] = useState(12);
   const [bootReady, setBootReady] = useState(false);
+  const [showIntroVideo, setShowIntroVideo] = useState(true);
+  const [showUpdateNotice, setShowUpdateNotice] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(UPDATE_NOTICE_STORAGE_KEY) !== APP_UPDATE_VERSION;
+    } catch {
+      return true;
+    }
+  });
+  const introVideoRef = useRef<HTMLVideoElement | null>(null);
+
+  const handleDismissUpdateNotice = () => {
+    try {
+      window.localStorage.setItem(UPDATE_NOTICE_STORAGE_KEY, APP_UPDATE_VERSION);
+    } catch {
+      // Ignore storage write errors in private/restricted environments
+    }
+    setShowUpdateNotice(false);
+  };
+
+  useEffect(() => {
+    if (!showIntroVideo) return;
+    const vid = introVideoRef.current;
+    let unmuteOnGesture: (() => void) | null = null;
+
+    if (vid) {
+      vid.muted = false;
+      vid.volume = 1;
+      void vid.play().catch(() => {
+        // Fallback if browser blocks unmuted autoplay before first gesture
+        vid.muted = true;
+        void vid.play().catch(() => {});
+        unmuteOnGesture = () => {
+          if (introVideoRef.current) {
+            introVideoRef.current.muted = false;
+            introVideoRef.current.volume = 1;
+            void introVideoRef.current.play().catch(() => {});
+          }
+          if (unmuteOnGesture) {
+            window.removeEventListener('pointerdown', unmuteOnGesture);
+            window.removeEventListener('keydown', unmuteOnGesture);
+          }
+        };
+        window.addEventListener('pointerdown', unmuteOnGesture, { once: true });
+        window.addEventListener('keydown', unmuteOnGesture, { once: true });
+      });
+    }
+
+    const safetyTimer = window.setTimeout(() => {
+      setShowIntroVideo(false);
+    }, 14500);
+    return () => {
+      window.clearTimeout(safetyTimer);
+      if (unmuteOnGesture) {
+        window.removeEventListener('pointerdown', unmuteOnGesture);
+        window.removeEventListener('keydown', unmuteOnGesture);
+      }
+    };
+  }, [showIntroVideo]);
 
   useEffect(() => {
     const el = mountRef.current;
@@ -87,10 +168,18 @@ export default function App() {
 
     setBootProgress(38);
     const engine = new StationSceneEngine(el, {
-      onFocusTag: (tag) => setFocusedTag(tag),
       onSelectEquipment: (id) => {
         setSelectedEquipmentId(id);
         if (id) {
+          setSelectedPipe(null);
+          setShowFaultPicker(false);
+          setShowTroubleshooting(false);
+        }
+      },
+      onSelectPipe: (pipe) => {
+        setSelectedPipe(pipe);
+        if (pipe) {
+          setSelectedEquipmentId(null);
           setShowFaultPicker(false);
           setShowTroubleshooting(false);
         }
@@ -125,7 +214,6 @@ export default function App() {
 
   const handleResetCamera = () => {
     setActivePreset('overview');
-    setFocusedTag(null);
     engineRef.current?.resetCamera();
   };
 
@@ -155,6 +243,7 @@ export default function App() {
     setShowFaultPicker(false);
     setShowTroubleshooting(false);
     setSelectedEquipmentId(null);
+    setSelectedPipe(null);
     engineRef.current?.highlightEquipment(null);
     engineRef.current?.setEntered(false);
     setSplashDialog('none');
@@ -163,7 +252,15 @@ export default function App() {
 
   const handleCloseInspector = () => {
     setSelectedEquipmentId(null);
+    setSelectedPipe(null);
     engineRef.current?.highlightEquipment(null);
+  };
+
+  const handleToggleSeparatorTransparency = (sepId: SeparatorId) => {
+    const next = engineRef.current?.toggleSeparatorTransparency(sepId);
+    if (typeof next === 'boolean') {
+      setTransparentSeps((prev) => ({ ...prev, [sepId]: next }));
+    }
   };
 
   const handleZoomToEquipment = (equipmentId: string) => {
@@ -173,6 +270,7 @@ export default function App() {
   const handleFocusAndInspect = (equipmentId: string) => {
     engineRef.current?.highlightEquipment(equipmentId);
     engineRef.current?.zoomToEquipment(equipmentId);
+    setSelectedPipe(null);
     setSelectedEquipmentId(equipmentId);
     setShowFaultPicker(false);
     setShowTroubleshooting(false);
@@ -187,6 +285,7 @@ export default function App() {
     window.setTimeout(() => {
       engineRef.current?.highlightEquipment(equipmentId);
       engineRef.current?.zoomToEquipment(equipmentId);
+      setSelectedPipe(null);
       setSelectedEquipmentId(equipmentId);
     }, 320);
   };
@@ -195,6 +294,7 @@ export default function App() {
     setShowFaultPicker(false);
     setShowTroubleshooting(false);
     setSelectedEquipmentId(null);
+    setSelectedPipe(null);
     if (!selectionEnabled) {
       setSelectionEnabled(true);
       engineRef.current?.setSelectionEnabled(true);
@@ -224,6 +324,15 @@ export default function App() {
       })
     : null;
 
+  const liveCarrySep =
+    (['sep_test', 'sep_1', 'sep_2', 'sep_3'] as SeparatorId[]).find(
+      (sid) => simState.separators[sid].carryOverActive,
+    ) ?? null;
+
+  const hasTopAlertBanner =
+    (simState.activeFault !== 'none' && !simState.faultResolvedReport) ||
+    Boolean(liveCarrySep);
+
   const bindHoldButton = (action: CameraButtonAction) => ({
     onPointerDown: (e: React.PointerEvent) => {
       e.preventDefault();
@@ -238,13 +347,21 @@ export default function App() {
   return (
     <div
       dir="rtl"
+      onClickCapture={(e) => {
+        const el = e.target as HTMLElement | null;
+        if (!el) return;
+        const btn = el.closest('button, [role="button"], select');
+        if (btn && !btn.hasAttribute('data-silent-click')) {
+          engineRef.current?.playUiClick();
+        }
+      }}
       className="relative w-full h-full overflow-hidden bg-stone-950 text-stone-100"
     >
       {/* Isolated 3D WebGL Viewport Container */}
       <div
         ref={mountRef}
         className="absolute inset-0 w-full h-full"
-        aria-label="منظور ثلاثي الأبعاد لمحاكاة محطة عزل غاز نور"
+        aria-label="منظور ثلاثي الأبعاد لتطبيق NOOR SIMU"
       />
 
       {/* WebGL Context Lost Fallback */}
@@ -261,27 +378,35 @@ export default function App() {
         </div>
       )}
 
-      {/* Opening Splash & Loading Screen */}
-      {!bootReady && (
-        <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-stone-950 p-6">
-          <img
-            src={splashBgImg}
-            alt="محاكاة محطة عزل غاز نور"
-            referrerPolicy="no-referrer"
-            className="absolute inset-0 h-full w-full object-cover opacity-50"
+      {/* Fullscreen Intro Video on App Launch (Sound Always On) */}
+      {showIntroVideo && (
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-[#dce5ec]">
+          <video
+            ref={introVideoRef}
+            src={INTRO_VIDEO_URL}
+            autoPlay
+            playsInline
+            preload="auto"
+            onEnded={() => setShowIntroVideo(false)}
+            onError={() => setShowIntroVideo(false)}
+            className="h-full w-full object-contain portrait:object-cover"
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-stone-950 via-stone-950/70 to-stone-950/60" />
+        </div>
+      )}
 
+      {/* Opening Loading Screen (shown only if video skipped before 3D finishes loading) */}
+      {!showIntroVideo && !bootReady && (
+        <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-stone-950/88 backdrop-blur-sm p-6">
           <div className="relative z-10 flex w-full max-w-xs flex-col items-center text-center space-y-5">
             <img
-              src={appIconImg}
-              alt="أيقونة محاكاة محطة عزل غاز نور"
+              src={APP_ICON_URL}
+              alt="أيقونة NOOR SIMU"
               referrerPolicy="no-referrer"
-              className="h-24 w-24 rounded-3xl border border-amber-400/50 object-cover shadow-2xl"
+              className="h-24 w-24 rounded-3xl bg-white object-cover shadow-2xl"
             />
             <div className="space-y-1">
-              <h1 className="text-2xl font-bold text-stone-50 drop-shadow">
-                محاكاة محطة عزل غاز نور
+              <h1 dir="ltr" className="text-2xl font-bold tracking-wider text-stone-50 drop-shadow">
+                NOOR SIMU
               </h1>
               <p className="text-xs text-stone-300">
                 جاري تحميل المحطة ثلاثية الأبعاد...
@@ -308,25 +433,78 @@ export default function App() {
         </div>
       )}
 
-      {/* Clean Entry Screen: Splash Artwork + App Icon + Title + 3 Uniform Transparent Buttons */}
-      {bootReady && !entered && (
-        <div className="absolute inset-0 z-40 flex items-center justify-center bg-stone-950/60 p-5">
-          <img
-            src={splashBgImg}
-            alt="منظر محاكاة محطة عزل غاز نور"
-            referrerPolicy="no-referrer"
-            className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-35"
-          />
-          <div className="relative z-10 w-full max-w-md rounded-2xl border border-stone-300/25 bg-stone-950/55 p-7 text-center shadow-2xl space-y-5">
+      {/* One-Time Post-Install Updates Dialog (Strictly after Intro Video ends) */}
+      {!showIntroVideo && bootReady && showUpdateNotice && (
+        <div className="pointer-events-auto absolute inset-0 z-50 flex items-center justify-center bg-stone-950/75 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md rounded-2xl border border-amber-500/60 bg-stone-900/96 p-5 shadow-2xl space-y-4 text-right">
+            <div className="flex items-start justify-between gap-2 border-b border-stone-800 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-300 border border-amber-500/40">
+                  <Sparkles className="h-4 w-4" />
+                </div>
+                <div>
+                  <h2 className="text-base font-bold text-amber-300">
+                    التحديثات الجديدة في <span dir="ltr">NOOR SIMU</span>
+                  </h2>
+                  <p className="text-[11px] text-stone-400">
+                    تظهر هذه الرسالة مرة واحدة فقط بعد التثبيت
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleDismissUpdateNotice}
+                className="rounded-lg p-1.5 text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer"
+                aria-label="إغلاق"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <ul className="space-y-2 text-xs sm:text-sm text-stone-200 leading-relaxed list-disc pr-5">
+              <li>
+                تحديث هوية التطبيق إلى <strong dir="ltr" className="text-amber-300">NOOR SIMU</strong> مع أيقونة كاملة الحواف وفيديو مقدمة بالصوت.
+              </li>
+              <li>
+                شاشة دخول جديدة بعرض حي بزاوية 360° للمحطة نفسها، مع تبسيط الشريط العلوي.
+              </li>
+              <li>
+                رسائل منبثقة صغيرة ومختصرة عند الضغط على أي معدة أو صمام أو أنبوب.
+              </li>
+              <li>
+                إبراز مستوى السائل باللون الأحمر في مبين المستوى وتوضيح النفط والماء وفقاعات الغاز عند تفعيل شفافية العازلة.
+              </li>
+              <li>
+                إضافة صوت الضغط على العناصر، وصوت ضربات ترددية واقعي للمضخات، وربط الإغلاق الخاطئ للصمامات بتنبيه الكري أوفر.
+              </li>
+            </ul>
+
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={handleDismissUpdateNotice}
+                className="w-full sm:w-auto min-h-[42px] rounded-xl bg-amber-500 px-6 py-2 text-xs sm:text-sm font-bold text-stone-950 hover:bg-amber-400 cursor-pointer"
+              >
+                فهمت، متابعة
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Entry Screen over Live 360° Rotating Station */}
+      {!showIntroVideo && bootReady && !entered && (
+        <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center bg-gradient-to-b from-stone-950/30 via-transparent to-stone-950/45 p-5">
+          <div className="pointer-events-auto relative z-10 w-full max-w-md rounded-2xl border border-stone-200/25 bg-stone-950/60 backdrop-blur-md p-7 text-center shadow-2xl space-y-5">
             <div className="flex flex-col items-center gap-3">
               <img
-                src={appIconImg}
-                alt="شعار محاكاة محطة عزل غاز نور"
+                src={APP_ICON_URL}
+                alt="شعار NOOR SIMU"
                 referrerPolicy="no-referrer"
-                className="h-16 w-16 rounded-2xl border border-amber-400/40 object-cover shadow-lg"
+                className="h-16 w-16 rounded-2xl bg-white object-cover shadow-lg"
               />
-              <h1 className="text-2xl sm:text-3xl font-bold text-stone-50 leading-snug drop-shadow">
-                محاكاة محطة عزل غاز نور
+              <h1 dir="ltr" className="text-2xl sm:text-3xl font-bold tracking-wider text-stone-50 leading-snug drop-shadow">
+                NOOR SIMU
               </h1>
             </div>
 
@@ -334,7 +512,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleEnterStation}
-                className="flex w-full min-h-[46px] items-center justify-center gap-2 rounded-xl border border-stone-200/35 bg-stone-950/30 px-5 py-2.5 text-sm sm:text-base font-semibold text-stone-50 transition-colors hover:border-amber-400/70 hover:bg-stone-900/50 cursor-pointer"
+                className="flex w-full min-h-[46px] items-center justify-center gap-2 rounded-xl border border-stone-200/35 bg-stone-950/40 px-5 py-2.5 text-sm sm:text-base font-semibold text-stone-50 transition-colors hover:border-amber-400/70 hover:bg-stone-900/60 cursor-pointer"
               >
                 <LogIn className="h-4 w-4 text-amber-300" />
                 <span>دخول إلى المحطة</span>
@@ -343,7 +521,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setSplashDialog('about_station')}
-                className="flex w-full min-h-[46px] items-center justify-center gap-2 rounded-xl border border-stone-200/35 bg-stone-950/30 px-5 py-2.5 text-sm sm:text-base font-semibold text-stone-50 transition-colors hover:border-amber-400/70 hover:bg-stone-900/50 cursor-pointer"
+                className="flex w-full min-h-[46px] items-center justify-center gap-2 rounded-xl border border-stone-200/35 bg-stone-950/40 px-5 py-2.5 text-sm sm:text-base font-semibold text-stone-50 transition-colors hover:border-amber-400/70 hover:bg-stone-900/60 cursor-pointer"
               >
                 <Building2 className="h-4 w-4 text-amber-300" />
                 <span>نبذة عن المحطة</span>
@@ -352,7 +530,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setSplashDialog('about_designer')}
-                className="flex w-full min-h-[46px] items-center justify-center gap-2 rounded-xl border border-stone-200/35 bg-stone-950/30 px-5 py-2.5 text-sm sm:text-base font-semibold text-stone-50 transition-colors hover:border-amber-400/70 hover:bg-stone-900/50 cursor-pointer"
+                className="flex w-full min-h-[46px] items-center justify-center gap-2 rounded-xl border border-stone-200/35 bg-stone-950/40 px-5 py-2.5 text-sm sm:text-base font-semibold text-stone-50 transition-colors hover:border-amber-400/70 hover:bg-stone-900/60 cursor-pointer"
               >
                 <UserCheck className="h-4 w-4 text-amber-300" />
                 <span>نبذة عن المصمم</span>
@@ -362,7 +540,7 @@ export default function App() {
 
           {/* About Station / About Designer Dialog */}
           {splashDialog !== 'none' && (
-            <div className="absolute inset-0 z-50 flex items-center justify-center bg-stone-950/80 p-4">
+            <div className="pointer-events-auto absolute inset-0 z-50 flex items-center justify-center bg-stone-950/80 p-4">
               <div className="w-full max-w-md rounded-2xl border border-stone-700 bg-stone-900 p-5 shadow-2xl space-y-4 text-right">
                 <div className="flex items-center justify-between border-b border-stone-800 pb-3">
                   <h2 className="text-base font-bold text-amber-400">
@@ -414,7 +592,7 @@ export default function App() {
             </div>
           )}
 
-          <footer className="pointer-events-none absolute bottom-3 inset-x-0 text-center text-[11px] font-normal text-stone-400/55 select-none">
+          <footer className="pointer-events-none absolute bottom-3 inset-x-0 text-center text-[11px] font-normal text-stone-200/75 drop-shadow select-none">
             تصميم وتنفيذ المهندس محمد الخفاجي
           </footer>
         </div>
@@ -423,32 +601,17 @@ export default function App() {
       {/* Main Active Station HUD */}
       {entered && (
         <>
-          {/* Clean Top Bar: Title + Night Toggle + Fault Sim + Troubleshooting */}
+          {/* Clean Top Bar: Home Button Only + Action Menus */}
           <header className="pointer-events-none absolute top-0 inset-x-0 z-20 flex items-center justify-between gap-2 px-3 py-2.5 sm:px-5">
-            <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-stone-700/80 bg-stone-900/92 px-2.5 sm:px-3 py-1.5 shadow-lg min-w-0">
-              <button
-                type="button"
-                onClick={handleReturnHome}
-                className="flex min-h-[34px] min-w-[34px] items-center justify-center rounded-lg border border-stone-700/80 bg-stone-800/90 text-amber-300 hover:bg-stone-700 hover:text-amber-200 transition-colors cursor-pointer shrink-0"
-                title="العودة إلى البداية"
-                aria-label="العودة إلى البداية"
-              >
-                <Home className="h-4 w-4" />
-              </button>
-              <span className="text-xs sm:text-base font-bold text-stone-50 whitespace-nowrap">
-                محاكاة محطة عزل غاز نور
-              </span>
-              {focusedTag && (
-                <>
-                  <span className="text-stone-600 hidden sm:inline" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="hidden sm:inline text-xs sm:text-sm text-amber-300 truncate max-w-[200px]">
-                    {focusedTag.nameAr}
-                  </span>
-                </>
-              )}
-            </div>
+            <button
+              type="button"
+              onClick={handleReturnHome}
+              className="pointer-events-auto flex h-[40px] w-[40px] items-center justify-center rounded-xl border border-stone-700/80 bg-stone-900/92 text-amber-300 hover:bg-stone-800 hover:text-amber-200 transition-colors shadow-lg cursor-pointer shrink-0"
+              title="العودة إلى البداية"
+              aria-label="العودة إلى البداية"
+            >
+              <Home className="h-4 w-4" />
+            </button>
 
             <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
               {/* Combined Departments Icon-Only Button */}
@@ -463,6 +626,7 @@ export default function App() {
               {/* Toggle Element Click Selection (for easy touch navigation) */}
               <button
                 type="button"
+                data-silent-click="true"
                 onClick={handleToggleSelection}
                 className={`flex h-[40px] w-[40px] items-center justify-center rounded-xl border transition-colors cursor-pointer ${
                   selectionEnabled
@@ -495,7 +659,7 @@ export default function App() {
                   setShowTroubleshooting(false);
                 }}
                 className={`flex min-h-[40px] items-center gap-1.5 rounded-xl border px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                  simState.activeFault !== 'none'
+                  simState.activeFault !== 'none' || Boolean(liveCarrySep)
                     ? 'border-red-500 bg-red-950/92 text-red-200 hover:bg-red-900'
                     : showFaultPicker
                       ? 'border-amber-500 bg-amber-950/92 text-amber-200'
@@ -505,7 +669,9 @@ export default function App() {
               >
                 <AlertTriangle
                   className={`h-4 w-4 ${
-                    simState.activeFault !== 'none' ? 'text-red-400' : 'text-amber-400'
+                    simState.activeFault !== 'none' || Boolean(liveCarrySep)
+                      ? 'text-red-400'
+                      : 'text-amber-400'
                   }`}
                 />
                 <span className="hidden sm:inline">المحاكاة والأعطال</span>
@@ -558,28 +724,95 @@ export default function App() {
             </div>
           )}
 
-          {/* Element Click Inspector (3 Tabs: معلومات | تحكم | معايرة) */}
-          {selectedInfo && !showFaultPicker && !showTroubleshooting && (
-            <EquipmentInspector
-              key={selectedInfo.id}
-              info={selectedInfo}
-              sim={simState}
-              compactTopOffset={simState.activeFault !== 'none' && !simState.faultResolvedReport}
-              onUpdateSim={(updater) => engineRef.current?.updateSimulation(updater)}
-              onClose={handleCloseInspector}
-              onZoomTo={handleZoomToEquipment}
-            />
+          {/* Specialized Popups (Pipes / Manual Valves / Pneumatic CVs / Controllers / Separators) & Equipment Inspector */}
+          {!showFaultPicker && !showTroubleshooting && (
+            <>
+              {selectedPipe ? (
+                <PipePathPopup
+                  key={selectedPipe.id}
+                  pipe={selectedPipe}
+                  sim={simState}
+                  compactTopOffset={hasTopAlertBanner}
+                  onClose={handleCloseInspector}
+                />
+              ) : isSeparatorId(selectedEquipmentId) ? (
+                <SeparatorPopup
+                  key={selectedEquipmentId}
+                  sepId={selectedEquipmentId}
+                  sim={simState}
+                  isTransparent={transparentSeps[selectedEquipmentId]}
+                  compactTopOffset={hasTopAlertBanner}
+                  onToggleTransparency={handleToggleSeparatorTransparency}
+                  onUpdateSim={(updater) => engineRef.current?.updateSimulation(updater)}
+                  onClose={handleCloseInspector}
+                  onZoomTo={handleZoomToEquipment}
+                />
+              ) : isControlValveId(selectedEquipmentId) ? (
+                <ControlValvePopup
+                  key={selectedEquipmentId}
+                  cvId={selectedEquipmentId}
+                  sim={simState}
+                  compactTopOffset={hasTopAlertBanner}
+                  onUpdateSim={(updater) => engineRef.current?.updateSimulation(updater)}
+                  onClose={handleCloseInspector}
+                  onZoomTo={handleZoomToEquipment}
+                />
+              ) : isControllerId(selectedEquipmentId) && selectedEquipmentId ? (
+                <ControllerPopup
+                  key={selectedEquipmentId}
+                  controllerId={selectedEquipmentId}
+                  sim={simState}
+                  compactTopOffset={hasTopAlertBanner}
+                  onUpdateSim={(updater) => engineRef.current?.updateSimulation(updater)}
+                  onClose={handleCloseInspector}
+                  onZoomTo={handleZoomToEquipment}
+                />
+              ) : isFloatOrGaugeId(selectedEquipmentId) && selectedEquipmentId ? (
+                <FloatAndGaugePopup
+                  key={selectedEquipmentId}
+                  equipmentId={selectedEquipmentId}
+                  sim={simState}
+                  compactTopOffset={hasTopAlertBanner}
+                  onUpdateSim={(updater) => engineRef.current?.updateSimulation(updater)}
+                  onClose={handleCloseInspector}
+                  onZoomTo={handleZoomToEquipment}
+                />
+              ) : isManualValveId(selectedEquipmentId) && selectedEquipmentId ? (
+                <ManualValvePopup
+                  key={selectedEquipmentId}
+                  valveId={selectedEquipmentId}
+                  sim={simState}
+                  compactTopOffset={hasTopAlertBanner}
+                  onUpdateSim={(updater) => engineRef.current?.updateSimulation(updater)}
+                  onClose={handleCloseInspector}
+                  onZoomTo={handleZoomToEquipment}
+                />
+              ) : (
+                selectedInfo && (
+                  <EquipmentInspector
+                    key={selectedInfo.id}
+                    info={selectedInfo}
+                    sim={simState}
+                    compactTopOffset={hasTopAlertBanner}
+                    onUpdateSim={(updater) => engineRef.current?.updateSimulation(updater)}
+                    onClose={handleCloseInspector}
+                    onZoomTo={handleZoomToEquipment}
+                  />
+                )
+              )}
+            </>
           )}
 
           {/* Fault Simulation Modal / Floating Stop Bar / Resolution Report */}
           <FaultSimulationModal
             isOpen={showFaultPicker}
-            inspectorOpen={Boolean(selectedInfo)}
+            inspectorOpen={Boolean(selectedInfo || selectedPipe)}
             sim={simState}
             onClosePicker={() => setShowFaultPicker(false)}
             onLaunchFault={handleLaunchFault}
             onStopSimulation={handleStopFaultSimulation}
             onFocusFault={(sc) => engineRef.current?.focusFaultScenario(sc)}
+            onFocusCarryOverSep={(sid) => engineRef.current?.focusCarryOverSeparator(sid)}
           />
 
           {/* Troubleshooting Guide Modal (8 Problems + أرني مكانها) */}

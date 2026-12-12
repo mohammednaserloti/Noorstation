@@ -13,10 +13,12 @@ export type CameraMode = 'orbit' | 'buttons';
 
 export type CameraPresetId =
   | 'overview'
-  | 'manifold'
-  | 'separators'
-  | 'sep3'
+  | 'sep_test'
+  | 'sep_1'
+  | 'sep_2'
+  | 'sep_3'
   | 'scrubber'
+  | 'manifold'
   | 'pumps_sump'
   | 'flare'
   | 'electrical_air';
@@ -41,12 +43,23 @@ export interface NozzlePort {
 export interface PipeSegment {
   id: string;
   label: string;
+  labelAr?: string;
+  fromAr?: string;
+  toAr?: string;
   fromNozzleId: string;
   toNozzleId: string;
   radius: number;
   fluidType: FluidType;
   waypoints?: THREE.Vector3[];
   supportMode?: 'sleeper' | 'riser' | 'rack' | 'tubing';
+}
+
+export interface PipeSelectionInfo {
+  id: string;
+  labelAr: string;
+  fromAr: string;
+  toAr: string;
+  fluidType: FluidType;
 }
 
 export interface LooseEndInfo {
@@ -140,12 +153,32 @@ export interface PipePathRecord {
 
 export type SeparatorId = 'sep_test' | 'sep_1' | 'sep_2' | 'sep_3';
 
+export type ControlValveId =
+  | 'test_oil_train_cv'
+  | 'sep1_oil_train_cv'
+  | 'sep2_oil_train_cv'
+  | 'sep_test_gas_train_cv'
+  | 'sep_1_gas_train_cv'
+  | 'sep_2_gas_train_cv'
+  | 'pumps_gas_cv';
+
+export interface CvControllerSettings {
+  setpoint: number;      // Target level (0..60) or pressure (kg/cm2)
+  pbPct: number;         // Proportional Band % (10..200)
+  resetRate: number;     // Integral Reset rate (0..5 repeats/min)
+  autoMode: boolean;     // true = AUTO loop, false = MANUAL opening
+  manualOpening: number; // 0..1 when autoMode is false
+  integralAcc: number;   // accumulated reset term
+}
+
 export type WellRoute = 'prod' | 'test' | 'closed';
 
 export interface ManifoldWellState {
-  wellNumber: number; // 1..18
-  isoValveOpen: boolean; // V1
-  route: WellRoute;      // V2 routing (S1 / Test / Closed)
+  wellNumber: number;    // 1..18
+  isoValveOpen: boolean; // Kept for summary compatibility
+  route: WellRoute;      // Derived from testValveOpen & s1ValveOpen
+  testValveOpen: number; // 0..1 opening of well -> Test branch valve
+  s1ValveOpen: number;   // 0..1 opening of well -> S1 branch valve
 }
 
 export interface ValveTrainManualState {
@@ -178,7 +211,14 @@ export interface SeparatorSimState {
   blowByActive: boolean;
 }
 
-export type ActiveFaultScenario = 'none' | 'carry_over' | 'gas_blow_by' | 'air_loss';
+export type ActiveFaultScenario =
+  | 'none'
+  | 'carry_over'
+  | 'gas_blow_by'
+  | 'air_loss'
+  | 'overpressure_psv'
+  | 'pump_export_block'
+  | 'power_blackout';
 
 export interface FaultResolutionReport {
   scenario: Exclude<ActiveFaultScenario, 'none'>;
@@ -196,6 +236,8 @@ export interface SimulationState {
   manifoldToTestOpen: boolean;
   manifoldToSep1Open: boolean;
   wells: ManifoldWellState[];
+  manualValves: Record<string, number>; // Continuous 0..1 opening for every manual gate valve
+  cvControllers: Record<ControlValveId, CvControllerSettings>;
   instrumentAirOk: boolean;
   airHeaderValveOpen: boolean;
   powerOk: boolean;

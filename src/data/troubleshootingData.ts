@@ -17,20 +17,20 @@ export const TROUBLESHOOTING_ITEMS: TroubleshootingItem[] = [
     titleAr: '1. هروب النفط مع الغاز (Carry Over)',
     titleEn: 'Liquid Carry Over',
     targetEquipmentId: 'sep_1',
-    cameraPreset: 'separators',
+    cameraPreset: 'sep_1',
     symptomsAr: [
       'ارتفاع قراءة مبين المستوى الزجاجي (Gauge Glass) فوق 50/60.',
-      'ظهور قطرات أو كميات من النفط في السكربر وتصاعد دخان كثيف/لهب متقطع في الـ High Flare.',
+      'ظهور غاز أسود خارج من العازلة S1 وتصاعد دخان أسود كثيف من الفلير العالي.',
       'انخفاض كمية النفط الواصلة إلى العازلة التالية أو تذبذب ضغط العازلة.',
     ],
     causesAr: [
-      'انغلاق صمام خروج النفط (ATO) أو إغلاق أحد صمامي العزل اليدويين قبله/بعده.',
+      'انغلاق أحد صمامي العزل اليدويين حول صمام خروج النفط (خصوصاً الصمام بعد صمام السيطرة) أو انغلاق صمام السيطرة.',
       'عطل في مسيطر المستوى (Fisher 2502 / 2503) أو انسداد/عزل الطوافة.',
       'زيادة تدفق الآبار من المني فولد بأعلى من طاقة تصريف خط النفط.',
     ],
     treatmentStepsAr: [
       'افحص مبين المستوى فوراً وقارن بينه وبين إشارة خرج المسيطر (3–15 psi).',
-      'تأكد من أن صمامي العزل حول صمام السيطرة على النفط مفتوحان بالكامل.',
+      'تأكد من فتح صمامي العزل اليدويين قبل وبعد صمام السيطرة على النفط بالكامل.',
       'افتح صمام الـ Bypass اليدوي جزئياً لتنزيل المستوى تدريجياً إلى 35/60 ثم افحص المسيطر والطوافة.',
       'افتح صمام Drain أسفل السكربر لتصريف النفط المتجمع إلى المُعدة.',
     ],
@@ -40,7 +40,7 @@ export const TROUBLESHOOTING_ITEMS: TroubleshootingItem[] = [
     titleAr: '2. هروب الغاز من أسفل العازلة (Gas Blow-by)',
     titleEn: 'Gas Blow-by',
     targetEquipmentId: 'sep1_oil_train_cv',
-    cameraPreset: 'separators',
+    cameraPreset: 'sep_1',
     symptomsAr: [
       'هبوط مستوى السائل في مبين المستوى إلى قرب الصفر (< 6/60).',
       'ارتفاع مفاجئ في ضغط العازلة التالية (مثلاً ارتفاع ضغط S2 من 5 إلى > 6.5 kg/cm²).',
@@ -62,7 +62,7 @@ export const TROUBLESHOOTING_ITEMS: TroubleshootingItem[] = [
     titleAr: '3. ارتفاع ضغط العازلة',
     titleEn: 'High Separator Pressure',
     targetEquipmentId: 'pc_sep1_4150k',
-    cameraPreset: 'separators',
+    cameraPreset: 'sep_1',
     symptomsAr: [
       'ارتفاع قراءة مقياس الضغط (PI) أعلى العازلة فوق القيمة الطبيعية (10 لـ Test/S1، 5 لـ S2، 0 لـ S3).',
       'احتمال انفتاح صمام الأمان (PSV) وتنفيس الغاز بقوة نحو الفلير.',
@@ -83,7 +83,7 @@ export const TROUBLESHOOTING_ITEMS: TroubleshootingItem[] = [
     titleAr: '4. تذبذب صمام السيطرة (Hunting / Oscillation)',
     titleEn: 'Control Valve Hunting',
     targetEquipmentId: 'sep1_oil_train_cv',
-    cameraPreset: 'separators',
+    cameraPreset: 'sep_1',
     symptomsAr: [
       'تأرجح مستمر وسريع في ساق صمام السيطرة (صعوداً وهبوطاً).',
       'تذبذب ضغط إشارة الخرج (3–15 psi) وعدم ثبات مستوى السائل أو الضغط.',
@@ -104,7 +104,7 @@ export const TROUBLESHOOTING_ITEMS: TroubleshootingItem[] = [
     titleAr: '5. قراءة خاطئة لمبين المستوى (Gauge Glass)',
     titleEn: 'False Level Gauge Reading',
     targetEquipmentId: 'sep_1_gauge_glass',
-    cameraPreset: 'separators',
+    cameraPreset: 'sep_1',
     symptomsAr: [
       'ثبات قراءة مبين المستوى عند رقم واحد رغم تغير التدفق أو اختلافه عن تصرف المسيطر.',
       'ظهور مستوى مرتفع أو منخفض بشكل غير منطقي مقارنة بحركة صمام النفط.',
@@ -125,7 +125,7 @@ export const TROUBLESHOOTING_ITEMS: TroubleshootingItem[] = [
     titleAr: '6. عطل الطوافة أو المسيطر',
     titleEn: 'Displacer Float / Controller Fault',
     targetEquipmentId: 'sep_1_float',
-    cameraPreset: 'separators',
+    cameraPreset: 'sep_1',
     symptomsAr: [
       'عدم تغير إشارة الخرج (3–15 psi) رغم تغير مستوى النفط الفعلي في مبين المستوى.',
       'انحشار الطوافة (Stuck Displacer) أو كسر/فلتان ذراع العزم أو انحراف المعايرة.',
@@ -171,7 +171,7 @@ export const TROUBLESHOOTING_ITEMS: TroubleshootingItem[] = [
     cameraPreset: 'pumps_sump',
     symptomsAr: [
       'توقف حركة مكابس المضخات A و C وهبوط عداد التصدير إلى صفر.',
-      'بدء ارتفاع مستوى النفط في العازلة الثالثة المرتفعة S3 فوق 15/60.',
+      'بدء ارتفاع مستوى النفط في العازلة الثالثة S3 فوق 15/60.',
     ],
     causesAr: [
       'انغلاق صمام غاز المضخات (ATO) بسبب فقدان هواء السيطرة أو هبوط مستوى S3 عن الحد الأدنى.',

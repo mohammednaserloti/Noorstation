@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { createStationMaterials, StationMaterials } from './materials';
 import { buildCompleteStation, FlareSystemHandle } from './stationLayout';
-import { StationFlowVisualizer } from './flowVisualizer';
+import { DynamicStationHandles, StationFlowVisualizer } from './flowVisualizer';
 import { StationAudioEngine } from '../audio/stationAudio';
 import {
   createInitialSimulationState,
@@ -15,6 +15,8 @@ import {
   CameraPreset,
   CameraPresetId,
   EquipmentTag,
+  PipeSelectionInfo,
+  SeparatorId,
   SimulationState,
   VerificationResult,
 } from './types';
@@ -23,18 +25,30 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'overview',
     labelAr: 'المحطة كاملة',
-    position: [2, 24, 52],
-    target: [0, 2.2, -2],
+    position: [4, 30, 68],
+    target: [-4, 2.0, -8],
   },
   {
-    id: 'separators',
-    labelAr: 'صف العازلات',
-    position: [-6, 9, 20],
-    target: [-6, 2.5, 0],
+    id: 'sep_test',
+    labelAr: 'عازلة Test',
+    position: [-24, 6.8, 12.5],
+    target: [-24, 2.0, 0],
   },
   {
-    id: 'sep3',
-    labelAr: 'S3 المرتفعة',
+    id: 'sep_1',
+    labelAr: 'العازلة S1',
+    position: [-12, 6.8, 12.5],
+    target: [-12, 2.1, 0],
+  },
+  {
+    id: 'sep_2',
+    labelAr: 'العازلة S2',
+    position: [0, 6.8, 12.5],
+    target: [0, 2.1, 0],
+  },
+  {
+    id: 'sep_3',
+    labelAr: 'العازلة S3',
     position: [18, 12, 13],
     target: [12, 6.2, 0],
   },
@@ -59,8 +73,8 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'flare',
     labelAr: 'الفلير',
-    position: [22, 17, -14],
-    target: [38.5, 11, -38],
+    position: [18, 20, -46],
+    target: [39.5, 11, -74],
   },
   {
     id: 'electrical_air',
@@ -85,6 +99,7 @@ export type CameraButtonAction =
 export interface StationEngineCallbacks {
   onFocusTag?: (tag: EquipmentTag | null) => void;
   onSelectEquipment?: (equipmentId: string | null) => void;
+  onSelectPipe?: (pipe: PipeSelectionInfo | null) => void;
   onSimulationTick?: (sim: SimulationState) => void;
   onContextLost?: (lost: boolean) => void;
 }
@@ -93,6 +108,7 @@ const _offset = new THREE.Vector3();
 const _spherical = new THREE.Spherical();
 const _forward = new THREE.Vector3();
 const _right = new THREE.Vector3();
+const _highlightTint = new THREE.Color(0x22d3ee);
 
 export class StationSceneEngine {
   private renderer: THREE.WebGLRenderer;
@@ -133,6 +149,7 @@ export class StationSceneEngine {
   private lastHoverCheck = 0;
   private selectionEnabled = true;
   private stationEntered = false;
+  private welcomeOrbitAngle = 0.65;
   private appBackgrounded = false;
 
   private audio = new StationAudioEngine();
@@ -142,9 +159,18 @@ export class StationSceneEngine {
   private faultSignSprite: THREE.Sprite;
   private faultSignTexture: THREE.CanvasTexture;
   private faultSignCanvas: HTMLCanvasElement;
-  private lastRenderedFault: ActiveFaultScenario = 'none';
+  private lastRenderedFault = 'none';
 
   private highlightedMeshes: { mesh: THREE.Mesh; origMat: THREE.Material | THREE.Material[] }[] = [];
+  private selectedEquipmentId: string | null = null;
+  private selectedPipeId: string | null = null;
+  private separatorHandles: DynamicStationHandles['separators'];
+  private transparentSeparators: Record<SeparatorId, boolean> = {
+    sep_test: false,
+    sep_1: false,
+    sep_2: false,
+    sep_3: false,
+  };
 
   public readonly verificationReport: VerificationResult;
 
@@ -183,7 +209,7 @@ export class StationSceneEngine {
     this.scene = new THREE.Scene();
     const skyColor = new THREE.Color(0xe6d4b5);
     this.scene.background = skyColor;
-    this.scene.fog = new THREE.FogExp2(0xe6d4b5, 0.0046);
+    this.scene.fog = new THREE.FogExp2(0xe6d4b5, 0.0032);
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
@@ -191,18 +217,19 @@ export class StationSceneEngine {
     pmrem.dispose();
 
     const aspect = Math.max(0.5, container.clientWidth / Math.max(1, container.clientHeight));
-    this.camera = new THREE.PerspectiveCamera(48, aspect, 0.25, 360);
+    this.camera = new THREE.PerspectiveCamera(48, aspect, 0.25, 480);
     const initial = CAMERA_PRESETS[0];
     this.camera.position.set(...initial.position);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.target.set(...initial.target);
+    this.controls.enabled = false;
     this.controls.enableDamping = !this.isSoftwareGl;
     this.controls.dampingFactor = 0.075;
     this.controls.maxPolarAngle = Math.PI / 2 - 0.025;
     this.controls.minPolarAngle = 0.08;
     this.controls.minDistance = 3.2;
-    this.controls.maxDistance = 135;
+    this.controls.maxDistance = 190;
     this.controls.screenSpacePanning = false;
     this.controls.touches = {
       ONE: THREE.TOUCH.ROTATE,
@@ -223,13 +250,13 @@ export class StationSceneEngine {
     this.sunLight.castShadow = !this.isSoftwareGl;
     this.sunLight.shadow.mapSize.width = 2048;
     this.sunLight.shadow.mapSize.height = 2048;
-    const d = 62;
+    const d = 84;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
     this.sunLight.shadow.camera.near = 10;
-    this.sunLight.shadow.camera.far = 175;
+    this.sunLight.shadow.camera.far = 210;
     this.sunLight.shadow.bias = -0.0004;
     this.sunLight.shadow.normalBias = 0.025;
     this.scene.add(this.sunLight);
@@ -253,6 +280,7 @@ export class StationSceneEngine {
     this.tags = built.tags;
     this.flareHandle = built.flareHandle;
     this.nightLights = built.nightLights;
+    this.separatorHandles = built.dynamicHandles.separators;
     this.verificationReport = built.verificationReport;
 
     this.flowVisualizer = new StationFlowVisualizer(
@@ -317,7 +345,18 @@ export class StationSceneEngine {
 
   public setEntered(entered: boolean): void {
     this.stationEntered = entered;
-    if (entered) this.audio.unlock();
+    this.controls.enabled = entered;
+    if (entered) {
+      this.audio.unlock();
+      this.goToPreset('overview');
+    } else {
+      this.transitionPos = null;
+      this.transitionTarget = null;
+      this.welcomeOrbitAngle = Math.atan2(
+        this.camera.position.x - (-3),
+        this.camera.position.z - (-5),
+      );
+    }
   }
 
   public setSelectionEnabled(enabled: boolean): void {
@@ -332,11 +371,48 @@ export class StationSceneEngine {
     this.audio.setMuted(muted);
   }
 
+  public playUiClick(): void {
+    this.audio.playUiClickSound();
+  }
+
   public isAudioMuted(): boolean {
     return this.audio.isMuted();
   }
 
-  private drawFaultSignTexture(scenario: Exclude<ActiveFaultScenario, 'none'>): void {
+  public isSeparatorTransparent(sepId: SeparatorId): boolean {
+    return this.transparentSeparators[sepId];
+  }
+
+  public setSeparatorTransparent(sepId: SeparatorId, transparent: boolean): void {
+    this.transparentSeparators[sepId] = transparent;
+    const handle = this.separatorHandles[sepId];
+    if (!handle?.shellMat) return;
+
+    const applyTransparency = (mat: THREE.MeshStandardMaterial) => {
+      mat.transparent = transparent;
+      mat.opacity = transparent ? 0.22 : 1.0;
+      mat.depthWrite = !transparent;
+      mat.needsUpdate = true;
+    };
+
+    applyTransparency(handle.shellMat);
+    if (handle.internalsGroup) {
+      handle.internalsGroup.visible = transparent;
+    }
+    for (const item of this.highlightedMeshes) {
+      if (item.origMat === handle.shellMat && !Array.isArray(item.mesh.material)) {
+        applyTransparency(item.mesh.material as THREE.MeshStandardMaterial);
+      }
+    }
+  }
+
+  public toggleSeparatorTransparency(sepId: SeparatorId): boolean {
+    const next = !this.transparentSeparators[sepId];
+    this.setSeparatorTransparent(sepId, next);
+    return next;
+  }
+
+  private drawFaultSignTexture(alertKey: string): void {
     const ctx = this.faultSignCanvas.getContext('2d');
     if (!ctx) return;
 
@@ -377,20 +453,27 @@ export class StationSceneEngine {
     ctx.textBaseline = 'middle';
     ctx.fillText('!', cx, cy + 8);
 
-    const titles: Record<Exclude<ActiveFaultScenario, 'none'>, { ar: string; en: string }> = {
+    const titles: Record<string, { ar: string; en: string }> = {
       carry_over: { ar: 'عطل: هروب النفط للغاز', en: 'CARRY OVER WARNING' },
       gas_blow_by: { ar: 'عطل: هروب الغاز للنفط', en: 'GAS BLOW-BY WARNING' },
       air_loss: { ar: 'عطل: فقدان هواء السيطرة', en: 'INSTRUMENT AIR LOSS' },
+      overpressure_psv: { ar: 'عطل: ارتفاع ضغط وفتح PSV', en: 'HIGH PRESSURE · PSV OPEN' },
+      pump_export_block: { ar: 'عطل: انسداد خط التصدير', en: 'EXPORT BLOCKED · S3 HIGH' },
+      power_blackout: { ar: 'عطل: انقطاع الكهرباء العام', en: 'ELECTRICAL BLACKOUT' },
+      manual_carry_sep_test: { ar: 'تنبيه: هروب نفط Test للغاز', en: 'TEST CARRY OVER ALERT' },
+      manual_carry_sep_1: { ar: 'تنبيه: هروب نفط S1 للغاز', en: 'S1 CARRY OVER ALERT' },
+      manual_carry_sep_2: { ar: 'تنبيه: هروب نفط S2 للغاز', en: 'S2 CARRY OVER ALERT' },
+      manual_carry_sep_3: { ar: 'تنبيه: هروب نفط S3 للغاز', en: 'S3 CARRY OVER ALERT' },
     };
-    const meta = titles[scenario];
+    const meta = titles[alertKey] ?? titles.carry_over;
 
     ctx.fillStyle = '#fef08a';
-    ctx.font = 'bold 31px sans-serif';
+    ctx.font = 'bold 29px sans-serif';
     ctx.textAlign = 'right';
     ctx.fillText(meta.ar, w - 135, h / 2 - 18);
 
     ctx.fillStyle = '#fca5a5';
-    ctx.font = 'bold 21px monospace';
+    ctx.font = 'bold 20px monospace';
     ctx.fillText(meta.en, w - 135, h / 2 + 26);
 
     this.faultSignTexture.needsUpdate = true;
@@ -398,23 +481,44 @@ export class StationSceneEngine {
 
   private updateFaultBeacon(elapsed: number): void {
     const active = this.simState.activeFault;
-    if (active === 'none' || this.simState.faultResolvedReport) {
+    const carrySep = (['sep_test', 'sep_1', 'sep_2', 'sep_3'] as SeparatorId[]).find(
+      (sid) => this.simState.separators[sid].carryOverActive,
+    );
+
+    let alertKey = 'none';
+    if (active !== 'none' && !this.simState.faultResolvedReport) {
+      alertKey = active;
+    } else if (carrySep) {
+      alertKey = `manual_carry_${carrySep}`;
+    }
+
+    if (alertKey === 'none') {
       this.faultBeaconGroup.visible = false;
       this.lastRenderedFault = 'none';
       return;
     }
 
-    if (active !== this.lastRenderedFault) {
-      this.lastRenderedFault = active;
-      this.drawFaultSignTexture(active);
+    if (alertKey !== this.lastRenderedFault) {
+      this.lastRenderedFault = alertKey;
+      this.drawFaultSignTexture(alertKey);
     }
 
     this.faultBeaconGroup.visible = true;
     const bob = Math.sin(elapsed * 4.5) * 0.22;
-    if (active === 'carry_over') {
-      this.faultBeaconGroup.position.set(-12, 4.4 + bob, -0.4);
-    } else if (active === 'gas_blow_by') {
+    if (alertKey === 'carry_over' || alertKey === 'manual_carry_sep_1') {
+      this.faultBeaconGroup.position.set(-12, 4.5 + bob, -0.4);
+    } else if (alertKey === 'manual_carry_sep_test') {
+      this.faultBeaconGroup.position.set(-24, 4.4 + bob, -0.4);
+    } else if (alertKey === 'manual_carry_sep_2') {
+      this.faultBeaconGroup.position.set(0, 4.5 + bob, -0.4);
+    } else if (alertKey === 'manual_carry_sep_3' || alertKey === 'pump_export_block') {
+      this.faultBeaconGroup.position.set(12, 8.9 + bob, -0.4);
+    } else if (alertKey === 'gas_blow_by') {
       this.faultBeaconGroup.position.set(-6.2, 2.7 + bob, 2.2);
+    } else if (alertKey === 'overpressure_psv') {
+      this.faultBeaconGroup.position.set(-12, 4.6 + bob, -3.5);
+    } else if (alertKey === 'power_blackout') {
+      this.faultBeaconGroup.position.set(-45, 5.2 + bob, -2.0);
     } else {
       this.faultBeaconGroup.position.set(-51.0, 4.6 + bob, 4.0);
     }
@@ -428,7 +532,7 @@ export class StationSceneEngine {
     this.nightMode = night;
     if (night) {
       this.scene.background = new THREE.Color(0x060b16);
-      this.scene.fog = new THREE.FogExp2(0x060b16, 0.0052);
+      this.scene.fog = new THREE.FogExp2(0x060b16, 0.0036);
       this.hemiLight.color.setHex(0x334155);
       this.hemiLight.groundColor.setHex(0x0f172a);
       this.hemiLight.intensity = 0.35;
@@ -443,7 +547,7 @@ export class StationSceneEngine {
       });
     } else {
       this.scene.background = new THREE.Color(0xe6d4b5);
-      this.scene.fog = new THREE.FogExp2(0xe6d4b5, 0.0046);
+      this.scene.fog = new THREE.FogExp2(0xe6d4b5, 0.0032);
       this.hemiLight.color.setHex(0xdbeafe);
       this.hemiLight.groundColor.setHex(0xc29b68);
       this.hemiLight.intensity = 0.72;
@@ -470,8 +574,30 @@ export class StationSceneEngine {
     } else if (scenario === 'gas_blow_by') {
       this.transitionTarget = new THREE.Vector3(-6, 1.6, 1.5);
       this.transitionPos = new THREE.Vector3(-6, 6.8, 14.5);
-    } else if (scenario === 'air_loss') {
+    } else if (scenario === 'air_loss' || scenario === 'power_blackout') {
       this.goToPreset('electrical_air');
+    } else if (scenario === 'overpressure_psv') {
+      this.transitionTarget = new THREE.Vector3(-12, 2.4, -4.5);
+      this.transitionPos = new THREE.Vector3(-4, 7.2, -16);
+    } else if (scenario === 'pump_export_block') {
+      this.transitionTarget = new THREE.Vector3(24, 3.0, 8);
+      this.transitionPos = new THREE.Vector3(44, 12, 26);
+    }
+  }
+
+  public focusCarryOverSeparator(sepId: SeparatorId): void {
+    if (sepId === 'sep_test') {
+      this.transitionTarget = new THREE.Vector3(-22, 2.0, 1.2);
+      this.transitionPos = new THREE.Vector3(-22, 7.5, 13.5);
+    } else if (sepId === 'sep_1') {
+      this.transitionTarget = new THREE.Vector3(-10, 2.2, 1.2);
+      this.transitionPos = new THREE.Vector3(-10, 7.5, 13.5);
+    } else if (sepId === 'sep_2') {
+      this.transitionTarget = new THREE.Vector3(2, 2.2, 1.2);
+      this.transitionPos = new THREE.Vector3(2, 7.5, 13.5);
+    } else {
+      this.transitionTarget = new THREE.Vector3(22, 3.0, 8);
+      this.transitionPos = new THREE.Vector3(42, 12, 26);
     }
   }
 
@@ -495,17 +621,46 @@ export class StationSceneEngine {
     return null;
   }
 
-  private raycastAtClientPoint(clientX: number, clientY: number): THREE.Intersection | null {
+  private resolvePipeInfo(obj: THREE.Object3D | null): PipeSelectionInfo | null {
+    let curr: THREE.Object3D | null = obj;
+    while (curr) {
+      if (curr.userData?.pipeInfo) {
+        return curr.userData.pipeInfo as PipeSelectionInfo;
+      }
+      curr = curr.parent;
+    }
+    return null;
+  }
+
+  private raycastAtClientPoint(clientX: number, clientY: number): {
+    hit: THREE.Intersection | null;
+    equipmentId: string | null;
+    pipeInfo: PipeSelectionInfo | null;
+  } {
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.pointerNDC.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     this.pointerNDC.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     this.raycaster.setFromCamera(this.pointerNDC, this.camera);
     const hits = this.raycaster.intersectObjects(this.stationRoot.children, true);
+
+    let manifoldFallback: THREE.Intersection | null = null;
     for (const hit of hits) {
       const eqId = this.resolveEquipmentId(hit.object);
-      if (eqId) return hit;
+      if (eqId && eqId !== 'manifold') {
+        return { hit, equipmentId: eqId, pipeInfo: null };
+      }
+      const pipeInfo = this.resolvePipeInfo(hit.object);
+      if (pipeInfo) {
+        return { hit, equipmentId: null, pipeInfo };
+      }
+      if (eqId === 'manifold' && !manifoldFallback) {
+        manifoldFallback = hit;
+      }
     }
-    return hits.length > 0 ? hits[0] : null;
+    if (manifoldFallback) {
+      return { hit: manifoldFallback, equipmentId: 'manifold', pipeInfo: null };
+    }
+    return { hit: hits.length > 0 ? hits[0] : null, equipmentId: null, pipeInfo: null };
   }
 
   private onPointerDown = (e: PointerEvent): void => {
@@ -524,17 +679,34 @@ export class StationSceneEngine {
     const dt = performance.now() - this.pointerDownInfo.time;
     this.pointerDownInfo = null;
 
-    if (dist > 9 || dt > 380) return;
+    if (dist > 12 || dt > 480) return;
     if (!this.selectionEnabled) return;
 
-    const hit = this.raycastAtClientPoint(e.clientX, e.clientY);
-    if (hit) {
-      const eqId = this.resolveEquipmentId(hit.object);
-      if (eqId) {
-        this.audio.playClickSound(eqId);
-        this.highlightEquipment(eqId);
-        this.callbacks.onSelectEquipment?.(eqId);
+    const picked = this.raycastAtClientPoint(e.clientX, e.clientY);
+    if (picked.equipmentId) {
+      if (picked.equipmentId === this.selectedEquipmentId) {
+        this.audio.playClickSound(picked.equipmentId);
+        this.highlightEquipment(null);
+        this.callbacks.onSelectPipe?.(null);
+        this.callbacks.onSelectEquipment?.(null);
+        return;
       }
+      this.audio.playClickSound(picked.equipmentId);
+      this.highlightEquipment(picked.equipmentId);
+      this.callbacks.onSelectPipe?.(null);
+      this.callbacks.onSelectEquipment?.(picked.equipmentId);
+    } else if (picked.pipeInfo) {
+      if (picked.pipeInfo.id === this.selectedPipeId) {
+        this.audio.playClickSound(picked.pipeInfo.id);
+        this.highlightPipe(null);
+        this.callbacks.onSelectEquipment?.(null);
+        this.callbacks.onSelectPipe?.(null);
+        return;
+      }
+      this.audio.playClickSound(picked.pipeInfo.id);
+      this.highlightPipe(picked.pipeInfo.id);
+      this.callbacks.onSelectEquipment?.(null);
+      this.callbacks.onSelectPipe?.(picked.pipeInfo);
     }
   };
 
@@ -548,9 +720,9 @@ export class StationSceneEngine {
     if (now - this.lastHoverCheck < 75) return;
     this.lastHoverCheck = now;
 
-    const hit = this.raycastAtClientPoint(e.clientX, e.clientY);
-    const eqId = hit ? this.resolveEquipmentId(hit.object) : null;
-    this.renderer.domElement.style.cursor = eqId ? 'pointer' : 'grab';
+    const picked = this.raycastAtClientPoint(e.clientX, e.clientY);
+    this.renderer.domElement.style.cursor =
+      picked.equipmentId || picked.pipeInfo ? 'pointer' : 'grab';
   };
 
   private onDblClick = (e: MouseEvent): void => {
@@ -621,7 +793,7 @@ export class StationSceneEngine {
     canvas.addEventListener('webglcontextrestored', this.onContextRestored);
   }
 
-  public highlightEquipment(equipmentId: string | null): void {
+  private clearHighlights(): void {
     for (const item of this.highlightedMeshes) {
       if (Array.isArray(item.mesh.material)) {
         item.mesh.material.forEach((m) => m.dispose());
@@ -631,26 +803,54 @@ export class StationSceneEngine {
       item.mesh.material = item.origMat;
     }
     this.highlightedMeshes = [];
+    this.selectedEquipmentId = null;
+    this.selectedPipeId = null;
+  }
 
-    if (!equipmentId) return;
-
+  private applyMeshHighlight(
+    predicate: (obj: THREE.Object3D) => boolean,
+    emissiveHex: number,
+    emissiveIntensity: number,
+  ): void {
     this.stationRoot.traverse((obj) => {
-      if (
-        (obj as THREE.Mesh).isMesh &&
-        !(obj as THREE.InstancedMesh).isInstancedMesh &&
-        obj.userData?.equipmentId === equipmentId
-      ) {
+      if ((obj as THREE.Mesh).isMesh && predicate(obj)) {
         const mesh = obj as THREE.Mesh;
         const origMat = mesh.material;
-        if (!Array.isArray(origMat) && (origMat as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+        if (
+          !Array.isArray(origMat) &&
+          (origMat as THREE.MeshStandardMaterial).isMeshStandardMaterial
+        ) {
           const clone = (origMat as THREE.MeshStandardMaterial).clone();
-          clone.emissive.setHex(0xd97706);
-          clone.emissiveIntensity = 0.28;
+          clone.color.lerp(_highlightTint, 0.68);
+          clone.emissive.setHex(emissiveHex);
+          clone.emissiveIntensity = emissiveIntensity;
           this.highlightedMeshes.push({ mesh, origMat });
           mesh.material = clone;
         }
       }
     });
+  }
+
+  public highlightEquipment(equipmentId: string | null): void {
+    this.clearHighlights();
+    if (!equipmentId) return;
+    this.selectedEquipmentId = equipmentId;
+    this.applyMeshHighlight(
+      (obj) => obj.userData?.equipmentId === equipmentId && !obj.userData?.skipHighlight,
+      0x06b6d4,
+      0.78,
+    );
+  }
+
+  public highlightPipe(pipeId: string | null): void {
+    this.clearHighlights();
+    if (!pipeId) return;
+    this.selectedPipeId = pipeId;
+    this.applyMeshHighlight(
+      (obj) => obj.userData?.pipeId === pipeId && !obj.userData?.skipHighlight,
+      0x0891b2,
+      0.86,
+    );
   }
 
   public zoomToEquipment(equipmentId: string): void {
@@ -694,18 +894,25 @@ export class StationSceneEngine {
   }
 
   private zoomToScreenPoint(clientX: number, clientY: number): void {
-    const hit = this.raycastAtClientPoint(clientX, clientY);
-    if (!hit) return;
+    const picked = this.raycastAtClientPoint(clientX, clientY);
+    if (!picked.hit) return;
 
-    const hitPoint = hit.point.clone();
-    if (hitPoint.y < 0.03 && hitPoint.length() > 75) return;
+    const hitPoint = picked.hit.point.clone();
+    if (hitPoint.y < 0.03 && hitPoint.length() > 125) return;
     hitPoint.y = Math.max(0.4, hitPoint.y);
 
-    const eqId = this.resolveEquipmentId(hit.object);
-    if (eqId && this.selectionEnabled) {
-      this.audio.playClickSound(eqId);
-      this.highlightEquipment(eqId);
-      this.callbacks.onSelectEquipment?.(eqId);
+    if (this.selectionEnabled) {
+      if (picked.equipmentId) {
+        this.audio.playClickSound(picked.equipmentId);
+        this.highlightEquipment(picked.equipmentId);
+        this.callbacks.onSelectPipe?.(null);
+        this.callbacks.onSelectEquipment?.(picked.equipmentId);
+      } else if (picked.pipeInfo) {
+        this.audio.playClickSound(picked.pipeInfo.id);
+        this.highlightPipe(picked.pipeInfo.id);
+        this.callbacks.onSelectEquipment?.(null);
+        this.callbacks.onSelectPipe?.(picked.pipeInfo);
+      }
     }
 
     let matchedTag: EquipmentTag | null = null;
@@ -881,73 +1088,96 @@ export class StationSceneEngine {
       const delta = Math.min(0.1, this.clock.getDelta());
       const elapsed = this.clock.elapsedTime;
 
-      if (this.transitionPos && this.transitionTarget) {
-        const lambda = 5.5;
-        this.camera.position.x = THREE.MathUtils.damp(
-          this.camera.position.x,
-          this.transitionPos.x,
-          lambda,
-          delta,
+      if (!this.stationEntered) {
+        this.welcomeOrbitAngle += delta * 0.16;
+        const orbitCenterX = -3.0;
+        const orbitCenterY = 2.6;
+        const orbitCenterZ = -5.0;
+        const radius = 64 + Math.sin(this.welcomeOrbitAngle * 0.5) * 4;
+        const camY = 21 + Math.sin(this.welcomeOrbitAngle * 0.7) * 3.5;
+        this.camera.position.set(
+          orbitCenterX + Math.sin(this.welcomeOrbitAngle) * radius,
+          camY,
+          orbitCenterZ + Math.cos(this.welcomeOrbitAngle) * radius,
         );
-        this.camera.position.y = THREE.MathUtils.damp(
-          this.camera.position.y,
-          this.transitionPos.y,
-          lambda,
-          delta,
-        );
-        this.camera.position.z = THREE.MathUtils.damp(
-          this.camera.position.z,
-          this.transitionPos.z,
-          lambda,
-          delta,
-        );
-        this.controls.target.x = THREE.MathUtils.damp(
-          this.controls.target.x,
-          this.transitionTarget.x,
-          lambda,
-          delta,
-        );
-        this.controls.target.y = THREE.MathUtils.damp(
-          this.controls.target.y,
-          this.transitionTarget.y,
-          lambda,
-          delta,
-        );
-        this.controls.target.z = THREE.MathUtils.damp(
-          this.controls.target.z,
-          this.transitionTarget.z,
-          lambda,
-          delta,
-        );
+        this.controls.target.set(orbitCenterX, orbitCenterY, orbitCenterZ);
+        this.camera.lookAt(orbitCenterX, orbitCenterY, orbitCenterZ);
+      } else {
+        if (this.transitionPos && this.transitionTarget) {
+          const lambda = 5.5;
+          this.camera.position.x = THREE.MathUtils.damp(
+            this.camera.position.x,
+            this.transitionPos.x,
+            lambda,
+            delta,
+          );
+          this.camera.position.y = THREE.MathUtils.damp(
+            this.camera.position.y,
+            this.transitionPos.y,
+            lambda,
+            delta,
+          );
+          this.camera.position.z = THREE.MathUtils.damp(
+            this.camera.position.z,
+            this.transitionPos.z,
+            lambda,
+            delta,
+          );
+          this.controls.target.x = THREE.MathUtils.damp(
+            this.controls.target.x,
+            this.transitionTarget.x,
+            lambda,
+            delta,
+          );
+          this.controls.target.y = THREE.MathUtils.damp(
+            this.controls.target.y,
+            this.transitionTarget.y,
+            lambda,
+            delta,
+          );
+          this.controls.target.z = THREE.MathUtils.damp(
+            this.controls.target.z,
+            this.transitionTarget.z,
+            lambda,
+            delta,
+          );
 
-        if (
-          this.camera.position.distanceTo(this.transitionPos) < 0.08 &&
-          this.controls.target.distanceTo(this.transitionTarget) < 0.08
-        ) {
-          this.camera.position.copy(this.transitionPos);
-          this.controls.target.copy(this.transitionTarget);
-          this.transitionPos = null;
-          this.transitionTarget = null;
+          if (
+            this.camera.position.distanceTo(this.transitionPos) < 0.08 &&
+            this.controls.target.distanceTo(this.transitionTarget) < 0.08
+          ) {
+            this.camera.position.copy(this.transitionPos);
+            this.controls.target.copy(this.transitionTarget);
+            this.transitionPos = null;
+            this.transitionTarget = null;
+          }
         }
+
+        if (this.activeAction) {
+          this.applyCameraButtonStep(this.activeAction, delta);
+        }
+
+        this.controls.update();
+
+        if (this.controls.target.y < 0.25) this.controls.target.y = 0.25;
+        if (this.camera.position.y < 0.65) this.camera.position.y = 0.65;
       }
-
-      if (this.activeAction) {
-        this.applyCameraButtonStep(this.activeAction, delta);
-      }
-
-      this.controls.update();
-
-      if (this.controls.target.y < 0.25) this.controls.target.y = 0.25;
-      if (this.camera.position.y < 0.65) this.camera.position.y = 0.65;
 
       this.simState = stepSimulation(this.simState, delta);
       this.flareHandle.setIgnited(this.simState.highFlareLit, this.simState.lowFlareLit);
       this.flowVisualizer.update(this.simState, elapsed, delta);
+      const highCarryOver =
+        this.simState.separators.sep_test.carryOverActive ||
+        this.simState.separators.sep_1.carryOverActive ||
+        this.simState.separators.sep_2.carryOverActive;
+      const lowCarryOver = this.simState.separators.sep_3.carryOverActive;
       this.flareHandle.update(
         elapsed,
         delta,
         this.simState.highFlareLoad,
         this.simState.lowFlareLoad,
+        highCarryOver,
+        lowCarryOver,
       );
       this.updateFaultBeacon(elapsed);
       this.audio.updateAmbientAndAlarm(

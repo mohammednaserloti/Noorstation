@@ -26,6 +26,8 @@ export class StationAudioEngine {
 
   private initializedNodes = false;
   private lastAlarmTime = -10;
+  private pumpCyclePhase = 0;
+  private lastAudioElapsed = 0;
   private muted = false;
   private appPaused = false;
   private disposed = false;
@@ -233,10 +235,50 @@ export class StationAudioEngine {
     osc.stop(now + 0.12);
   }
 
-  public playClickSound(equipmentId: string): void {
-    if (this.appPaused) return;
+  public playUiClickSound(): void {
+    if (this.appPaused || this.muted) return;
     this.unlock();
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    if (!this.ctx || !this.masterGain) return;
+    const ctx = this.ctx;
+    const fire = () => {
+      if (!this.ctx || !this.masterGain || this.muted || this.appPaused) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(1050, now);
+      osc.frequency.exponentialRampToValueAtTime(520, now + 0.04);
+      g.gain.setValueAtTime(0.2, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.048);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.055);
+    };
+    if (ctx.state === 'suspended') {
+      void ctx.resume().then(fire).catch(() => {});
+    } else {
+      fire();
+    }
+  }
+
+  public playClickSound(equipmentId: string): void {
+    if (this.appPaused || this.muted) return;
+    this.unlock();
+    if (!this.ctx || !this.masterGain) return;
+    const ctx = this.ctx;
+    if (ctx.state === 'suspended') {
+      void ctx
+        .resume()
+        .then(() => this.triggerClickSound(equipmentId))
+        .catch(() => {});
+      return;
+    }
+    this.triggerClickSound(equipmentId);
+  }
+
+  private triggerClickSound(equipmentId: string): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.appPaused) return;
     const ctx = this.ctx;
     const now = ctx.currentTime;
 
@@ -251,14 +293,14 @@ export class StationAudioEngine {
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
       osc.type = 'triangle';
-      osc.frequency.setValueAtTime(920, now);
-      osc.frequency.exponentialRampToValueAtTime(340, now + 0.06);
-      g.gain.setValueAtTime(0.16, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+      osc.frequency.setValueAtTime(1080, now);
+      osc.frequency.exponentialRampToValueAtTime(360, now + 0.065);
+      g.gain.setValueAtTime(0.32, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
       osc.connect(g);
       g.connect(this.masterGain);
       osc.start(now);
-      osc.stop(now + 0.08);
+      osc.stop(now + 0.085);
 
       if (this.noiseBuffer) {
         const src = ctx.createBufferSource();
@@ -267,18 +309,18 @@ export class StationAudioEngine {
         bp.type = 'bandpass';
         bp.frequency.value = 2600;
         const ng = ctx.createGain();
-        ng.gain.setValueAtTime(0.12, now);
-        ng.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+        ng.gain.setValueAtTime(0.24, now);
+        ng.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
         src.connect(bp);
         bp.connect(ng);
         ng.connect(this.masterGain);
         src.start(now);
-        src.stop(now + 0.1);
+        src.stop(now + 0.105);
       }
       return;
     }
 
-    // 2. Electrical building / generators / motors -> breaker snap + 100Hz pulse
+    // 2. Electrical building / generators / motors -> breaker snap + pulse
     if (
       equipmentId === 'elec_building' ||
       equipmentId.startsWith('gen_') ||
@@ -287,9 +329,9 @@ export class StationAudioEngine {
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
       osc.type = 'square';
-      osc.frequency.setValueAtTime(160, now);
-      osc.frequency.exponentialRampToValueAtTime(100, now + 0.11);
-      g.gain.setValueAtTime(0.1, now);
+      osc.frequency.setValueAtTime(320, now);
+      osc.frequency.exponentialRampToValueAtTime(110, now + 0.11);
+      g.gain.setValueAtTime(0.24, now);
       g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
       osc.connect(g);
       g.connect(this.masterGain);
@@ -298,17 +340,29 @@ export class StationAudioEngine {
       return;
     }
 
-    // 3. Flares -> short gas whoosh
+    // 3. Flares -> short gas whoosh + spark tick
     if (equipmentId.includes('flare')) {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(1250, now);
+      osc.frequency.exponentialRampToValueAtTime(380, now + 0.04);
+      g.gain.setValueAtTime(0.26, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.055);
+
       if (this.noiseBuffer) {
         const src = ctx.createBufferSource();
         src.buffer = this.noiseBuffer;
         const lp = ctx.createBiquadFilter();
         lp.type = 'lowpass';
-        lp.frequency.setValueAtTime(750, now);
-        lp.frequency.exponentialRampToValueAtTime(220, now + 0.2);
+        lp.frequency.setValueAtTime(850, now);
+        lp.frequency.exponentialRampToValueAtTime(240, now + 0.2);
         const ng = ctx.createGain();
-        ng.gain.setValueAtTime(0.24, now);
+        ng.gain.setValueAtTime(0.36, now);
         ng.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
         src.connect(lp);
         lp.connect(ng);
@@ -328,9 +382,9 @@ export class StationAudioEngine {
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
       osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(210, now);
-      osc.frequency.exponentialRampToValueAtTime(75, now + 0.12);
-      g.gain.setValueAtTime(0.16, now);
+      osc.frequency.setValueAtTime(280, now);
+      osc.frequency.exponentialRampToValueAtTime(85, now + 0.12);
+      g.gain.setValueAtTime(0.3, now);
       g.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
       osc.connect(g);
       g.connect(this.masterGain);
@@ -351,24 +405,56 @@ export class StationAudioEngine {
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
       osc.type = 'triangle';
-      osc.frequency.setValueAtTime(1180, now);
-      osc.frequency.exponentialRampToValueAtTime(480, now + 0.055);
-      g.gain.setValueAtTime(0.15, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+      osc.frequency.setValueAtTime(1320, now);
+      osc.frequency.exponentialRampToValueAtTime(520, now + 0.06);
+      g.gain.setValueAtTime(0.32, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
       osc.connect(g);
       g.connect(this.masterGain);
       osc.start(now);
-      osc.stop(now + 0.07);
+      osc.stop(now + 0.085);
       return;
     }
 
-    // 6. Vessels (Separators, Scrubber, Air Tank) -> deep resonant metallic tap
+    // 6. Pipes -> sharp metallic pipe tap
+    if (
+      equipmentId.startsWith('pipe_') ||
+      equipmentId.includes('_train_p') ||
+      equipmentId.includes('_hdr_')
+    ) {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(820, now);
+      osc.frequency.exponentialRampToValueAtTime(290, now + 0.065);
+      g.gain.setValueAtTime(0.32, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.085);
+      return;
+    }
+
+    // 7. Vessels (Separators, Scrubber, Air Tank) & fallback -> resonant metallic knock + tap
+    const tapOsc = ctx.createOscillator();
+    const tapGain = ctx.createGain();
+    tapOsc.type = 'triangle';
+    tapOsc.frequency.setValueAtTime(920, now);
+    tapOsc.frequency.exponentialRampToValueAtTime(340, now + 0.05);
+    tapGain.gain.setValueAtTime(0.24, now);
+    tapGain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+    tapOsc.connect(tapGain);
+    tapGain.connect(this.masterGain);
+    tapOsc.start(now);
+    tapOsc.stop(now + 0.065);
+
     const osc = ctx.createOscillator();
     const g = ctx.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(240, now);
-    osc.frequency.exponentialRampToValueAtTime(115, now + 0.14);
-    g.gain.setValueAtTime(0.2, now);
+    osc.frequency.setValueAtTime(320, now);
+    osc.frequency.exponentialRampToValueAtTime(130, now + 0.14);
+    g.gain.setValueAtTime(0.36, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
     osc.connect(g);
     g.connect(this.masterGain);
@@ -408,6 +494,60 @@ export class StationAudioEngine {
     scheduleTone(now + 0.2, 660, 0.22);
   }
 
+  private playPumpStrokeSound(kind: 'suction' | 'compress', level: number): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.appPaused || level <= 0.008) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const amp = Math.min(0.68, level * 1.95);
+    const isPower = kind === 'compress';
+    const weight = isPower ? 1.0 : 0.72;
+
+    // 1. Deep dry reciprocating plunger impact (ضربة المكبس الترددية — بدون أي وشيش مستمر)
+    const bodyOsc = ctx.createOscillator();
+    const bodyGain = ctx.createGain();
+    bodyOsc.type = 'sine';
+    bodyOsc.frequency.setValueAtTime(isPower ? 148 : 196, now);
+    bodyOsc.frequency.exponentialRampToValueAtTime(isPower ? 40 : 64, now + (isPower ? 0.088 : 0.055));
+    bodyGain.gain.setValueAtTime(0.001, now);
+    bodyGain.gain.linearRampToValueAtTime(amp * 0.98 * weight, now + 0.004);
+    bodyGain.gain.exponentialRampToValueAtTime(0.001, now + (isPower ? 0.105 : 0.068));
+    bodyOsc.connect(bodyGain);
+    bodyGain.connect(this.masterGain);
+    bodyOsc.start(now);
+    bodyOsc.stop(now + 0.115);
+
+    // 2. Crisp mechanical check-valve & crosshead knock ("تَكْ / دُمْ")
+    const knockOsc = ctx.createOscillator();
+    const knockFilter = ctx.createBiquadFilter();
+    knockFilter.type = 'bandpass';
+    knockFilter.frequency.value = isPower ? 360 : 540;
+    knockFilter.Q.value = 1.6;
+    const knockGain = ctx.createGain();
+    knockOsc.type = 'triangle';
+    knockOsc.frequency.setValueAtTime(isPower ? 490 : 720, now);
+    knockOsc.frequency.exponentialRampToValueAtTime(isPower ? 115 : 190, now + 0.042);
+    knockGain.gain.setValueAtTime(amp * 0.72 * weight, now);
+    knockGain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+    knockOsc.connect(knockFilter);
+    knockFilter.connect(knockGain);
+    knockGain.connect(this.masterGain);
+    knockOsc.start(now);
+    knockOsc.stop(now + 0.058);
+
+    // 3. Sharp metallic valve-seat click at stroke reversal
+    const clickOsc = ctx.createOscillator();
+    const clickGain = ctx.createGain();
+    clickOsc.type = 'square';
+    clickOsc.frequency.setValueAtTime(isPower ? 760 : 1080, now);
+    clickOsc.frequency.exponentialRampToValueAtTime(210, now + 0.014);
+    clickGain.gain.setValueAtTime(amp * 0.16 * weight, now);
+    clickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.018);
+    clickOsc.connect(clickGain);
+    clickGain.connect(this.masterGain);
+    clickOsc.start(now);
+    clickOsc.stop(now + 0.022);
+  }
+
   private minDistToIds(
     camPos: THREE.Vector3,
     tags: EquipmentTag[],
@@ -443,8 +583,26 @@ export class StationAudioEngine {
       return;
     }
 
-    // 1. Fault Warning Sound every ~1.8s when a fault scenario is active
-    if (sim.activeFault !== 'none' && !sim.faultResolvedReport) {
+    const dt = this.lastAudioElapsed > 0 ? Math.max(0, Math.min(0.15, elapsed - this.lastAudioElapsed)) : 0.016;
+    this.lastAudioElapsed = elapsed;
+
+    // 1. Fault Warning Sound every ~1.8s for active fault scenarios OR spontaneous Carry Over / PSV lift
+    const anyCarryOver =
+      sim.separators.sep_test.carryOverActive ||
+      sim.separators.sep_1.carryOverActive ||
+      sim.separators.sep_2.carryOverActive ||
+      sim.separators.sep_3.carryOverActive;
+    const anyPsvOpen =
+      sim.separators.sep_test.psvOpen ||
+      sim.separators.sep_1.psvOpen ||
+      sim.separators.sep_2.psvOpen ||
+      sim.separators.sep_3.psvOpen;
+    const hasActiveAlert =
+      (sim.activeFault !== 'none' && !sim.faultResolvedReport) ||
+      anyCarryOver ||
+      anyPsvOpen;
+
+    if (hasActiveAlert) {
       if (elapsed - this.lastAlarmTime >= 1.8) {
         this.lastAlarmTime = elapsed;
         this.playFaultWarningAlarm();
@@ -458,42 +616,66 @@ export class StationAudioEngine {
     const compActive = hasGrid || sim.dieselRunning;
     let compVol = 0;
     if (compActive) {
-      const dComp = this.minDistToIds(camPos, tags, ['comp_a', 'comp_b', 'comp_diesel', 'gen_a', 'gen_b', 'air_tank']);
+      const dComp = this.minDistToIds(camPos, tags, [
+        'compressors',
+        'comp_a',
+        'comp_b',
+        'comp_diesel',
+        'gen_a',
+        'gen_b',
+        'air_tank',
+      ]);
       if (dComp < 22) {
         compVol = Math.pow(1 - dComp / 22, 1.5) * (sim.dieselRunning ? 0.22 : 0.14);
       }
     }
     this.compGain?.gain.setTargetAtTime(compVol, now, 0.14);
 
-    // Reciprocating pumps cadence & proximity
+    // Reciprocating pumps: crisp silent-gap rhythmic suction/compression strikes (no continuous hiss!)
     const pumpsGasSupplyOk =
       (sim.valveTrains.pumps_gas.upBlockOpen &&
         sim.valveTrains.pumps_gas.downBlockOpen &&
         sim.pumpsGasCvOpening > 0.05) ||
       sim.valveTrains.pumps_gas.bypassOpen;
+    const exportOpen = (sim.manualValves.export_line_valve ?? 1) > 0.04;
+    const activePumpCount =
+      (sim.pumpsRunning.a && (sim.manualValves.pump_a_suction_valve ?? 1) > 0.04 ? 1 : 0) +
+      (sim.pumpsRunning.b && (sim.manualValves.pump_b_suction_valve ?? 1) > 0.04 ? 1 : 0) +
+      (sim.pumpsRunning.c && (sim.manualValves.pump_c_suction_valve ?? 1) > 0.04 ? 1 : 0);
     const pumpsActive =
-      (sim.pumpsRunning.a || sim.pumpsRunning.b || sim.pumpsRunning.c) &&
+      activePumpCount > 0 &&
       pumpsGasSupplyOk &&
+      exportOpen &&
       sim.separators.sep_3.level > 2.2;
-    let pumpVol = 0;
     if (pumpsActive) {
-      const dPump = this.minDistToIds(camPos, tags, ['pump_a', 'pump_b', 'pump_c']);
-      if (dPump < 18) {
-        pumpVol = Math.pow(1 - dPump / 18, 1.4) * 0.25;
+      let dPump = this.minDistToIds(camPos, tags, ['pumps_shed', 'pump_a', 'pump_b', 'pump_c']);
+      if (dPump > 900) {
+        _targetVec.set(24, 1.0, 11.4);
+        dPump = camPos.distanceTo(_targetVec);
       }
-      if (this.pumpLfoOsc) {
-        this.pumpLfoOsc.frequency.setTargetAtTime(2.0 + sim.pumpsGasCvOpening * 2.5, now, 0.15);
+      if (dPump < 38) {
+        const proximity = Math.pow(1 - dPump / 38, 1.15);
+        // Full reciprocating stroke cadence (~2.1 to 3.4 cycles/sec -> 4.2 to 6.8 alternating beats/sec)
+        const cyclesPerSec = (1.9 + sim.pumpsGasCvOpening * 1.4) * (0.9 + activePumpCount * 0.08);
+        const prevHalf = Math.floor(this.pumpCyclePhase * 2);
+        this.pumpCyclePhase += dt * cyclesPerSec * sim.speed;
+        const nextHalf = Math.floor(this.pumpCyclePhase * 2);
+        if (nextHalf !== prevHalf) {
+          const strokeKind: 'suction' | 'compress' = nextHalf % 2 === 0 ? 'compress' : 'suction';
+          this.playPumpStrokeSound(strokeKind, proximity * (0.34 + activePumpCount * 0.07));
+        }
       }
     }
-    this.pumpGain?.gain.setTargetAtTime(pumpVol, now, 0.14);
+    // Keep continuous pump background noise muted so pumps never sound like separator hiss
+    this.pumpGain?.gain.setTargetAtTime(0, now, 0.05);
 
-    // Flare combustion roar
+    // Flare combustion roar (at distant Z = -74 flare pad)
     let flareVol = 0;
     if (sim.highFlareLit || sim.lowFlareLit) {
-      _targetVec.set(38.5, 14, -38);
+      _targetVec.set(39.5, 11, -74);
       const dFlare = camPos.distanceTo(_targetVec);
-      if (dFlare < 28) {
-        flareVol = Math.pow(1 - dFlare / 28, 1.4) * 0.24;
+      if (dFlare < 38) {
+        flareVol = Math.pow(1 - dFlare / 38, 1.4) * 0.24;
       }
     }
     this.flareGain?.gain.setTargetAtTime(flareVol, now, 0.16);

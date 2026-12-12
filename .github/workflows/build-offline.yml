@@ -63,18 +63,16 @@ jobs:
             const fs = require('fs');
             fs.writeFileSync('capacitor.config.json', JSON.stringify({
               appId: 'com.alnoor.gasstation',
-              appName: 'Al-Noor Station',
+              appName: 'NOOR SIMU',
               webDir: 'dist',
               server: { androidScheme: 'https' },
               plugins: {
                 SplashScreen: {
-                  launchShowDuration: 1800,
+                  launchShowDuration: 1200,
                   launchAutoHide: true,
-                  backgroundColor: '#0c0a09',
+                  backgroundColor: '#ffffff',
                   androidScaleType: 'CENTER_CROP',
-                  showSpinner: true,
-                  androidSpinnerStyle: 'large',
-                  spinnerColor: '#f59e0b'
+                  showSpinner: false
                 }
               }
             }, null, 2));
@@ -84,8 +82,8 @@ jobs:
             const fs = require('fs');
             const xmlPath = 'android/app/src/main/res/values/strings.xml';
             let xml = fs.readFileSync(xmlPath, 'utf8');
-            xml = xml.replace(/<string name="app_name">.*?<\/string>/, '<string name="app_name">محاكاة محطة عزل غاز نور</string>');
-            xml = xml.replace(/<string name="title_activity_main">.*?<\/string>/, '<string name="title_activity_main">محاكاة محطة عزل غاز نور</string>');
+            xml = xml.replace(/<string name="app_name">.*?<\/string>/, '<string name="app_name">NOOR SIMU</string>');
+            xml = xml.replace(/<string name="title_activity_main">.*?<\/string>/, '<string name="title_activity_main">NOOR SIMU</string>');
             fs.writeFileSync(xmlPath, xml, 'utf8');
           EOF
           node << 'EOF'
@@ -98,34 +96,43 @@ jobs:
                 'custom-branding/icon.png',
                 'custom-branding/icon.jpg',
                 'custom-branding/icon.jpeg',
-                'src/assets/images/station_app_icon_1796948623635.jpg',
+                'public/assets/aistudio/icon_05b049dc.jpg',
               ]);
               const splashSrc = pickFirst([
                 'custom-branding/splash.png',
                 'custom-branding/splash.jpg',
                 'custom-branding/splash.jpeg',
-                'src/assets/images/station_splash_bg_1796948624071.jpg',
+                'public/assets/aistudio/icon_05b049dc.jpg',
               ]);
-              await sharp(iconSrc)
-                .resize(1024, 1024, { fit: 'cover' })
+              const trimmedIconBuf = await sharp(iconSrc)
+                .flatten({ background: '#ffffff' })
+                .trim({ threshold: 10 })
+                .toBuffer();
+              await sharp(trimmedIconBuf)
+                .resize(960, 960, { fit: 'contain', background: '#ffffff' })
+                .extend({ top: 32, bottom: 32, left: 32, right: 32, background: '#ffffff' })
                 .png()
                 .toFile('assets/icon-only.png');
-              await sharp(iconSrc)
-                .resize(740, 740, { fit: 'cover' })
-                .extend({ top: 142, bottom: 142, left: 142, right: 142, background: '#0c0a09' })
+              await sharp(trimmedIconBuf)
+                .resize(800, 800, { fit: 'contain', background: '#ffffff' })
+                .extend({ top: 112, bottom: 112, left: 112, right: 112, background: '#ffffff' })
                 .png()
                 .toFile('assets/icon-foreground.png');
               await sharp({
-                create: { width: 1024, height: 1024, channels: 4, background: '#0c0a09' }
+                create: { width: 1024, height: 1024, channels: 4, background: '#ffffff' }
               })
                 .png()
                 .toFile('assets/icon-background.png');
               await sharp(splashSrc)
-                .resize(2732, 2732, { fit: 'cover', position: 'center' })
+                .flatten({ background: '#ffffff' })
+                .resize(2400, 2400, { fit: 'contain', background: '#ffffff' })
+                .extend({ top: 166, bottom: 166, left: 166, right: 166, background: '#ffffff' })
                 .png()
                 .toFile('assets/splash.png');
               await sharp(splashSrc)
-                .resize(2732, 2732, { fit: 'cover', position: 'center' })
+                .flatten({ background: '#ffffff' })
+                .resize(2400, 2400, { fit: 'contain', background: '#ffffff' })
+                .extend({ top: 166, bottom: 166, left: 166, right: 166, background: '#ffffff' })
                 .png()
                 .toFile('assets/splash-dark.png');
             })().catch((err) => {
@@ -133,7 +140,7 @@ jobs:
               process.exit(1);
             });
           EOF
-          npx @capacitor/assets generate --android --iconBackgroundColor '#0c0a09' --splashBackgroundColor '#0c0a09'
+          npx @capacitor/assets generate --android --iconBackgroundColor '#ffffff' --splashBackgroundColor '#ffffff'
           npx cap sync android
 
       - name: Build Debug APK

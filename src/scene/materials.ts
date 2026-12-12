@@ -31,6 +31,11 @@ export interface StationMaterials {
   lampBulb: THREE.MeshStandardMaterial;
   sumpPitWall: THREE.MeshStandardMaterial;
   oilLiquid: THREE.MeshStandardMaterial;
+  asphaltRoadNS: THREE.MeshStandardMaterial;
+  asphaltRoadEW: THREE.MeshStandardMaterial;
+  asphaltPlain: THREE.MeshStandardMaterial;
+  sidewalkPaver: THREE.MeshStandardMaterial;
+  curbStone: THREE.MeshStandardMaterial;
   dispose: () => void;
 }
 
@@ -402,6 +407,112 @@ export function createGaugeGlassScaleTexture(maxAniso: number): THREE.CanvasText
   return tex;
 }
 
+function createAsphaltTexture(
+  maxAniso: number,
+  striped: boolean,
+  horizontal: boolean,
+  repeatX: number,
+  repeatY: number,
+): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(512, 512);
+  ctx.fillStyle = '#252930';
+  ctx.fillRect(0, 0, 512, 512);
+
+  for (let i = 0; i < 6000; i++) {
+    const rx = Math.abs((Math.sin(i * 41.3) * 43758.545) % 1) * 512;
+    const ry = Math.abs((Math.cos(i * 19.7) * 28411.123) % 1) * 512;
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(255,255,255,0.055)' : 'rgba(12,14,18,0.16)';
+    ctx.fillRect(rx, ry, 2.2, 2.2);
+  }
+
+  if (striped) {
+    if (horizontal) {
+      // Shoulder white lines (top & bottom)
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
+      ctx.fillRect(0, 26, 512, 12);
+      ctx.fillRect(0, 474, 512, 12);
+      // Dashed yellow center line along X
+      ctx.fillStyle = '#facc15';
+      for (let x = 24; x < 512; x += 128) {
+        ctx.fillRect(x, 250, 72, 12);
+      }
+    } else {
+      // Shoulder white lines (left & right)
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
+      ctx.fillRect(26, 0, 12, 512);
+      ctx.fillRect(474, 0, 12, 512);
+      // Dashed yellow center line along Z/Y
+      ctx.fillStyle = '#facc15';
+      for (let y = 24; y < 512; y += 128) {
+        ctx.fillRect(250, y, 12, 72);
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+function createSidewalkPaverTexture(maxAniso: number): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(512, 512);
+  ctx.fillStyle = '#c4beb3';
+  ctx.fillRect(0, 0, 512, 512);
+
+  for (let i = 0; i < 2400; i++) {
+    const rx = Math.abs((Math.sin(i * 17.9) * 19283.1) % 1) * 512;
+    const ry = Math.abs((Math.cos(i * 59.1) * 81923.7) % 1) * 512;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.07)' : 'rgba(68,64,60,0.08)';
+    ctx.fillRect(rx, ry, 2.5, 2.5);
+  }
+
+  // Interlocking paver tile seams
+  ctx.strokeStyle = 'rgba(87, 83, 78, 0.35)';
+  ctx.lineWidth = 3;
+  const step = 128;
+  for (let y = 0; y < 512; y += step) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(512, y);
+    ctx.stroke();
+    const rowShift = ((y / step) % 2) * (step * 0.5);
+    for (let x = rowShift; x < 512; x += step) {
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x, y + step);
+      ctx.stroke();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(16, 2);
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+function createCurbHazardTexture(maxAniso: number): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(512, 128);
+  const segW = 128;
+  for (let i = 0; i < 4; i++) {
+    ctx.fillStyle = i % 2 === 0 ? '#eab308' : '#334155';
+    ctx.fillRect(i * segW, 0, segW, 128);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(22, 1);
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
 export function createStationMaterials(
   renderer: THREE.WebGLRenderer,
   isSoftwareGl: boolean,
@@ -411,6 +522,11 @@ export function createStationMaterials(
   const gravelTex = createGravelTexture(maxAniso);
   const concreteTex = createConcreteTexture(maxAniso);
   const silverTex = createWeatheredSilverTexture(maxAniso);
+  const asphaltNSTex = createAsphaltTexture(maxAniso, true, false, 1, 9);
+  const asphaltEWTex = createAsphaltTexture(maxAniso, true, true, 12, 1);
+  const asphaltPlainTex = createAsphaltTexture(maxAniso, false, true, 2, 2);
+  const sidewalkTex = createSidewalkPaverTexture(maxAniso);
+  const curbTex = createCurbHazardTexture(maxAniso);
 
   const disposableTextures: THREE.Texture[] = [
     sandTex.map,
@@ -419,6 +535,11 @@ export function createStationMaterials(
     concreteTex,
     silverTex.map,
     silverTex.roughnessMap,
+    asphaltNSTex,
+    asphaltEWTex,
+    asphaltPlainTex,
+    sidewalkTex,
+    curbTex,
   ];
 
   const materials: Omit<StationMaterials, 'dispose'> = {
@@ -585,6 +706,31 @@ export function createStationMaterials(
       color: 0x452810,
       roughness: 0.22,
       metalness: 0.05,
+    }),
+    asphaltRoadNS: new THREE.MeshStandardMaterial({
+      map: asphaltNSTex,
+      roughness: 0.88,
+      metalness: 0.04,
+    }),
+    asphaltRoadEW: new THREE.MeshStandardMaterial({
+      map: asphaltEWTex,
+      roughness: 0.88,
+      metalness: 0.04,
+    }),
+    asphaltPlain: new THREE.MeshStandardMaterial({
+      map: asphaltPlainTex,
+      roughness: 0.9,
+      metalness: 0.04,
+    }),
+    sidewalkPaver: new THREE.MeshStandardMaterial({
+      map: sidewalkTex,
+      roughness: 0.85,
+      metalness: 0.03,
+    }),
+    curbStone: new THREE.MeshStandardMaterial({
+      map: curbTex,
+      roughness: 0.72,
+      metalness: 0.06,
     }),
   };
 

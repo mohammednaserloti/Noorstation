@@ -323,7 +323,7 @@ export const EquipmentCutawaySVG: React.FC<EquipmentCutawaySVGProps> = ({
       {type === 'gauge_glass' && (
         <svg viewBox="0 0 320 155" className="w-full h-36">
           <rect x="142" y="16" width="22" height="122" rx="4" fill="#0f172a" stroke="#94a3b8" strokeWidth="2.5" />
-          <rect x="146" y="64" width="14" height="70" fill="#78350f" className="anim-bob" />
+          <rect x="146" y="64" width="14" height="70" fill="#ef4444" className="anim-bob" />
           <rect x="172" y="16" width="38" height="122" fill="#e2e8f0" />
           {[0, 15, 30, 45, 60].map((v) => {
             const py = 128 - (v / 60) * 102;

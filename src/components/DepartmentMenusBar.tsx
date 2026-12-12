@@ -13,6 +13,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { CameraPresetId, SimulationState } from '../scene/types';
+import { setManualValveOpening } from '../simulation/stationSimulation';
 
 export type DepartmentId = 'production' | 'control' | 'electrical' | 'mechanical';
 
@@ -76,11 +77,11 @@ export const DepartmentMenusBar: React.FC<DepartmentMenusBarProps> = ({
         {
           id: 'prod_manifold',
           labelAr: 'إدارة صمامات الآبار على المني فولد (18 بئر)',
-          subAr: 'فتح أو غلق صمام كل بئر وتوجيهه إلى S1 أو Test',
+          subAr: 'صمامان لكل بئر: صمام لخط Test وصمام لخط S1',
           run: () => {
             onGoToPreset('manifold');
             onFocusEquipment('manifold');
-            onNotifyTask('اختر أي بئر في لوحة المني فولد لفتح أو غلق صماماته.');
+            onNotifyTask('كل بئر يملك صمامين على المني فولد (صمام Test وصمام S1).');
           },
         },
         {
@@ -101,12 +102,12 @@ export const DepartmentMenusBar: React.FC<DepartmentMenusBarProps> = ({
         },
         {
           id: 'prod_sep3',
-          labelAr: 'مراقبة العازلة S3 المرتفعة (5 م) ومبين المستوى',
+          labelAr: 'مراقبة العازلة الثالثة (S3) ومبين المستوى',
           subAr: 'التحقق من مستوى 15/60 وضغط 0 kg/cm² وتغذية المضخات',
           run: () => {
-            onGoToPreset('sep3');
+            onGoToPreset('sep_3');
             onFocusEquipment('sep_3');
-            onNotifyTask('تم التركيز على العازلة S3 المرتفعة (المستوى الاعتيادي 15/60).');
+            onNotifyTask('تم التركيز على العازلة S3 (المستوى الاعتيادي 15/60).');
           },
         },
         {
@@ -115,7 +116,9 @@ export const DepartmentMenusBar: React.FC<DepartmentMenusBarProps> = ({
           subAr: 'فتح صمام Drain أسفل السكربر ومراقبة حوض المعدة',
           badge: sim.scrubberDrainOpen ? 'مفتوح' : 'مغلق',
           run: () => {
-            onUpdateSim((p) => ({ ...p, scrubberDrainOpen: !p.scrubberDrainOpen }));
+            onUpdateSim((p) =>
+              setManualValveOpening(p, 'scrubber_drain_valve', p.scrubberDrainOpen ? 0 : 1),
+            );
             onFocusEquipment('scrubber');
             onNotifyTask('تم تبديل صمام تصريف السكربر نحو حوض المعدة.');
           },
@@ -123,7 +126,7 @@ export const DepartmentMenusBar: React.FC<DepartmentMenusBarProps> = ({
         {
           id: 'prod_flare',
           labelAr: 'تفقد الفلير العالي والواطئ والتحكم بالشعلة',
-          subAr: 'الفلير العالي للسكربر وPSV والفلير الواطئ لغاز S3 والمضخات',
+          subAr: 'العالي يستقبل غاز Test/S1/S2 وPSV، والواطئ يستقبل السكربر وS3 والمضخات',
           badge: sim.highFlareLit || sim.lowFlareLit ? 'مشتعل' : 'مطفأ',
           run: () => {
             onGoToPreset('flare');
@@ -153,7 +156,7 @@ export const DepartmentMenusBar: React.FC<DepartmentMenusBarProps> = ({
           labelAr: 'مسيطر Masoneilan 12813 على S3',
           subAr: 'ربط مستوى S3 بصمام غاز المضخات (Air To Open)',
           run: () => {
-            onGoToPreset('sep3');
+            onGoToPreset('sep_3');
             onFocusEquipment('lc_sep3_12813');
             onNotifyTask('افتح تبويب «تحكم» أو «معايرة» لمسيطر Masoneilan 12813.');
           },

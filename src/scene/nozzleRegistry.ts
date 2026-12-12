@@ -6,8 +6,145 @@ import {
   NozzlePort,
   PipePathRecord,
   PipeSegment,
+  PipeSelectionInfo,
   VerificationResult,
 } from './types';
+
+function resolveOwnerNameAr(ownerId: string): string {
+  const wellMatch = /^well_(\d+)_(test|s1)_valve$/.exec(ownerId);
+  if (wellMatch) {
+    return wellMatch[2] === 'test'
+      ? `صمام فحص البئر (${wellMatch[1]})`
+      : `صمام إنتاج S1 للبئر (${wellMatch[1]})`;
+  }
+  const splitMatch = /^well_(\d+)_split_tee$/.exec(ownerId);
+  if (splitMatch) return `تفرع البئر رقم (${splitMatch[1]})`;
+
+  const map: Record<string, string> = {
+    manifold: 'المني فولد (رؤوس الآبار)',
+    manifold_test_header_out_tee: 'مجمع خط الاختبار في المني فولد',
+    manifold_prod_header_out_tee: 'مجمع خط الإنتاج في المني فولد',
+    manifold_to_test_valve: 'صمام خط الفحص الرئيسي',
+    manifold_to_sep1_valve: 'صمام خط الإنتاج إلى S1',
+    sep_test: 'عازلة الاختبار (Test)',
+    sep_1: 'العازلة الأولى (S1)',
+    sep_2: 'العازلة الثانية (S2)',
+    sep_3: 'العازلة الثالثة (S3)',
+    sep_test_psv: 'صمام أمان عازلة الاختبار (PSV)',
+    sep_1_psv: 'صمام أمان العازلة S1 (PSV)',
+    sep_2_psv: 'صمام أمان العازلة S2 (PSV)',
+    sep_3_psv: 'صمام أمان العازلة S3 (PSV)',
+    sep1_inlet_merge_tee: 'نقطة التقاء مدخل العازلة S1',
+    test_pd_entry_tee: 'مدخل مجموعة عداد PMS',
+    test_pd_exit_tee: 'مخرج مجموعة عداد PMS',
+    test_pd_up_bv: 'صمام حصر دخول عداد PMS',
+    test_pd_down_bv: 'صمام حصر خروج عداد PMS',
+    test_pd_bypass: 'صمام المسار الجانبي لعداد PMS',
+    test_pd_meter: 'عداد الإزاحة الإيجابية (PMS)',
+    test_oil_train_cv: 'صمام سيطرة نفط Test',
+    sep1_oil_train_cv: 'صمام سيطرة نفط S1',
+    sep2_oil_train_cv: 'صمام سيطرة نفط S2',
+    sep_test_gas_train_cv: 'صمام سيطرة غاز Test',
+    sep_1_gas_train_cv: 'صمام سيطرة غاز S1',
+    sep_2_gas_train_cv: 'صمام سيطرة غاز S2',
+    pumps_gas_cv: 'صمام سيطرة غاز المضخات',
+    scrubber: 'السكربر (Scrubber)',
+    gas_to_scrubber_hdr: 'الناقل الرئيسي لتجميع الغاز',
+    high_flare_hdr: 'الناقل الرئيسي للفلير العالي (High Flare)',
+    low_flare_hdr: 'الناقل الرئيسي للفلير المنخفض (Low Flare)',
+    flare: 'شعلة الفلير',
+    pumps_oil_suction_hdr: 'مجمع سحب المضخات الترددية',
+    pumps_oil_discharge_hdr: 'مجمع دفع المضخات الترددية',
+    pumps_gas_supply_hdr: 'مجمع تغذية غاز المضخات',
+    pumps_gas_exhaust_hdr: 'مجمع غاز عادم المضخات',
+    pump_a: 'المضخة الترددية A',
+    pump_b: 'المضخة الترددية B',
+    pump_c: 'المضخة الترددية C',
+    roher_pump: 'مضخة روهر (خارج الخدمة)',
+    pump_a_suction_valve: 'صمام سحب المضخة A',
+    pump_b_suction_valve: 'صمام سحب المضخة B',
+    pump_c_suction_valve: 'صمام سحب المضخة C',
+    roher_suction_valve: 'صمام عزل مضخة روهر',
+    export_metering_pd: 'منظومة قياس التصدير',
+    export_line_valve: 'صمام خط التصدير الرئيسي',
+    export: 'خط أنابيب التصدير الخارجي',
+    water_drain_hdr: 'الخط الرئيسي لتصريف المياه',
+    sump_pit: 'حوض التصريف (المُعدة)',
+    texsteam: 'مضخة تصريف المُعدة',
+    scrubber_drain_valve: 'صمام تصريف السكربر',
+    sep_test_drain_valve: 'صمام تصريف مياه Test',
+    sep_1_drain_valve: 'صمام تصريف مياه S1',
+    sep_2_drain_valve: 'صمام تصريف مياه S2',
+    sep_3_drain_valve: 'صمام تصريف مياه S3',
+    comp_a: 'الضاغطة الكهربائية A',
+    comp_b: 'الضاغطة الكهربائية B',
+    comp_diesel: 'ضاغطة الديزل الاحتياطية',
+    comp_discharge_hdr: 'مجمع دفع الضاغطات',
+    air_tank: 'خزان الهواء (5–7 بار)',
+    air_tank_drain_valve: 'صمام تصريف خزان الهواء',
+    air_header_valve: 'الصمام الرئيسي لهواء السيطرة',
+    inst_air_manifold_hdr: 'الخط الرئيسي لهواء السيطرة (20 psi)',
+    lc_test_2503: 'مسيطر مستوى Test (2503)',
+    pc_test_4150k: 'مسيطر ضغط Test (4150K)',
+    lc_sep1_2502: 'مسيطر مستوى S1 (2502)',
+    pc_sep1_4150k: 'مسيطر ضغط S1 (4150K)',
+    lc_sep2_2503: 'مسيطر مستوى S2 (2503)',
+    pc_sep2_4150k: 'مسيطر ضغط S2 (4150K)',
+    lc_sep3_12813: 'مسيطر مستوى S3 (12813)',
+  };
+  if (map[ownerId]) return map[ownerId];
+
+  // Dynamic valve-train nodes (e.g. sep1_oil_train_bv1, sep_1_gas_train_entry_tee)
+  const trainMatch = /^(test_oil|sep1_oil|sep2_oil|sep_test_gas|sep_1_gas|sep_2_gas|pumps_gas)_train_(entry_tee|exit_tee|bv1|bv2|bypass)$/.exec(ownerId);
+  if (trainMatch) {
+    const trMap: Record<string, string> = {
+      test_oil: 'مجموعة سيطرة نفط Test',
+      sep1_oil: 'مجموعة سيطرة نفط S1',
+      sep2_oil: 'مجموعة سيطرة نفط S2',
+      sep_test_gas: 'مجموعة سيطرة غاز Test',
+      sep_1_gas: 'مجموعة سيطرة غاز S1',
+      sep_2_gas: 'مجموعة سيطرة غاز S2',
+      pumps_gas: 'مجموعة سيطرة غاز المضخات',
+    };
+    const partMap: Record<string, string> = {
+      entry_tee: 'نقطة دخول',
+      exit_tee: 'نقطة خروج',
+      bv1: 'صمام حصر الدخول في',
+      bv2: 'صمام حصر الخروج في',
+      bypass: 'صمام المسار الجانبي في',
+    };
+    return `${partMap[trainMatch[2]]} ${trMap[trainMatch[1]]}`;
+  }
+  return ownerId;
+}
+
+function resolveArabicPipeMeta(
+  seg: PipeSegment,
+  fromNozzle: NozzlePort,
+  toNozzle: NozzlePort,
+): PipeSelectionInfo {
+  const fluidTitleMap: Record<FluidType, string> = {
+    oil: 'أنبوب نفط خام',
+    gas: 'أنبوب غاز',
+    water: 'أنبوب تصريف مياه',
+    air: 'أنبوب هواء الآلات',
+    flare: 'أنبوب غاز الحرق (الفلير)',
+    chemical: 'أنبوب مواد كيميائية',
+    pneumatic_signal: 'أنبوب إشارة هوائية (3–15 psi)',
+  };
+
+  const fromAr = seg.fromAr || resolveOwnerNameAr(fromNozzle.ownerId);
+  const toAr = seg.toAr || resolveOwnerNameAr(toNozzle.ownerId);
+  const labelAr = seg.labelAr || fluidTitleMap[seg.fluidType];
+
+  return {
+    id: seg.id,
+    labelAr,
+    fromAr,
+    toAr,
+    fluidType: seg.fluidType,
+  };
+}
 
 interface BuiltPipeRecord {
   segment: PipeSegment;
@@ -178,6 +315,9 @@ export class PipingGraphBuilder {
       const radialSegs = seg.fluidType === 'pneumatic_signal' ? 6 : 10;
       const pipeGroup = new THREE.Group();
       pipeGroup.name = seg.id;
+      const pipeInfo = resolveArabicPipeMeta(seg, fromNozzle, toNozzle);
+      pipeGroup.userData.pipeId = seg.id;
+      pipeGroup.userData.pipeInfo = pipeInfo;
 
       // Compute elbow trim distances for smooth 90-degree elbows
       const trimStart: number[] = new Array(pts.length - 1).fill(0);
@@ -270,6 +410,10 @@ export class PipingGraphBuilder {
         pipeGroup.add(collarEnd);
       }
 
+      pipeGroup.traverse((child) => {
+        child.userData.pipeId = seg.id;
+        child.userData.pipeInfo = pipeInfo;
+      });
       pipesGroup.add(pipeGroup);
       this.builtRecords.push({
         segment: seg,

@@ -252,7 +252,7 @@ export const CALIBRATION_MODULES: CalibrationModuleSpec[] = [
     diagramKind: 'masoneilan_12813',
     supplyAirPsi: 20,
     summaryAr:
-      'معايرة مسيطر المستوى بالگاز على العازلة المرتفعة S3 (المستوى الطبيعي 15/60) لإرسال إشارة 3–15 psi طردياً إلى صمام غاز المضخات (Air To Open).',
+      'معايرة مسيطر المستوى بالگاز على العازلة S3 (المستوى الطبيعي 15/60) لإرسال إشارة 3–15 psi طردياً إلى صمام غاز المضخات (Air To Open).',
     steps: [
       {
         id: 'm_1',

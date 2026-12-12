@@ -8,6 +8,14 @@ export interface PumpPistonRef {
   baseX: number;
 }
 
+export interface BubbleSeed {
+  xOff: number;
+  zOff: number;
+  phase: number;
+  speed: number;
+  scale: number;
+}
+
 export interface DynamicStationHandles {
   separators: Record<
     SeparatorId,
@@ -16,6 +24,19 @@ export interface DynamicStationHandles {
       liqMat: THREE.MeshStandardMaterial;
       lgH: number;
       lgBaseY: number;
+      shellMat: THREE.MeshStandardMaterial;
+      internalsGroup: THREE.Group;
+      internalOil: THREE.Mesh;
+      internalOilSurface: THREE.Mesh;
+      internalOilBaseY: number;
+      internalOilMaxH: number;
+      bubblesMesh: THREE.InstancedMesh;
+      bubblesMat: THREE.MeshStandardMaterial;
+      bubbleSeeds: BubbleSeed[];
+      vesselCenterX: number;
+      vesselCenterY: number;
+      vesselCenterZ: number;
+      vesselRadius: number;
       psvDynamic?: {
         cap: THREE.Mesh;
         lever: THREE.Mesh;
@@ -32,6 +53,15 @@ export interface DynamicStationHandles {
       stemBaseY: number;
       yokeH: number;
       actionType: 'ATO' | 'ATC';
+    }
+  >;
+  gateValves: Record<
+    string,
+    {
+      wheelGroup: THREE.Group;
+      stem: THREE.Mesh;
+      wheelBaseY: number;
+      stemBaseY: number;
     }
   >;
   pumps: PumpPistonRef[];
@@ -63,6 +93,7 @@ const _dummy = new THREE.Object3D();
 const _pos = new THREE.Vector3();
 const _dir = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
+const _blackColor = new THREE.Color(0x0a0a0a);
 
 export class StationFlowVisualizer {
   private instMesh: THREE.InstancedMesh;
@@ -71,10 +102,15 @@ export class StationFlowVisualizer {
   private pumpPhases = { a: 0, b: 1.5, c: 3.1 };
   private dieselPuffs: THREE.Points | null = null;
   private dieselPuffPos: Float32Array | null = null;
+  private lastCarrySignature = '';
 
-  // Fault visual pools (Carry Over oil slugs in gas pipe & Gas Blow-by bubbles in oil pipe)
+  // Fault visual pools (Carry Over black oil slugs in gas/flare pipes & Gas Blow-by bubbles in oil pipe)
   private carryOverMesh: THREE.InstancedMesh | null = null;
-  private carryOverPaths: { pathIdx: number; dist: number }[] = [];
+  private carryOverPaths: {
+    pathIdx: number;
+    dist: number;
+    owner: 'sep_test' | 'sep_1' | 'sep_2' | 'high_any' | 'sep_3';
+  }[] = [];
   private blowByMesh: THREE.InstancedMesh | null = null;
   private blowByPaths: { pathIdx: number; dist: number }[] = [];
 
@@ -103,13 +139,30 @@ export class StationFlowVisualizer {
         });
       }
 
-      if (
-        p.id === 'pipe_sep_1_gas_to_train' ||
-        p.id === 'pipe_sep_1_gas_train_to_hdr' ||
-        p.id === 'pipe_gas_hdr_to_scrubber'
+      let carryOwner: 'sep_test' | 'sep_1' | 'sep_2' | 'high_any' | 'sep_3' | null = null;
+      if (p.id === 'pipe_sep_test_gas_to_train' || p.id === 'pipe_sep_test_gas_train_to_hdr') {
+        carryOwner = 'sep_test';
+      } else if (p.id === 'pipe_sep_1_gas_to_train' || p.id === 'pipe_sep_1_gas_train_to_hdr') {
+        carryOwner = 'sep_1';
+      } else if (p.id === 'pipe_sep_2_gas_to_train' || p.id === 'pipe_sep_2_gas_train_to_hdr') {
+        carryOwner = 'sep_2';
+      } else if (
+        p.id === 'pipe_gas_hdr_to_scrubber' ||
+        p.id === 'pipe_gas_hdr_to_high_flare' ||
+        p.id === 'pipe_high_flare_hdr_to_stack'
       ) {
+        carryOwner = 'high_any';
+      } else if (p.id === 'pipe_sep3_gas_to_low_flare' || p.id === 'pipe_low_flare_hdr_to_stack') {
+        carryOwner = 'sep_3';
+      }
+
+      if (carryOwner) {
         for (let i = 0; i < 6; i++) {
-          this.carryOverPaths.push({ pathIdx, dist: (i / 6) * p.totalLength });
+          this.carryOverPaths.push({
+            pathIdx,
+            dist: (i / 6) * p.totalLength,
+            owner: carryOwner,
+          });
         }
       }
       if (
@@ -143,8 +196,8 @@ export class StationFlowVisualizer {
     parent.add(this.instMesh);
 
     if (this.carryOverPaths.length > 0) {
-      const slugGeo = new THREE.SphereGeometry(0.19, 8, 8);
-      const slugMat = new THREE.MeshBasicMaterial({ color: 0x3b1f0b });
+      const slugGeo = new THREE.SphereGeometry(0.21, 8, 8);
+      const slugMat = new THREE.MeshBasicMaterial({ color: 0x09090b });
       this.carryOverMesh = new THREE.InstancedMesh(slugGeo, slugMat, this.carryOverPaths.length);
       this.carryOverMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       this.carryOverMesh.visible = false;
@@ -256,13 +309,56 @@ export class StationFlowVisualizer {
     }
     this.instMesh.instanceMatrix.needsUpdate = true;
 
-    // Physical Carry Over droplets in S1 gas line -> Scrubber
+    const tCarry = sim.separators.sep_test.carryOverActive;
+    const s1Carry = sim.separators.sep_1.carryOverActive;
+    const s2Carry = sim.separators.sep_2.carryOverActive;
+    const s3Carry = sim.separators.sep_3.carryOverActive;
+    const anyHighCarry = tCarry || s1Carry || s2Carry;
+    const carrySig = `${tCarry ? 1 : 0}${s1Carry ? 1 : 0}${s2Carry ? 1 : 0}${s3Carry ? 1 : 0}`;
+    if (carrySig !== this.lastCarrySignature) {
+      this.lastCarrySignature = carrySig;
+      for (let idx = 0; idx < this.particles.length; idx++) {
+        const pt = this.particles[idx];
+        const pid = paths[pt.pathIdx].id;
+        const isBlack =
+          (tCarry && pid.startsWith('pipe_sep_test_gas')) ||
+          (tCarry && pid.startsWith('sep_test_gas_train_p')) ||
+          (s1Carry && pid.startsWith('pipe_sep_1_gas')) ||
+          (s1Carry && pid.startsWith('sep_1_gas_train_p')) ||
+          (s2Carry && pid.startsWith('pipe_sep_2_gas')) ||
+          (s2Carry && pid.startsWith('sep_2_gas_train_p')) ||
+          (anyHighCarry &&
+            (pid === 'pipe_gas_hdr_to_scrubber' ||
+              pid === 'pipe_gas_hdr_to_high_flare' ||
+              pid === 'pipe_high_flare_hdr_to_stack')) ||
+          (s3Carry && (pid === 'pipe_sep3_gas_to_low_flare' || pid === 'pipe_low_flare_hdr_to_stack'));
+        this.instMesh.setColorAt(idx, isBlack ? _blackColor : pt.color);
+      }
+      if (this.instMesh.instanceColor) {
+        this.instMesh.instanceColor.needsUpdate = true;
+      }
+    }
+
+    // Physical Carry Over black droplets in separator gas line -> Scrubber & High/Low Flare
     if (this.carryOverMesh) {
-      const showCarryOver = sim.separators.sep_1.carryOverActive;
+      const showCarryOver = anyHighCarry || s3Carry;
       this.carryOverMesh.visible = showCarryOver;
       if (showCarryOver) {
         for (let i = 0; i < this.carryOverPaths.length; i++) {
           const item = this.carryOverPaths[i];
+          const activeOwner =
+            (item.owner === 'sep_test' && tCarry) ||
+            (item.owner === 'sep_1' && s1Carry) ||
+            (item.owner === 'sep_2' && s2Carry) ||
+            (item.owner === 'high_any' && anyHighCarry) ||
+            (item.owner === 'sep_3' && s3Carry);
+          if (!activeOwner) {
+            _dummy.position.set(0, -50, 0);
+            _dummy.scale.set(0.0001, 0.0001, 0.0001);
+            _dummy.updateMatrix();
+            this.carryOverMesh.setMatrixAt(i, _dummy.matrix);
+            continue;
+          }
           const path = paths[item.pathIdx];
           if (dt > 0) item.dist = (item.dist + dt * 4.2) % path.totalLength;
           this.samplePath(path, item.dist, _pos, _dir);
@@ -305,9 +401,48 @@ export class StationFlowVisualizer {
       const ratio = Math.max(0.03, Math.min(0.98, st.level / 60));
       dyn.liqCol.scale.y = ratio;
       dyn.liqCol.position.y = dyn.lgBaseY + (dyn.lgH * ratio) * 0.5;
-      dyn.liqMat.color.setHex(0x452810);
-      dyn.liqMat.emissive.setHex(0x000000);
-      dyn.liqMat.emissiveIntensity = 0;
+      dyn.liqMat.color.setHex(0xff1e1e);
+      dyn.liqMat.emissive.setHex(0xef4444);
+      dyn.liqMat.emissiveIntensity = 0.95;
+
+      if (dyn.internalOil) {
+        const oilRatio = Math.max(0.05, Math.min(0.96, st.level / 60));
+        const oilH = dyn.internalOilMaxH * oilRatio;
+        dyn.internalOil.scale.y = oilRatio;
+        dyn.internalOil.position.y = dyn.internalOilBaseY + oilH * 0.5;
+        if (dyn.internalOilSurface) {
+          dyn.internalOilSurface.position.y = dyn.internalOilBaseY + oilH + 0.006;
+        }
+      }
+
+      if (dyn.internalsGroup?.visible && dyn.bubblesMesh && dyn.bubbleSeeds.length > 0) {
+        const minY = dyn.internalOilBaseY + 0.04;
+        const maxY = dyn.vesselCenterY + dyn.vesselRadius * 0.86;
+        const spanY = Math.max(0.4, maxY - minY);
+        const speedMul = st.carryOverActive ? 1.65 : 1.0;
+
+        dyn.bubblesMat.color.setHex(st.carryOverActive ? 0x57534e : 0xfef08a);
+        dyn.bubblesMat.emissive.setHex(st.carryOverActive ? 0x1c1917 : 0xfacc15);
+
+        for (let i = 0; i < dyn.bubbleSeeds.length; i++) {
+          const bs = dyn.bubbleSeeds[i];
+          const prog = (bs.phase + elapsed * bs.speed * speedMul) % 1;
+          const by = minY + prog * spanY;
+          const wobbleX = Math.sin(elapsed * 2.4 + i * 1.3) * 0.045;
+          const wobbleZ = Math.cos(elapsed * 2.0 + i * 0.9) * 0.045;
+          _dummy.position.set(
+            dyn.vesselCenterX + bs.xOff + wobbleX,
+            by,
+            dyn.vesselCenterZ + bs.zOff + wobbleZ,
+          );
+          _dummy.rotation.set(0, 0, 0);
+          const s = bs.scale * (0.75 + prog * 0.45);
+          _dummy.scale.set(s, s, s);
+          _dummy.updateMatrix();
+          dyn.bubblesMesh.setMatrixAt(i, _dummy.matrix);
+        }
+        dyn.bubblesMesh.instanceMatrix.needsUpdate = true;
+      }
 
       if (dyn.psvDynamic) {
         const lift = st.psvOpen ? 0.08 + Math.abs(Math.sin(elapsed * 22)) * 0.04 : 0;
@@ -316,6 +451,14 @@ export class StationFlowVisualizer {
         dyn.psvDynamic.lever.rotation.z = st.psvOpen ? 0.15 : -0.3;
       }
     });
+
+    // Animate Manual Gate Valve handwheels & stems from continuous 0..1 openings
+    for (const [gvId, gvRef] of Object.entries(this.handles.gateValves)) {
+      const opening = sim.manualValves[gvId] ?? 1;
+      gvRef.wheelGroup.rotation.y = opening * Math.PI * 3;
+      gvRef.wheelGroup.position.y = gvRef.wheelBaseY + opening * 0.06;
+      gvRef.stem.position.y = gvRef.stemBaseY + opening * 0.06;
+    }
 
     // Update Control Valve Stems & Positioner travel pointers
     const cvOpenings: Record<string, number> = {

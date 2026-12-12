@@ -289,14 +289,19 @@ export function createGateValve(
         ? materials.valveBlue
         : materials.valveRed;
   const wheelR = Math.max(0.16, pipeRadius * 1.85);
-  const wheelY = pipeRadius * 1.2 + bonnetH + 0.14;
+  const wheelBaseY = pipeRadius * 1.2 + bonnetH + 0.14;
+  const stemBaseY = pipeRadius * 1.2 + bonnetH + 0.08;
+
+  const wheelGroup = new THREE.Group();
+  wheelGroup.position.y = wheelBaseY;
+  bodyGroup.add(wheelGroup);
+
   const rim = new THREE.Mesh(
     new THREE.TorusGeometry(wheelR, 0.022, 8, 18),
     wheelMat,
   );
   rim.rotation.x = Math.PI / 2;
-  rim.position.y = wheelY;
-  bodyGroup.add(rim);
+  wheelGroup.add(rim);
 
   for (let i = 0; i < 4; i++) {
     const spoke = new THREE.Mesh(
@@ -305,8 +310,7 @@ export function createGateValve(
     );
     spoke.rotation.z = Math.PI / 2;
     spoke.rotation.y = (i * Math.PI) / 4;
-    spoke.position.y = wheelY;
-    bodyGroup.add(spoke);
+    wheelGroup.add(spoke);
   }
 
   const flIn = createFlangeMesh(pipeRadius, new THREE.Vector3(-1, 0, 0), materials);
@@ -338,6 +342,12 @@ export function createGateValve(
   });
 
   tagInteractiveObject(g, id);
+  g.userData.gateValveDynamic = {
+    wheelGroup,
+    stem,
+    wheelBaseY,
+    stemBaseY,
+  };
   return g;
 }
 
@@ -713,26 +723,189 @@ export function createHorizontalSeparator(
   const headLen = R * 0.5;
   const halfTotal = L * 0.5 + headLen;
 
+  const shellMat = materials.vesselSilver.clone();
+
   const shellGeo = new THREE.CylinderGeometry(R, R, L, 28, 1, true);
   shellGeo.rotateX(Math.PI / 2);
-  const shell = new THREE.Mesh(shellGeo, materials.vesselSilver);
+  const shell = new THREE.Mesh(shellGeo, shellMat);
   shell.position.copy(centerPos);
+  shell.renderOrder = 4;
   if (!isSoftwareGl) shell.castShadow = true;
   shell.receiveShadow = true;
   g.add(shell);
 
   const headGeo = createEllipticalHeadGeometry(R, 28, 10);
-  const headFront = new THREE.Mesh(headGeo, materials.vesselSilver);
+  const headFront = new THREE.Mesh(headGeo, shellMat);
   headFront.rotation.x = Math.PI / 2;
   headFront.position.set(centerPos.x, centerPos.y, centerPos.z + L * 0.5);
+  headFront.renderOrder = 4;
   if (!isSoftwareGl) headFront.castShadow = true;
   g.add(headFront);
 
-  const headRear = new THREE.Mesh(headGeo, materials.vesselSilver);
+  const headRear = new THREE.Mesh(headGeo, shellMat);
   headRear.rotation.x = -Math.PI / 2;
   headRear.position.set(centerPos.x, centerPos.y, centerPos.z - L * 0.5);
+  headRear.renderOrder = 4;
   if (!isSoftwareGl) headRear.castShadow = true;
   g.add(headRear);
+
+  // Separator 3D internals (visible when transparency mode is enabled)
+  const internalsGroup = new THREE.Group();
+  internalsGroup.visible = false;
+
+  const inletBaffle = new THREE.Mesh(
+    new THREE.BoxGeometry(R * 0.95, 0.07, R * 0.85),
+    materials.steelStruct,
+  );
+  inletBaffle.position.set(centerPos.x, centerPos.y + R * 0.52, centerPos.z - L * 0.35);
+  inletBaffle.rotation.x = 0.22;
+  inletBaffle.renderOrder = 1;
+  internalsGroup.add(inletBaffle);
+
+  const weirPlate = new THREE.Mesh(
+    new THREE.BoxGeometry(R * 1.5, R * 0.86, 0.06),
+    materials.steelDark,
+  );
+  weirPlate.position.set(centerPos.x, centerPos.y - R * 0.44, centerPos.z + L * 0.12);
+  weirPlate.renderOrder = 1;
+  internalsGroup.add(weirPlate);
+
+  const demisterPad = new THREE.Mesh(
+    new THREE.BoxGeometry(R * 0.92, 0.16, 0.65),
+    materials.flangeSteel,
+  );
+  demisterPad.position.set(centerPos.x, centerPos.y + R * 0.68, centerPos.z + L * 0.32);
+  demisterPad.renderOrder = 1;
+  internalsGroup.add(demisterPad);
+
+  const waterH = R * 0.34;
+  const waterCenterY = centerPos.y - R * 0.78;
+  const waterLayerMat = new THREE.MeshStandardMaterial({
+    color: 0x0284c7,
+    emissive: 0x0369a1,
+    emissiveIntensity: 0.28,
+    roughness: 0.18,
+    metalness: 0.05,
+    transparent: true,
+    opacity: 0.86,
+    depthWrite: false,
+  });
+  const internalWater = new THREE.Mesh(
+    new THREE.BoxGeometry(R * 1.42, waterH, L * 0.82),
+    waterLayerMat,
+  );
+  internalWater.position.set(centerPos.x, waterCenterY, centerPos.z - L * 0.04);
+  internalWater.renderOrder = 1;
+  internalsGroup.add(internalWater);
+
+  const waterMeniscusMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x0ea5e9,
+    emissiveIntensity: 0.45,
+    roughness: 0.12,
+    metalness: 0.15,
+    transparent: true,
+    opacity: 0.92,
+    depthWrite: false,
+  });
+  const waterTopPlane = new THREE.Mesh(
+    new THREE.PlaneGeometry(R * 1.42, L * 0.82),
+    waterMeniscusMat,
+  );
+  waterTopPlane.rotation.x = -Math.PI / 2;
+  waterTopPlane.position.set(centerPos.x, waterCenterY + waterH * 0.5 + 0.005, centerPos.z - L * 0.04);
+  waterTopPlane.renderOrder = 2;
+  internalsGroup.add(waterTopPlane);
+
+  const internalOilBaseY = waterCenterY + waterH * 0.5 + 0.01;
+  const internalOilMaxH = R * 1.38;
+  const initOilRatio = Math.max(0.05, Math.min(0.96, spec.normalLevel / 60));
+  const internalOilMat = new THREE.MeshStandardMaterial({
+    color: 0x92400e,
+    emissive: 0x451a03,
+    emissiveIntensity: 0.22,
+    roughness: 0.25,
+    metalness: 0.06,
+    transparent: true,
+    opacity: 0.84,
+    depthWrite: false,
+  });
+  const internalOil = new THREE.Mesh(
+    new THREE.BoxGeometry(R * 1.62, internalOilMaxH, L * 0.86),
+    internalOilMat,
+  );
+  internalOil.scale.y = initOilRatio;
+  internalOil.position.set(
+    centerPos.x,
+    internalOilBaseY + (internalOilMaxH * initOilRatio) * 0.5,
+    centerPos.z,
+  );
+  internalOil.renderOrder = 2;
+  internalsGroup.add(internalOil);
+
+  const oilSurfaceMat = new THREE.MeshStandardMaterial({
+    color: 0xd97706,
+    emissive: 0x92400e,
+    emissiveIntensity: 0.35,
+    roughness: 0.14,
+    metalness: 0.2,
+    transparent: true,
+    opacity: 0.92,
+    depthWrite: false,
+  });
+  const internalOilSurface = new THREE.Mesh(
+    new THREE.PlaneGeometry(R * 1.62, L * 0.86),
+    oilSurfaceMat,
+  );
+  internalOilSurface.rotation.x = -Math.PI / 2;
+  internalOilSurface.position.set(
+    centerPos.x,
+    internalOilBaseY + internalOilMaxH * initOilRatio + 0.006,
+    centerPos.z,
+  );
+  internalOilSurface.renderOrder = 3;
+  internalsGroup.add(internalOilSurface);
+
+  // Rising gas bubbles inside separator vapor & oil phases
+  const bubbleCount = 44;
+  const bubbleGeo = new THREE.SphereGeometry(0.042, 8, 6);
+  const bubblesMat = new THREE.MeshStandardMaterial({
+    color: 0xfef08a,
+    emissive: 0xfacc15,
+    emissiveIntensity: 0.72,
+    roughness: 0.15,
+    transparent: true,
+    opacity: 0.92,
+    depthWrite: false,
+  });
+  const bubblesMesh = new THREE.InstancedMesh(bubbleGeo, bubblesMat, bubbleCount);
+  bubblesMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  bubblesMesh.frustumCulled = false;
+  bubblesMesh.renderOrder = 3;
+
+  const bubbleSeeds = Array.from({ length: bubbleCount }, (_, i) => ({
+    xOff: Math.sin(i * 17.3 + 0.7) * R * 0.54,
+    zOff: Math.cos(i * 29.1 + 0.3) * L * 0.36,
+    phase: i / bubbleCount,
+    speed: 0.28 + (i % 5) * 0.06,
+    scale: 0.68 + (i % 4) * 0.24,
+  }));
+  const bDummy = new THREE.Object3D();
+  const minBubbleY = internalOilBaseY + 0.04;
+  const maxBubbleY = centerPos.y + R * 0.86;
+  bubbleSeeds.forEach((bs, idx) => {
+    bDummy.position.set(
+      centerPos.x + bs.xOff,
+      minBubbleY + bs.phase * (maxBubbleY - minBubbleY),
+      centerPos.z + bs.zOff,
+    );
+    bDummy.scale.setScalar(bs.scale);
+    bDummy.updateMatrix();
+    bubblesMesh.setMatrixAt(idx, bDummy.matrix);
+  });
+  bubblesMesh.instanceMatrix.needsUpdate = true;
+  internalsGroup.add(bubblesMesh);
+  g.add(internalsGroup);
 
   const deckY = spec.elevatedHeight ? spec.elevatedHeight : 0.14;
   const saddleH = Math.max(0.4, centerPos.y - R - deckY + 0.18);
@@ -877,15 +1050,16 @@ export function createHorizontalSeparator(
     g.add(stairGroup);
   }
 
-  // Manway on top
+  // Manway on top (positioned cleanly between PSV and Gas Outlet)
   const manwayNeck = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.32, 0.32, 0.28, 16),
-    materials.vesselSilver,
+    new THREE.CylinderGeometry(0.3, 0.3, 0.28, 16),
+    shellMat,
   );
-  manwayNeck.position.set(centerPos.x, centerPos.y + R + 0.1, centerPos.z - 0.15);
+  manwayNeck.position.set(centerPos.x + 0.18, centerPos.y + R + 0.1, centerPos.z + L * 0.03);
+  manwayNeck.renderOrder = 4;
   g.add(manwayNeck);
-  const manwayCover = createFlangeMesh(0.24, new THREE.Vector3(0, 1, 0), materials);
-  manwayCover.position.set(centerPos.x, centerPos.y + R + 0.25, centerPos.z - 0.15);
+  const manwayCover = createFlangeMesh(0.22, new THREE.Vector3(0, 1, 0), materials);
+  manwayCover.position.set(centerPos.x + 0.18, centerPos.y + R + 0.25, centerPos.z + L * 0.03);
   g.add(manwayCover);
 
   // === LEVEL GAUGE GLASS (0-60) WITH TOP & BOTTOM MANUAL ISOLATION VALVES + DRAIN VALVE ===
@@ -920,14 +1094,14 @@ export function createHorizontalSeparator(
 
   const scaleTex = createGaugeGlassScaleTexture(maxAniso);
   const scalePlate = new THREE.Mesh(
-    new THREE.BoxGeometry(0.025, lgH, 0.14),
+    new THREE.BoxGeometry(0.032, lgH, 0.17),
     new THREE.MeshStandardMaterial({ map: scaleTex, roughness: 0.45 }),
   );
   scalePlate.position.set(lgX, centerPos.y, lgZ - 0.09);
   lgGroup.add(scalePlate);
 
   const glassTube = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.034, 0.034, lgH, 10),
+    new THREE.CylinderGeometry(0.044, 0.044, lgH, 10),
     materials.glass,
   );
   glassTube.position.set(lgX, centerPos.y, lgZ + 0.02);
@@ -935,13 +1109,20 @@ export function createHorizontalSeparator(
   lgGroup.add(glassTube);
 
   const levelRatio = Math.max(0.03, Math.min(0.98, spec.normalLevel / 60));
-  const liqMat = materials.oilLiquid.clone();
+  const liqMat = new THREE.MeshStandardMaterial({
+    color: 0xff1e1e,
+    emissive: new THREE.Color(0xef4444),
+    emissiveIntensity: 0.95,
+    roughness: 0.18,
+    metalness: 0.05,
+  });
   const liqCol = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.024, 0.024, lgH, 8),
+    new THREE.CylinderGeometry(0.036, 0.036, lgH, 10),
     liqMat,
   );
   liqCol.scale.y = levelRatio;
   liqCol.position.set(lgX, centerPos.y - lgH * 0.5 + (lgH * levelRatio) * 0.5, lgZ + 0.02);
+  liqCol.userData.skipHighlight = true;
   lgGroup.add(liqCol);
   g.add(lgGroup);
 
@@ -1007,7 +1188,7 @@ export function createHorizontalSeparator(
     maxAniso,
     1.0,
   );
-  pGauge.position.set(centerPos.x + 0.28, centerPos.y + R + 0.06, centerPos.z + 0.45);
+  pGauge.position.set(centerPos.x + 0.36, centerPos.y + R + 0.06, centerPos.z + L * 0.16);
   g.add(pGauge);
 
   const tGauge = createCircularGauge(
@@ -1047,9 +1228,13 @@ export function createHorizontalSeparator(
   g.add(plaqueFront);
 
   // Tag main separator hull first, then individually tag Gauge Glass & Float
+  // Keep internal fluid layers and gas bubbles un-tinted during vessel selection highlight
   tagInteractiveObject(g, spec.id);
   tagInteractiveObject(lgGroup, `${spec.id}_gauge_glass`);
   tagInteractiveObject(floatGroup, `${spec.id}_float`);
+  internalsGroup.traverse((child) => {
+    child.userData.skipHighlight = true;
+  });
 
   const addNozzleMesh = (
     nozzleId: string,
@@ -1086,14 +1271,14 @@ export function createHorizontalSeparator(
     });
   };
 
-  // 1. Oil/Mixture Inlet Nozzle: middle of rear (-Z) 2:1 elliptical head
+  // 1. Oil/Mixture Inlet Nozzle: TOP of separator (-Z rear end)
   addNozzleMesh(
     `${spec.id}_inlet`,
-    `${spec.nameEn} Middle End-Cap Inlet`,
-    new THREE.Vector3(centerPos.x, centerPos.y, centerPos.z - halfTotal),
-    new THREE.Vector3(0, 0, -1),
+    `${spec.nameEn} Top Oil Inlet`,
+    new THREE.Vector3(centerPos.x, centerPos.y + R, centerPos.z - L * 0.35),
+    new THREE.Vector3(0, 1, 0),
     0.12,
-    0.26,
+    0.28,
   );
 
   // 2. Oil Outlet Nozzle: BOTTOM of separator (+Z end)
@@ -1116,29 +1301,33 @@ export function createHorizontalSeparator(
     0.24,
   );
 
-  // 4. Gas Outlet Nozzle: TOP of separator
+  // 4. Gas Outlet Nozzle: TOP of separator (+Z front end, clear of PSV & Oil Inlet)
   addNozzleMesh(
     `${spec.id}_gas_out`,
     `${spec.nameEn} Top Gas Outlet`,
-    new THREE.Vector3(centerPos.x, centerPos.y + R, centerPos.z + L * 0.22),
+    new THREE.Vector3(centerPos.x, centerPos.y + R, centerPos.z + L * 0.32),
     new THREE.Vector3(0, 1, 0),
     0.11,
     0.28,
   );
 
-  // 5. Safety Valve (PSV) on TOP (-Z side)
-  const psvBase = new THREE.Vector3(centerPos.x, centerPos.y + R + 0.16, centerPos.z - L * 0.22);
+  // 5. Safety Valve (PSV) offset to -X side on top so gas outlet piping never collides with it
+  const psvOffsetX = -0.42;
+  const psvZ = centerPos.z - L * 0.14;
+  const shellTopAtPsvX = centerPos.y + Math.sqrt(Math.max(0.2, R * R - psvOffsetX * psvOffsetX));
+  const psvBase = new THREE.Vector3(centerPos.x + psvOffsetX, centerPos.y + R + 0.16, psvZ);
+  const psvNeckH = psvBase.y - (shellTopAtPsvX - 0.05);
   const psvNeck = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.08, 0.08, 0.18, 12),
+    new THREE.CylinderGeometry(0.08, 0.08, psvNeckH, 12),
     materials.vesselSilver,
   );
-  psvNeck.position.set(psvBase.x, centerPos.y + R + 0.08, psvBase.z);
+  psvNeck.position.set(psvBase.x, shellTopAtPsvX - 0.05 + psvNeckH * 0.5, psvBase.z);
   psvNeck.userData.equipmentId = `${spec.id}_psv`;
   g.add(psvNeck);
   const psv = createSafetyValve(
     `${spec.id}_psv`,
     psvBase,
-    new THREE.Vector3(0, 0, -1),
+    new THREE.Vector3(-1, 0, 0),
     materials,
     graph,
     isSoftwareGl,
@@ -1159,6 +1348,19 @@ export function createHorizontalSeparator(
     liqMat,
     lgH,
     lgBaseY: centerPos.y - lgH * 0.5,
+    shellMat,
+    internalsGroup,
+    internalOil,
+    internalOilSurface,
+    internalOilBaseY,
+    internalOilMaxH,
+    bubblesMesh,
+    bubblesMat,
+    bubbleSeeds,
+    vesselCenterX: centerPos.x,
+    vesselCenterY: centerPos.y,
+    vesselCenterZ: centerPos.z,
+    vesselRadius: R,
     psvDynamic: psv.userData.psvDynamic,
   };
 
@@ -1317,7 +1519,7 @@ export function createVerticalVessel(
     );
     addVerticalNozzle(
       'scrubber_flare_top',
-      'Scrubber Excess Gas to High Flare',
+      'Scrubber Excess Gas to Low Flare',
       new THREE.Vector3(0, bottomHeadY + shellHeight + headH, 0),
       new THREE.Vector3(0, 1, 0),
       0.11,

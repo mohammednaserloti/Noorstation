@@ -18,7 +18,7 @@ const STATIC_CATALOG: Record<string, EquipmentInfo> = {
     functionAr:
       'عازلة أفقية ثلاثية الطور تُستخدم لقياس إنتاج بئر محدد من المني فولد بدقة عبر عداد PD Meter (PMS) قبل دمج التدفق إلى العازلة الأولى S1.',
     howItWorksAr:
-      'يدخل الخليط من منتصف النهاية الإهليلجية ليصطدم بعاكس الدخول، فيصعد الغاز للأعلى نحو السكربر عبر مستخلص الرذاذ، ويستقر الماء في القاع للتصريف اليدوي نحو المُعدة، بينما يخرج النفط من الأسفل نحو عداد PMS ثم صمام السيطرة Fisher 2503.',
+      'يدخل الخليط من أعلى العازلة ليصطدم بعاكس الدخول، فيصعد الغاز للأعلى عبر مستخلص الرذاذ ليتوزع بين السكربر والفلير العالي (High Flare)، ويستقر الماء في القاع للتصريف اليدوي نحو المُعدة، بينما يخرج النفط من الأسفل نحو عداد PMS ثم صمام السيطرة Fisher 2503.',
     specs: [
       { label: 'ضغط التشغيل', value: '10 kg/cm²' },
       { label: 'المستوى الاعتيادي', value: '35 / 60 (Gauge Glass)' },
@@ -38,7 +38,7 @@ const STATIC_CATALOG: Record<string, EquipmentInfo> = {
     functionAr:
       'المرحلة الأولى الأساسية لعزل النفط الخام القادم من المني فولد (أو من عازلة الاختبار Test) عن الغاز المصاحب والماء الحر عند ضغط عالٍ.',
     howItWorksAr:
-      'يدخل النفط من المني فولد مباشرةً إلى منتصف النهاية الإهليلجية بدون صمام سيطرة على الدخول. ينفصل الغاز من أعلى العازلة عبر صمام Fisher 4150K إلى السكربر، ويخرج النفط من الأسفل عبر صمام Fisher 2502 متجهاً إلى منتصف نهاية S2.',
+      'يدخل النفط من المني فولد مباشرةً إلى أعلى العازلة بدون صمام سيطرة على الدخول. ينفصل الغاز من أعلى العازلة عبر صمام Fisher 4150K ليتوزع بين السكربر والفلير العالي، ويخرج النفط من الأسفل عبر صمام Fisher 2502 متجهاً إلى مدخل S2 العلوي.',
     specs: [
       { label: 'ضغط التشغيل', value: '10 kg/cm²' },
       { label: 'المستوى الاعتيادي', value: '35 / 60 (Gauge Glass)' },
@@ -58,7 +58,7 @@ const STATIC_CATALOG: Record<string, EquipmentInfo> = {
     functionAr:
       'المرحلة الثانية للعزل عند ضغط متوسط (5 kg/cm²) لتحرير الغازات الخفيفة الإضافية من النفط القادم من S1 ورفع كفاءة الاستقرار.',
     howItWorksAr:
-      'عند دخول النفط إلى وسط النهاية الإهليلجية لـ S2 ينخفض الضغط إلى 5 kg/cm² فيتحرر الغاز المتبقي للأعلى نحو السكربر، ثم يُدفع النفط من الأسفل عبر صمام Fisher 2503 ليصعد إلى مدخل S3 المرتفعة 5 أمتار.',
+      'عند دخول النفط من أعلى العازلة S2 ينخفض الضغط إلى 5 kg/cm² فيتحرر الغاز المتبقي للأعلى ليتوزع بين السكربر والفلير العالي، ثم يُدفع النفط من الأسفل عبر صمام Fisher 2503 ليصعد إلى المدخل العلوي للعازلة S3.',
     specs: [
       { label: 'ضغط التشغيل', value: '5 kg/cm²' },
       { label: 'المستوى الاعتيادي', value: '35 / 60 (Gauge Glass)' },
@@ -68,8 +68,8 @@ const STATIC_CATALOG: Record<string, EquipmentInfo> = {
   },
   sep_3: {
     id: 'sep_3',
-    nameAr: 'العازلة الثالثة المرتفعة (Separator S3)',
-    nameEn: 'Third Stage Elevated Separator (S3)',
+    nameAr: 'العازلة الثالثة (S3)',
+    nameEn: 'Third Stage Separator (S3)',
     tagCode: 'V-103 · 0 kg/cm² · 5m',
     category: 'separator',
     cutawayType: 'separator',
@@ -78,7 +78,7 @@ const STATIC_CATALOG: Record<string, EquipmentInfo> = {
     functionAr:
       'المرحلة النهائية للعزل عند الضغط الجوي (0 kg/cm²) والمثبتة على هيكل حديدي بارتفاع 5 أمتار لتأمين صافي ضغط سحب إيجابي (NPSH) للمضخات الترددية.',
     howItWorksAr:
-      'يتدفق النفط من أسفل S3 بالجاذبية نحو سحب المضخات الترددية A و B و C. بينما يتجه غاز S3 من الأعلى إلى Low Flare. يراقب مسيطر Masoneilan 12813 مستوى العازلة ليفتح صمام غاز المضخات (Air To Open) كلما ارتفع المستوى.',
+      'يتدفق النفط من أسفل S3 بالجاذبية نحو سحب المضخات الترددية A و B و C. بينما يتجه غاز S3 من الأعلى إلى الفلير الواطئ (Low Flare). يراقب مسيطر Masoneilan 12813 مستوى العازلة ليفتح صمام غاز المضخات (Air To Open) كلما ارتفع المستوى.',
     specs: [
       { label: 'ضغط التشغيل', value: '0 kg/cm² (جوي)' },
       { label: 'الارتفاع الإنشائي', value: '5.0 متر مع سلم حديدي' },
@@ -94,16 +94,16 @@ const STATIC_CATALOG: Record<string, EquipmentInfo> = {
     tagCode: 'V-201',
     category: 'vessel',
     cutawayType: 'scrubber',
-    statusLabel: 'في الخدمة · يغذي المضخات والفلير العالي',
+    statusLabel: 'في الخدمة · يغذي المضخات ويرسل الفائض للفلير الواطئ',
     statusTone: 'active',
     functionAr:
-      'وعاء عمودي لفصل قطرات السوائل والنفط المكثف من الغاز القادم من Test و S1 و S2 قبل استخدامه لتشغيل المضخات أو إرساله للفلير العالي.',
+      'وعاء عمودي لفصل قطرات السوائل والنفط المكثف من الغاز القادم من Test و S1 و S2 قبل استخدامه لتشغيل المضخات وإرسال الفائض للفلير الواطئ.',
     howItWorksAr:
-      'يدخل الغاز من الجانب فتسقط القطرات الثقيلة نحو القاع وتُصرف يدوياً إلى المُعدة، بينما يمر الغاز النظيف عبر شبكة Mist Extractor نحو المضخات الترددية، ويتجه الفائض من الأعلى إلى High Flare.',
+      'يدخل الغاز الموزّع من Test و S1 و S2 إلى السكربر فتسقط القطرات الثقيلة نحو القاع وتُصرف يدوياً إلى المُعدة، بينما يمر الغاز النظيف عبر شبكة Mist Extractor نحو المضخات الترددية، ويتجه الغاز الفائض من أعلى السكربر إلى الفلير الواطئ (Low Flare).',
     specs: [
       { label: 'النوع', value: 'وعاء عمودي' },
-      { label: 'مصادر الغاز', value: 'Test + S1 + S2' },
-      { label: 'التغذية', value: 'غاز المضخات + High Flare' },
+      { label: 'مصادر الغاز', value: 'حصة من Test + S1 + S2' },
+      { label: 'التغذية', value: 'غاز المضخات + Low Flare' },
       { label: 'التصريف السفلي', value: 'يدوي إلى المُعدة' },
     ],
   },
@@ -369,14 +369,14 @@ const STATIC_CATALOG: Record<string, EquipmentInfo> = {
     tagCode: 'FL-401',
     category: 'flare',
     cutawayType: 'flare',
-    statusLabel: 'مشتعل · يستقبل أعلى السكربر و PSVs',
+    statusLabel: 'مشتعل · يستقبل غاز Test و S1 و S2 و PSVs',
     statusTone: 'active',
     functionAr:
-      'حرق الغازات الزائدة من أعلى السكربر والغازات المنفسة من صمامات الأمان (PSV) في Test و S1 و S2.',
+      'حرق حصة الغاز الموزّعة من عازلات Test و S1 و S2 بالإضافة إلى الغازات المنفسة من صمامات الأمان (PSV) فيها.',
     howItWorksAr:
-      'يصعد الغاز عبر الأنبوب الرأسي ويُحرق عند القمة لتحويل الغازات إلى نواتج احتراق آمنة.',
+      'يصعد الغاز عالي/متوسط الضغط عبر الأنبوب الرأسي ويُحرق عند القمة. عند حدوث Carry Over يخرج الغاز باللون الأسود ويتصاعد دخان أسود كثيف من الشعلة.',
     specs: [
-      { label: 'المصادر', value: 'أعلى Scrubber + PSV (Test/S1/S2)' },
+      { label: 'المصادر', value: 'غاز Test + S1 + S2 + PSVs' },
       { label: 'التشغيل', value: 'إشعال / إطفاء من العنصر' },
     ],
   },
@@ -387,14 +387,14 @@ const STATIC_CATALOG: Record<string, EquipmentInfo> = {
     tagCode: 'FL-402',
     category: 'flare',
     cutawayType: 'flare',
-    statusLabel: 'مشتعل · يستقبل غاز S3 وفائض المضخات',
+    statusLabel: 'مشتعل · يستقبل أعلى السكربر و S3 وفائض المضخات',
     statusTone: 'active',
     functionAr:
-      'حرق الغاز منخفض الضغط القادم من أعلى العازلة S3 (0 kg/cm²) والفائض من غاز المضخات الترددية.',
+      'حرق الغاز القادم من أعلى السكربر، وغاز العازلة S3 (0 kg/cm²)، وفائض الغاز العادم من المضخات الترددية.',
     howItWorksAr:
-      'يتجمع الغاز منخفض الضغط في مجمع Low Flare ويصعد بالبرج ليُحرق عند القمة.',
+      'يتجمع الغاز منخفض الضغط من أعلى السكربر و S3 وعادم المضخات في مجمع Low Flare ويصعد بالبرج ليُحرق عند القمة.',
     specs: [
-      { label: 'المصادر', value: 'غاز S3 + فائض غاز المضخات' },
+      { label: 'المصادر', value: 'أعلى Scrubber + S3 + فائض المضخات' },
       { label: 'التشغيل', value: 'إشعال / إطفاء من العنصر' },
     ],
   },
@@ -783,138 +783,360 @@ export function getEquipmentInfo(
     };
   }
 
-  // Control Valves (Oil ATO & Gas ATC)
+  // Control Valves (7 pneumatic control valves with exact per-valve details)
   if (rawId.includes('_cv')) {
-    const isGas = rawId.includes('gas');
-    const sepKey: SeparatorId = rawId.includes('test')
-      ? 'sep_test'
-      : rawId.includes('sep1') || rawId.includes('sep_1')
-        ? 'sep_1'
-        : 'sep_2';
-    const opening = sim
-      ? Math.round((isGas ? sim.separators[sepKey].gasCvOpening : sim.separators[sepKey].oilCvOpening) * 100)
-      : 55;
-    const sig = sim
-      ? fmt(isGas ? sim.separators[sepKey].gasSignalPsi : sim.separators[sepKey].levelSignalPsi)
-      : '9.5';
     const airOk = sim ? sim.instrumentAirOk && sim.airTankBar > 1.4 && sim.airHeaderValveOpen : true;
-
-    return {
-      id: rawId,
-      nameAr: isGas
-        ? 'صمام سيطرة على الغاز (Air To Close)'
-        : 'صمام سيطرة على النفط (Air To Open)',
-      nameEn: `Control Valve (${isGas ? 'ATC' : 'ATO'}) + Fisher Positioner`,
-      tagCode: isGas ? 'PCV · ATC' : 'LCV · ATO',
-      category: 'control_valve',
-      cutawayType: 'control_valve',
-      statusLabel: !airOk
-        ? isGas
-          ? `Fail Open (${opening}%) عند فقدان الهواء`
-          : `Fail Closed (${opening}%) عند فقدان الهواء`
-        : `الفتحة الحالية: ${opening}% · إشارة ${sig} psi`,
-      statusTone: !airOk ? (isGas ? 'standby' : 'off') : 'active',
-      functionAr: isGas
-        ? 'التحكم بتدفق الغاز من أعلى العازلة إلى السكربر للحفاظ على الضغط، ويفتح كلياً عند فقدان الهواء كوضع أمان.'
-        : 'التحكم بتدفق النفط من أسفل العازلة للحفاظ على المستوى، ويغلق كلياً عند فقدان الهواء، ومحاط بصمامي عزل و Bypass يدوي.',
-      howItWorksAr:
-        'تصل إشارة 3–15 psi من المسيطر إلى الـ Fisher Positioner المثبت على الصمام، فيضبط ضغط الهواء على المشغل الغشائي لتحريك الساق بدقة.',
-      specs: [
-        { label: 'الفتحة الحية', value: `${opening}% (${sig} psi)` },
-        { label: 'وضعية الأمان (Fail)', value: isGas ? 'Fail Open (ATC)' : 'Fail Closed (ATO)' },
-        { label: 'الـ Positioner', value: 'Fisher 3582 (3–15 psi)' },
-      ],
+    const cvMeta: Record<
+      string,
+      {
+        nameAr: string;
+        nameEn: string;
+        tagCode: string;
+        isGas: boolean;
+        sepKey: SeparatorId;
+        controllerAr: string;
+        locationAr: string;
+        functionAr: string;
+      }
+    > = {
+      test_oil_train_cv: {
+        nameAr: 'صمام سيطرة نفط عازلة Test (LCV-100)',
+        nameEn: 'Test Separator Oil Control Valve (ATO)',
+        tagCode: 'LCV-100 · ATO · Fisher 3582',
+        isGas: false,
+        sepKey: 'sep_test',
+        controllerAr: 'Fisher 2503 (مسيطر مستوى Test)',
+        locationAr: 'خط خروج النفط أسفل عازلة الاختبار (بعد عداد PD Meter) باتجاه S1',
+        functionAr:
+          'تنظيم مستوى النفط في عازلة الاختبار Test عند نقطة الضبط بتصريف النفط عبر عداد الاختبار إلى S1، ويغلق تلقائياً عند انقطاع الهواء (ATO).',
+      },
+      sep1_oil_train_cv: {
+        nameAr: 'صمام سيطرة نفط العازلة S1 (LCV-101)',
+        nameEn: 'S1 Separator Oil Control Valve (ATO)',
+        tagCode: 'LCV-101 · ATO · Fisher 3582',
+        isGas: false,
+        sepKey: 'sep_1',
+        controllerAr: 'Fisher 2502 (مسيطر مستوى S1)',
+        locationAr: 'خط خروج النفط بين العازلة الأولى S1 والعازلة الثانية S2',
+        functionAr:
+          'التحكم بمستوى النفط داخل S1 عبر تمرير النفط نحو S2 بمساعدة فرق الضغط، ويغلق عند انقطاع الهواء لمنع هروب الغاز (ATO).',
+      },
+      sep2_oil_train_cv: {
+        nameAr: 'صمام سيطرة نفط العازلة S2 (LCV-102)',
+        nameEn: 'S2 Separator Oil Control Valve (ATO)',
+        tagCode: 'LCV-102 · ATO · Fisher 3582',
+        isGas: false,
+        sepKey: 'sep_2',
+        controllerAr: 'Fisher 2503 (مسيطر مستوى S2)',
+        locationAr: 'خط خروج النفط الصاعد من العازلة الثانية S2 إلى العازلة الثالثة S3',
+        functionAr:
+          'تثبيت مستوى النفط في S2 عبر دفعه إلى العازلة S3 (على ارتفاع 5 أمتار)، ويغلق عند فقدان هواء السيطرة (ATO).',
+      },
+      sep_test_gas_train_cv: {
+        nameAr: 'صمام سيطرة غاز عازلة Test (PCV-100)',
+        nameEn: 'Test Separator Gas Control Valve (ATC)',
+        tagCode: 'PCV-100 · ATC · Fisher 3582',
+        isGas: true,
+        sepKey: 'sep_test',
+        controllerAr: 'Fisher 4150K (مسيطر ضغط Test)',
+        locationAr: 'خط الغاز العلوي لعازلة Test المتجه نحو مجمع السكربر والفلير العالي',
+        functionAr:
+          'حفظ ضغط عازلة Test عند 10 kg/cm² بتوزيع الغاز نحو السكربر والفلير العالي، ويفتح كلياً عند انقطاع الهواء كوضع أمان (ATC).',
+      },
+      sep_1_gas_train_cv: {
+        nameAr: 'صمام سيطرة غاز العازلة S1 (PCV-101)',
+        nameEn: 'S1 Separator Gas Control Valve (ATC)',
+        tagCode: 'PCV-101 · ATC · Fisher 3582',
+        isGas: true,
+        sepKey: 'sep_1',
+        controllerAr: 'Fisher 4150K (مسيطر ضغط S1)',
+        locationAr: 'خط الغاز العلوي للعازلة S1 المتجه نحو مجمع السكربر والفلير العالي',
+        functionAr:
+          'تثبيت ضغط العازلة الأولى S1 عند 10 kg/cm² بتصريف الغاز نحو السكربر والفلير العالي، ويفتح كلياً عند فقدان الهواء (ATC).',
+      },
+      sep_2_gas_train_cv: {
+        nameAr: 'صمام سيطرة غاز العازلة S2 (PCV-102)',
+        nameEn: 'S2 Separator Gas Control Valve (ATC)',
+        tagCode: 'PCV-102 · ATC · Fisher 3582',
+        isGas: true,
+        sepKey: 'sep_2',
+        controllerAr: 'Fisher 4150K (مسيطر ضغط S2)',
+        locationAr: 'خط الغاز العلوي للعازلة S2 المتجه نحو مجمع السكربر والفلير العالي',
+        functionAr:
+          'ضبط ضغط العازلة الثانية S2 عند 5 kg/cm² بتصريف الغاز نحو السكربر والفلير العالي، ويفتح كلياً عند فقدان الهواء (ATC).',
+      },
     };
+
+    const m = cvMeta[rawId];
+    if (m) {
+      const st = sim?.separators[m.sepKey];
+      const opening = st ? Math.round((m.isGas ? st.gasCvOpening : st.oilCvOpening) * 100) : 55;
+      const sig = st ? fmt(m.isGas ? st.gasSignalPsi : st.levelSignalPsi) : '9.5';
+      const ctrl = sim?.cvControllers?.[rawId as keyof typeof sim.cvControllers];
+
+      return {
+        id: rawId,
+        nameAr: m.nameAr,
+        nameEn: m.nameEn,
+        tagCode: m.tagCode,
+        category: 'control_valve',
+        cutawayType: 'control_valve',
+        statusLabel: !airOk
+          ? m.isGas
+            ? `Fail Open (${opening}%) عند فقدان الهواء`
+            : `Fail Closed (${opening}%) عند فقدان الهواء`
+          : `الفتحة الحالية: ${opening}% · إشارة ${sig} psi`,
+        statusTone: !airOk ? (m.isGas ? 'standby' : 'off') : 'active',
+        functionAr: m.functionAr,
+        howItWorksAr:
+          'تصل إشارة 3–15 psi من المسيطر المرتبط إلى الـ Fisher 3582 Positioner المثبت على الصمام، فيضبط ضغط الهواء على المشغل الغشائي لتحريك الساق بدقة نحو نقطة الضبط.',
+        specs: [
+          { label: 'الفتحة الحية', value: `${opening}% (${sig} psi)` },
+          { label: 'المسيطر المرتبط', value: m.controllerAr },
+          { label: 'الموقع', value: m.locationAr },
+          { label: 'وضعية الأمان', value: m.isGas ? 'Fail Open (ATC)' : 'Fail Closed (ATO)' },
+          ...(ctrl
+            ? [
+                {
+                  label: 'نقطة الضبط / PB / Reset',
+                  value: `${ctrl.setpoint.toFixed(1)} · ${ctrl.pbPct}% · ${ctrl.resetRate.toFixed(1)}`,
+                },
+              ]
+            : []),
+        ],
+      };
+    }
   }
 
-  // Manual Gate Valves (Block, Bypass, Drain, Test PD Valves, Pump Suction, Export)
-  const isBypass = rawId.includes('bypass');
-  const isDrain = rawId.includes('drain');
-  const isWell = rawId.startsWith('well_');
-  const isPumpSuc = rawId.includes('suction_valve');
-  const isTestPdVal = rawId.startsWith('test_pd_');
-  const drainActive =
-    isDrain &&
-    sim &&
-    (rawId.includes('test')
-      ? sim.separators.sep_test.drainOpen
-      : rawId.includes('sep_1')
-        ? sim.separators.sep_1.drainOpen
-        : rawId.includes('sep_2')
-          ? sim.separators.sep_2.drainOpen
-          : rawId.includes('sep_3')
-            ? sim.separators.sep_3.drainOpen
-            : rawId.includes('scrubber')
-              ? sim.scrubberDrainOpen
-              : sim.airTankDrainOpen);
-
-  const isPumpsGasTrain = rawId.startsWith('pumps_gas_train_');
-  const pumpsGasValveOpen =
-    isPumpsGasTrain && sim
-      ? rawId.endsWith('_bv1')
-        ? sim.valveTrains.pumps_gas.upBlockOpen
-        : rawId.endsWith('_bv2')
-          ? sim.valveTrains.pumps_gas.downBlockOpen
-          : sim.valveTrains.pumps_gas.bypassOpen
-      : null;
-
+  // Manual Gate Valves (per-valve metadata + live continuous % opening)
+  const meta = getManualValveMeta(rawId, sim);
   return {
     id: rawId,
-    nameAr: isPumpsGasTrain
-      ? isBypass
-        ? 'صمام باي باص غاز السكربر للمضخات (Bypass)'
-        : rawId.endsWith('_bv1')
-          ? 'صمام عزل يدوي قبل صمام غاز السكربر'
-          : 'صمام عزل يدوي بعد صمام غاز السكربر'
-      : isBypass
-        ? 'صمام المسار الجانبي اليدوي (Bypass Valve)'
-        : isDrain
-          ? 'صمام التصريف اليدوي (Drain Valve)'
-          : isTestPdVal
-            ? 'صمام عزل عداد الاختبار (PD Meter Valve)'
-            : isWell
-              ? 'صمام بئر يدوي على المني فولد'
-              : isPumpSuc
-                ? 'صمام السحب اليدوي قبل المضخة'
-                : 'صمام العزل اليدوي (Gate Valve)',
+    nameAr: meta.titleAr,
     nameEn: 'Manual Flanged Gate Valve',
-    tagCode: rawId.toUpperCase(),
+    tagCode: meta.tagCode,
     category: 'valve',
     cutawayType: 'gate_valve',
-    statusLabel: pumpsGasValveOpen !== null
-      ? pumpsGasValveOpen
-        ? 'مفتوح يدوياً'
-        : 'مغلق يدوياً'
-      : isDrain
-        ? drainActive
-          ? 'مفتوح يدوياً (يصرف نحو المُعدة)'
-          : 'مغلق يدوياً'
-        : isBypass || rawId.includes('roher')
-          ? 'مغلق يدوياً (الوضع الاعتيادي)'
-          : 'مفتوح يدوياً',
-    statusTone: pumpsGasValveOpen !== null
-      ? pumpsGasValveOpen
-        ? 'active'
-        : 'standby'
-      : drainActive
-        ? 'active'
-        : isBypass || rawId.includes('roher') || isDrain
-          ? 'standby'
-          : 'active',
-    functionAr: isPumpsGasTrain
-      ? isBypass
-        ? 'تمرير غاز السكربر إلى المضخات الترددية يدوياً بالتوازي أثناء عزل صمام السيطرة (pumps_gas_cv) للصيانة دون توقف الضخ.'
-        : 'عزل صمام سيطرة غاز السكربر المتجه للمضخات يدوياً (قبله أو بعده) بعد فتح صمام الـ Bypass.'
-      : isBypass
-        ? 'تمرير الجريان يدوياً بالتوازي أثناء عزل صمام السيطرة أو عداد الاختبار للصيانة أو المعايرة دون إيقاف المحطة.'
-        : isDrain
-          ? 'تصريف الماء المتجمع من قاع الوعاء يدوياً نحو حوض المُعدة.'
-          : 'عزل أو تمرير الجريان يدوياً بالكامل عبر تدوير العجلة اليدوية.',
+    statusLabel:
+      meta.openingPct <= 4
+        ? 'مغلق يدوياً (0%)'
+        : meta.openingPct >= 96
+          ? `مفتوح بالكامل (${meta.openingPct}%)`
+          : `مفتوح جزئياً (${meta.openingPct}%)`,
+    statusTone: meta.openingPct > 4 ? 'active' : 'standby',
+    functionAr: meta.whatItDoesAr,
     howItWorksAr:
-      'عند تدوير العجلة اليدوية يرتفع أو ينخفض المحور المسنن حاملاً بوابة معدنية لعزل أو فتح المسار.',
+      'عند تدوير العجلة اليدوية يرتفع أو ينخفض المحور المسنن حاملاً البوابة المعدنية للتحكم التدريجي بالجريان من الغلق الكامل (0%) إلى الفتح الكامل (100%).',
     specs: [
-      { label: 'النوع', value: 'Rising-Stem Gate Valve' },
-      { label: 'التشغيل', value: 'يدوي بالكامل' },
+      { label: 'مقدار الفتحة الحية', value: `${meta.openingPct}%` },
+      { label: 'الموقع في المحطة', value: meta.locationAr },
+      { label: 'النوع', value: 'صمام بوابة يدوي (Gate Valve)' },
     ],
   };
 }
+
+export interface ManualValveMeta {
+  titleAr: string;
+  tagCode: string;
+  whatItDoesAr: string;
+  locationAr: string;
+  openingPct: number;
+}
+
+export function getManualValveMeta(
+  rawId: string,
+  sim?: SimulationState,
+): ManualValveMeta {
+  const rawOpen =
+    sim?.manualValves?.[rawId] !== undefined
+      ? sim.manualValves[rawId]
+      : rawId.includes('bypass') || rawId.includes('drain') || rawId.includes('roher')
+        ? 0
+        : 1;
+  const openingPct = Math.round(rawOpen * 100);
+
+  const wellMatch = rawId.match(/^well_(\d+)_(test|s1)_valve$/);
+  if (wellMatch) {
+    const wellNo = Number(wellMatch[1]);
+    const branch = wellMatch[2];
+    const wTag = String(wellNo).padStart(2, '0');
+    if (branch === 'test') {
+      return {
+        titleAr: `صمام بئر ${wTag} نحو الاختبار (Test)`,
+        tagCode: `MV-W${wTag}-TEST`,
+        whatItDoesAr: `يتحكم بتمرير أو عزل إنتاج البئر رقم ${wellNo} إلى مجمع الاختبار المتجه لعازلة الاختبار (Test Separator) لقياس إنتاج البئر عبر عداد PD Meter.`,
+        locationAr: `الفرع العلوي للبئر ${wTag} على المني فولد (خط الاختبار Test Header)`,
+        openingPct,
+      };
+    }
+    return {
+      titleAr: `صمام بئر ${wTag} نحو الإنتاج (S1)`,
+      tagCode: `MV-W${wTag}-S1`,
+      whatItDoesAr: `يتحكم بتمرير أو عزل إنتاج البئر رقم ${wellNo} إلى المجمع الرئيسي المتجه مباشرةً إلى العازلة الأولى (S1).`,
+      locationAr: `الفرع السفلي للبئر ${wTag} على المني فولد (خط الإنتاج S1 Header)`,
+      openingPct,
+    };
+  }
+
+  const fixedManualMap: Record<
+    string,
+    { titleAr: string; tagCode: string; whatItDoesAr: string; locationAr: string }
+  > = {
+    manifold_to_test_valve: {
+      titleAr: 'صمام المجمع الرئيسي إلى عازلة Test',
+      tagCode: 'MV-MAN-TEST',
+      whatItDoesAr: 'يعزل أو يفتح مجمع آبار الاختبار بالكامل قبل دخوله إلى عازلة الاختبار (Test).',
+      locationAr: 'مخرج مجمع الاختبار على طرف المني فولد باتجاه عازلة Test',
+    },
+    manifold_to_sep1_valve: {
+      titleAr: 'صمام المجمع الرئيسي إلى العازلة S1',
+      tagCode: 'MV-MAN-S1',
+      whatItDoesAr: 'يعزل أو يفتح خط الإنتاج الكلي القادم من آبار المني فولد نحو العازلة الأولى S1.',
+      locationAr: 'مخرج مجمع الإنتاج على المني فولد باتجاه مدخل العازلة S1',
+    },
+    air_header_valve: {
+      titleAr: 'صمام خط تغذية هواء السيطرة الرئيسي',
+      tagCode: 'MV-AIR-HDR',
+      whatItDoesAr: 'يتحكم بإيصال هواء الأجهزة المضغوط (20 psi) من خزان الهواء العمودي إلى جميع مسيطرات وصمامات المحطة. غلقه يسبب فقدان هواء السيطرة!',
+      locationAr: 'مخرج خزان الهواء العمودي بجوار بناية الكهرباء وضواغط الهواء',
+    },
+    air_tank_drain_valve: {
+      titleAr: 'صمام تصريف خزان الهواء (Drain)',
+      tagCode: 'DV-AIR-301',
+      whatItDoesAr: 'يصرف الماء والرطوبة المتكثفة من أسفل خزان الهواء العمودي إلى الخارج.',
+      locationAr: 'أسفل خزان الهواء العمودي يسار بناية الكهرباء',
+    },
+    scrubber_drain_valve: {
+      titleAr: 'صمام تصريف السكربر السفلي (Drain)',
+      tagCode: 'DV-SCR-201',
+      whatItDoesAr: 'يصرف السوائل والنفط المكثف المتجمع في قاع السكربر نحو حوض المُعدة.',
+      locationAr: 'الخط السفلي لوعاء تنقية الغاز (Scrubber) باتجاه المُعدة',
+    },
+    sep_test_drain_valve: {
+      titleAr: 'صمام تصريف عازلة Test (Drain)',
+      tagCode: 'DV-V100',
+      whatItDoesAr: 'يصرف الماء والرواسب من قاع عازلة الاختبار Test نحو حوض المُعدة.',
+      locationAr: 'أسفل جسم عازلة الاختبار (Test)',
+    },
+    sep_1_drain_valve: {
+      titleAr: 'صمام تصريف العازلة S1 (Drain)',
+      tagCode: 'DV-V101',
+      whatItDoesAr: 'يصرف الماء الحر المتجمع في قاع العازلة الأولى S1 نحو حوض المُعدة.',
+      locationAr: 'أسفل جسم العازلة الأولى (S1)',
+    },
+    sep_2_drain_valve: {
+      titleAr: 'صمام تصريف العازلة S2 (Drain)',
+      tagCode: 'DV-V102',
+      whatItDoesAr: 'يصرف الماء المتجمع في قاع العازلة الثانية S2 نحو حوض المُعدة.',
+      locationAr: 'أسفل جسم العازلة الثانية (S2)',
+    },
+    sep_3_drain_valve: {
+      titleAr: 'صمام تصريف العازلة S3 (Drain)',
+      tagCode: 'DV-V103',
+      whatItDoesAr: 'يصرف الماء أو الرواسب من قاع العازلة الثالثة S3 نحو حوض المُعدة.',
+      locationAr: 'أسفل جسم العازلة الثالثة (S3)',
+    },
+    test_pd_up_bv: {
+      titleAr: 'صمام العزل قبل عداد الاختبار (PD Meter)',
+      tagCode: 'BV-PMS-UP',
+      whatItDoesAr: 'يعزل مدخل عداد الإزاحة الموجبة للاختبار (PMS) عند الصيانة بعد فتح صمام الـ Bypass.',
+      locationAr: 'قبل عداد PD Meter على خط نفط عازلة Test',
+    },
+    test_pd_down_bv: {
+      titleAr: 'صمام العزل بعد عداد الاختبار (PD Meter)',
+      tagCode: 'BV-PMS-DN',
+      whatItDoesAr: 'يعزل مخرج عداد الاختبار PMS بالتكامل مع صمام العزل القبلي عند فحص العداد.',
+      locationAr: 'بعد عداد PD Meter وقبل صمام سيطرة نفط Test',
+    },
+    test_pd_bypass: {
+      titleAr: 'صمام الباي باص لعداد الاختبار (Bypass)',
+      tagCode: 'BYP-PMS',
+      whatItDoesAr: 'يمرر نفط عازلة Test حول عداد PD Meter دون المرور عبره أثناء معايرة أو صيانة العداد.',
+      locationAr: 'الخط الجانبي الموازي لعداد PD Meter',
+    },
+    pump_a_suction_valve: {
+      titleAr: 'صمام السحب اليدوي للمضخة الترددية A',
+      tagCode: 'MV-PA-SUC',
+      whatItDoesAr: 'يفتح أو يعزل خط سحب النفط القادم من أسفل العازلة S3 إلى المضخة الترددية A.',
+      locationAr: 'على خط السحب أمام المضخة الترددية A في سقيفة المضخات',
+    },
+    pump_b_suction_valve: {
+      titleAr: 'صمام السحب اليدوي للمضخة الترددية B',
+      tagCode: 'MV-PB-SUC',
+      whatItDoesAr: 'يفتح أو يعزل خط سحب النفط القادم من أسفل العازلة S3 إلى المضخة الاحتياطية B.',
+      locationAr: 'على خط السحب أمام المضخة الترددية B في سقيفة المضخات',
+    },
+    pump_c_suction_valve: {
+      titleAr: 'صمام السحب اليدوي للمضخة الترددية C',
+      tagCode: 'MV-PC-SUC',
+      whatItDoesAr: 'يفتح أو يعزل خط سحب النفط القادم من أسفل العازلة S3 إلى المضخة الترددية C.',
+      locationAr: 'على خط السحب أمام المضخة الترددية C في سقيفة المضخات',
+    },
+    roher_suction_valve: {
+      titleAr: 'صمام السحب لمضخة روهر (خارج الخدمة)',
+      tagCode: 'MV-ROHER-OOS',
+      whatItDoesAr: 'صمام عزل سحب مضخة روهر الكهربائية المعزولة خارج الخدمة.',
+      locationAr: 'أمام مضخة روهر في سقيفة المضخات',
+    },
+    export_line_valve: {
+      titleAr: 'صمام خط التصدير الرئيسي',
+      tagCode: 'MV-EXPORT',
+      whatItDoesAr: 'يتحكم بتمرير أو إغلاق النفط المعزول الخارج من منظومة القياس إلى خط التصدير النهائي.',
+      locationAr: 'بعد منظومة قياس التصدير (Export Metering) باتجاه خط التصدير',
+    },
+  };
+
+  if (fixedManualMap[rawId]) {
+    const f = fixedManualMap[rawId];
+    return { ...f, openingPct };
+  }
+
+  // Valve train manual valves (bv1, bv2, bypass)
+  const trainLabels: [string, string, string][] = [
+    ['test_oil_train_', 'صمام سيطرة نفط Test', 'خط نفط عازلة Test نحو S1'],
+    ['sep1_oil_train_', 'صمام سيطرة نفط S1', 'خط نفط العازلة S1 نحو S2'],
+    ['sep2_oil_train_', 'صمام سيطرة نفط S2', 'خط نفط العازلة S2 نحو S3'],
+    ['sep_test_gas_train_', 'صمام سيطرة غاز Test', 'خط الغاز العلوي لعازلة Test'],
+    ['sep_1_gas_train_', 'صمام سيطرة غاز S1', 'خط الغاز العلوي للعازلة S1'],
+    ['sep_2_gas_train_', 'صمام سيطرة غاز S2', 'خط الغاز العلوي للعازلة S2'],
+    ['pumps_gas_train_', 'صمام سيطرة غاز المضخات', 'خط غاز التشغيل من السكربر للمضخات'],
+  ];
+  for (const [prefix, cvLabel, loc] of trainLabels) {
+    if (rawId === `${prefix}bv1`) {
+      return {
+        titleAr: `صمام العزل اليدوي قبل ${cvLabel}`,
+        tagCode: rawId.toUpperCase(),
+        whatItDoesAr: `يعزل الجريان قبل ${cvLabel} عند الصيانة بعد فتح صمام الباي باص؛ إغلاقه يوقف الجريان عبر مسار السيطرة.`,
+        locationAr: `الجهة الداخلة (Upstream) على ${loc}`,
+        openingPct,
+      };
+    }
+    if (rawId === `${prefix}bv2`) {
+      return {
+        titleAr: `صمام العزل اليدوي بعد ${cvLabel}`,
+        tagCode: rawId.toUpperCase(),
+        whatItDoesAr: `يعزل مخرج ${cvLabel}؛ بقاؤه مغلقاً على خط النفط يمنع التصريف ويرفع مستوى العازلة مسبباً هروب النفط مع الغاز (Carry Over).`,
+        locationAr: `الجهة الخارجة (Downstream) على ${loc}`,
+        openingPct,
+      };
+    }
+    if (rawId === `${prefix}bypass`) {
+      return {
+        titleAr: `صمام المسار الجانبي (Bypass) حول ${cvLabel}`,
+        tagCode: rawId.toUpperCase(),
+        whatItDoesAr: `يمرر الجريان يدوياً بالتوازي مع ${cvLabel} أثناء الصيانة. فتحه أكثر من اللازم على خط نفط S1 يخفض المستوى مسبباً هروب الغاز (Gas Blow-by).`,
+        locationAr: `الخط الموازي الجانبي على ${loc}`,
+        openingPct,
+      };
+    }
+  }
+
+  return {
+    titleAr: 'صمام العزل اليدوي (Gate Valve)',
+    tagCode: rawId.toUpperCase(),
+    whatItDoesAr: 'فتح أو غلق المسار يدوياً عبر تدوير العجلة اليدوية للتحكم بنسبة التدفق.',
+    locationAr: 'شبكة أنابيب المحطة',
+    openingPct,
+  };
+}
+
