@@ -419,37 +419,13 @@ function buildManifoldArea(
   tagInteractiveObject(riserInst, 'manifold');
   g.add(riserInst);
 
-  // Manifold outlet main valves at Z = -11.5 (Test) & Z = -10.3 (Prod to S1) at Y = 0.32
-  const testOutValve = createGateValve(
-    'manifold_to_test_valve',
-    'Manifold to Test Separator Valve',
-    new THREE.Vector3(-21.2, 0.32, -11.5),
-    new THREE.Vector3(1, 0, 0),
-    0.11,
-    materials,
-    graph,
-    isSoftwareGl,
-    'yellow',
-  );
-  g.add(testOutValve);
-
-  graph.addPipe({
-    id: 'pipe_manifold_test_hdr_to_val',
-    label: 'Manifold Test Header to Outlet Valve',
-    fromNozzleId: 'manifold_test_header_out_tee_to_valve',
-    toNozzleId: 'manifold_to_test_valve_in',
-    radius: 0.11,
-    fluidType: 'oil',
-    waypoints: [
-      new THREE.Vector3(testHeaderX, 0.32, zEnd),
-      new THREE.Vector3(testHeaderX, 0.32, -11.5),
-    ],
-  });
-
+  // Manifold outlet main valves:
+  // - S1 Production line at Z = -11.5 heading East (+X) directly toward S1
+  // - Test line at X = -24.0, Z = -9.8 heading South (+Z) directly toward Test Separator (crossing OVER S1 at Y = 1.24)
   const sep1OutValve = createGateValve(
     'manifold_to_sep1_valve',
     'Manifold to Sep 1 Valve',
-    new THREE.Vector3(-21.2, 0.32, -10.3),
+    new THREE.Vector3(-21.2, 0.32, -11.5),
     new THREE.Vector3(1, 0, 0),
     0.12,
     materials,
@@ -468,7 +444,34 @@ function buildManifoldArea(
     fluidType: 'oil',
     waypoints: [
       new THREE.Vector3(prodHeaderX, 0.32, zEnd + 0.8),
-      new THREE.Vector3(prodHeaderX, 0.32, -10.3),
+      new THREE.Vector3(prodHeaderX, 0.32, -11.5),
+    ],
+  });
+
+  const testOutValve = createGateValve(
+    'manifold_to_test_valve',
+    'Manifold to Test Separator Valve',
+    new THREE.Vector3(-24.0, 0.32, -9.8),
+    new THREE.Vector3(0, 0, 1),
+    0.11,
+    materials,
+    graph,
+    isSoftwareGl,
+    'yellow',
+  );
+  g.add(testOutValve);
+
+  graph.addPipe({
+    id: 'pipe_manifold_test_hdr_to_val',
+    label: 'Manifold Test Header to Outlet Valve',
+    fromNozzleId: 'manifold_test_header_out_tee_to_valve',
+    toNozzleId: 'manifold_to_test_valve_in',
+    radius: 0.11,
+    fluidType: 'oil',
+    waypoints: [
+      new THREE.Vector3(testHeaderX, testHeaderY, -10.3),
+      new THREE.Vector3(-24.0, testHeaderY, -10.3),
+      new THREE.Vector3(-24.0, 0.32, -10.3),
     ],
   });
 
@@ -2418,7 +2421,6 @@ export function buildCompleteStation(
     radius: 0.11,
     fluidType: 'oil',
     waypoints: [
-      new THREE.Vector3(-24.0, 0.32, -11.5),
       new THREE.Vector3(-24.0, 0.32, -3.6),
       new THREE.Vector3(-24.0, 3.13, -3.6),
       new THREE.Vector3(-24.0, 3.13, -1.47),
@@ -2433,7 +2435,7 @@ export function buildCompleteStation(
     radius: 0.12,
     fluidType: 'oil',
     waypoints: [
-      new THREE.Vector3(-15.8, 0.32, -10.3),
+      new THREE.Vector3(-15.8, 0.32, -11.5),
       new THREE.Vector3(-15.8, 0.32, -4.2),
       new THREE.Vector3(-12.0, 0.32, -4.2),
     ],
