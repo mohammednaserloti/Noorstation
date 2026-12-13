@@ -24,7 +24,6 @@ import {
   Move,
   PointerOff,
   RotateCcw,
-  Sparkles,
   Sun,
   UserCheck,
   X,
@@ -33,7 +32,7 @@ import {
 } from 'lucide-react';
 const APP_ICON_URL = './assets/aistudio/icon_05b049dc.jpg';
 const INTRO_VIDEO_URL = './assets/aistudio/video__17__d5d7d8fc.mp4';
-const APP_UPDATE_VERSION = '2026.12.1';
+const APP_UPDATE_VERSION = '2026.12.2';
 const UPDATE_NOTICE_STORAGE_KEY = 'noor_simu_seen_update_version';
 import {
   CAMERA_PRESETS,
@@ -419,49 +418,52 @@ export default function App() {
         </div>
       )}
 
-      {/* One-Time Post-Install Updates Dialog (Strictly after Intro Video ends) */}
+      {/* One-Time Post-Install Station Updates Dialog (Strictly after Intro Video ends) */}
       {!showIntroVideo && showUpdateNotice && (
-        <div className="pointer-events-auto absolute inset-0 z-50 flex items-center justify-center bg-stone-950/75 backdrop-blur-sm p-4">
-          <div className="w-full max-w-md rounded-2xl border border-amber-500/60 bg-stone-900/96 p-5 shadow-2xl space-y-4 text-right">
-            <div className="flex items-start justify-between gap-2 border-b border-stone-800 pb-3">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-300 border border-amber-500/40">
-                  <Sparkles className="h-4 w-4" />
-                </div>
+        <div className="pointer-events-auto absolute inset-0 z-50 flex items-center justify-center bg-stone-950/80 backdrop-blur-md p-4">
+          <div className="w-full max-w-lg rounded-2xl border border-stone-700/80 bg-stone-900/95 p-6 shadow-2xl space-y-5 text-right">
+            <div className="flex items-start justify-between gap-3 border-b border-stone-800 pb-4">
+              <div className="flex items-center gap-3">
+                <img
+                  src={APP_ICON_URL}
+                  alt="شعار محطة نور"
+                  referrerPolicy="no-referrer"
+                  className="h-10 w-10 rounded-xl bg-white object-cover shadow"
+                />
                 <div>
-                  <h2 className="text-base font-bold text-amber-300">
-                    التحديثات الجديدة في <span dir="ltr">NOOR SIMU</span>
+                  <h2 className="text-base sm:text-lg font-bold text-amber-300">
+                    آخر التحديثات على المحطة
                   </h2>
-                  <p className="text-[11px] text-stone-400">
-                    تظهر هذه الرسالة مرة واحدة فقط بعد التثبيت
+                  <p className="text-xs text-stone-400">
+                    محطة عزل غاز نور · ملخص التعديلات الميدانية
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={handleDismissUpdateNotice}
-                className="rounded-lg p-1.5 text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer"
+                className="rounded-lg p-1.5 text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer transition-colors"
                 aria-label="إغلاق"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <ul className="space-y-2 text-xs sm:text-sm text-stone-200 leading-relaxed list-disc pr-5">
-              <li>
-                تحديث هوية التطبيق إلى <strong dir="ltr" className="text-amber-300">NOOR SIMU</strong> مع أيقونة كاملة الحواف وفيديو مقدمة بالصوت.
+            <ul className="divide-y divide-stone-800/80 text-xs sm:text-sm text-stone-200 leading-relaxed">
+              <li className="py-2.5 first:pt-0">
+                تعديل التصميم الهندسي للعازلات الأفقية: توسيط صمام الأمان (PSV) أعلى العازلة بين فتحة الدخول وفتحة الغاز، ونقل بوابة الفحص والصيانة (Manway) إلى الرأس الأمامي من جهة اليمين مع إعادة تموضع لوحة الاسم.
               </li>
-              <li>
-                شاشة دخول جديدة بعرض حي بزاوية 360° للمحطة نفسها، مع تبسيط الشريط العلوي.
+              <li className="py-2.5">
+                إبراز مستوى السائل باللون الأحمر في مبين المستوى (Gauge Glass) وتوضيح طبقات النفط والماء وفقاعات الغاز عند تفعيل شفافية العازلة.
               </li>
-              <li>
-                رسائل منبثقة صغيرة ومختصرة عند الضغط على أي معدة أو صمام أو أنبوب.
+              <li className="py-2.5">
+                ربط الإغلاق الخاطئ للصمامات أثناء التشغيل بارتفاع المستوى وتنبيه الكري أوفر (Carry-over) مع متابعة أثره المباشر على العازلات.
               </li>
-              <li>
-                إبراز مستوى السائل باللون الأحمر في مبين المستوى وتوضيح النفط والماء وفقاعات الغاز عند تفعيل شفافية العازلة.
+              <li className="py-2.5">
+                تطوير صوت الضربات الترددية لمضخات التصدير في المحطة وتمييز أصوات العازلات والضاغطات والمولدات والفلير.
               </li>
-              <li>
-                إضافة صوت الضغط على العناصر، وصوت ضربات ترددية واقعي للمضخات، وربط الإغلاق الخاطئ للصمامات بتنبيه الكري أوفر.
+              <li className="py-2.5 last:pb-0">
+                فصل إعدادات كل معدة على حدة في المحطة (الضاغطات، المولدات، خزانات الهواء، الصمامات، والمتحكمات الهوائية).
               </li>
             </ul>
 
@@ -469,75 +471,112 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleDismissUpdateNotice}
-                className="w-full sm:w-auto min-h-[42px] rounded-xl bg-amber-500 px-6 py-2 text-xs sm:text-sm font-bold text-stone-950 hover:bg-amber-400 cursor-pointer"
+                className="w-full sm:w-auto min-h-[42px] rounded-xl bg-amber-500 px-6 py-2 text-xs sm:text-sm font-bold text-stone-950 hover:bg-amber-400 cursor-pointer transition-colors"
               >
-                فهمت، متابعة
+                متابعة إلى المحطة
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Entry Screen over Live 360° Rotating Station */}
+      {/* Redesigned Entry Screen over Live 360° Rotating Station */}
       {!showIntroVideo && !entered && (
-        <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center bg-gradient-to-b from-stone-950/30 via-transparent to-stone-950/45 p-5">
-          <div className="pointer-events-auto relative z-10 w-full max-w-md rounded-2xl border border-stone-200/25 bg-stone-950/60 backdrop-blur-md p-7 text-center shadow-2xl space-y-5">
+        <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center bg-gradient-to-b from-stone-950/35 via-stone-950/10 to-stone-950/65 p-4 sm:p-6">
+          <div className="pointer-events-auto relative z-10 w-full max-w-md rounded-2xl border border-stone-700/70 bg-stone-950/75 backdrop-blur-xl p-6 sm:p-7 text-center shadow-2xl space-y-6">
+            {/* Brand Header */}
             <div className="flex flex-col items-center gap-3">
-              <img
-                src={APP_ICON_URL}
-                alt="شعار NOOR SIMU"
-                referrerPolicy="no-referrer"
-                className="h-16 w-16 rounded-2xl bg-white object-cover shadow-lg"
-              />
-              <h1 dir="ltr" className="text-2xl sm:text-3xl font-bold tracking-wider text-stone-50 leading-snug drop-shadow">
-                NOOR SIMU
-              </h1>
+              <div className="rounded-2xl p-1 bg-gradient-to-b from-amber-400/50 to-stone-700/40 shadow-lg">
+                <img
+                  src={APP_ICON_URL}
+                  alt="شعار NOOR SIMU"
+                  referrerPolicy="no-referrer"
+                  className="h-16 w-16 rounded-[14px] bg-white object-cover"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <h1
+                  dir="ltr"
+                  className="text-2xl sm:text-3xl font-bold tracking-widest text-stone-50 leading-none"
+                >
+                  NOOR SIMU
+                </h1>
+                <p className="text-xs sm:text-sm text-stone-300 font-medium">
+                  محاكاة محطة عزل غاز نور <span aria-hidden="true" className="text-amber-400/80 mx-1">·</span> 3D التفاعلية
+                </p>
+              </div>
             </div>
 
-            <div className="flex flex-col gap-2.5">
+            <div className="h-px bg-gradient-to-r from-transparent via-stone-700/80 to-transparent" />
+
+            {/* Actions: Dominant Entry CTA + 2-column About Links */}
+            <div className="space-y-3">
               <button
                 type="button"
                 onClick={handleEnterStation}
-                className="flex w-full min-h-[46px] items-center justify-center gap-2 rounded-xl border border-stone-200/35 bg-stone-950/40 px-5 py-2.5 text-sm sm:text-base font-semibold text-stone-50 transition-colors hover:border-amber-400/70 hover:bg-stone-900/60 cursor-pointer"
+                className="flex w-full min-h-[48px] items-center justify-center gap-2.5 rounded-xl bg-amber-500 px-6 py-3 text-sm sm:text-base font-bold text-stone-950 shadow-lg shadow-amber-500/20 transition-all hover:bg-amber-400 active:scale-[0.99] cursor-pointer"
               >
-                <LogIn className="h-4 w-4 text-amber-300" />
+                <LogIn className="h-4 w-4" />
                 <span>دخول إلى المحطة</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => setSplashDialog('about_station')}
-                className="flex w-full min-h-[46px] items-center justify-center gap-2 rounded-xl border border-stone-200/35 bg-stone-950/40 px-5 py-2.5 text-sm sm:text-base font-semibold text-stone-50 transition-colors hover:border-amber-400/70 hover:bg-stone-900/60 cursor-pointer"
-              >
-                <Building2 className="h-4 w-4 text-amber-300" />
-                <span>نبذة عن المحطة</span>
-              </button>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setSplashDialog('about_station')}
+                  className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-stone-700/80 bg-stone-900/75 px-3 py-2.5 text-xs sm:text-sm font-semibold text-stone-200 transition-colors hover:border-amber-400/60 hover:bg-stone-800/85 hover:text-stone-50 whitespace-nowrap cursor-pointer"
+                >
+                  <Building2 className="h-4 w-4 text-amber-400 shrink-0" />
+                  <span>نبذة عن المحطة</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => setSplashDialog('about_designer')}
-                className="flex w-full min-h-[46px] items-center justify-center gap-2 rounded-xl border border-stone-200/35 bg-stone-950/40 px-5 py-2.5 text-sm sm:text-base font-semibold text-stone-50 transition-colors hover:border-amber-400/70 hover:bg-stone-900/60 cursor-pointer"
-              >
-                <UserCheck className="h-4 w-4 text-amber-300" />
-                <span>نبذة عن المصمم</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setSplashDialog('about_designer')}
+                  className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-stone-700/80 bg-stone-900/75 px-3 py-2.5 text-xs sm:text-sm font-semibold text-stone-200 transition-colors hover:border-amber-400/60 hover:bg-stone-800/85 hover:text-stone-50 whitespace-nowrap cursor-pointer"
+                >
+                  <UserCheck className="h-4 w-4 text-amber-400 shrink-0" />
+                  <span>نبذة عن المصمم</span>
+                </button>
+              </div>
             </div>
           </div>
 
-          {/* About Station / About Designer Dialog */}
+          {/* Redesigned About Station / About Designer Dialog */}
           {splashDialog !== 'none' && (
-            <div className="pointer-events-auto absolute inset-0 z-50 flex items-center justify-center bg-stone-950/80 p-4">
-              <div className="w-full max-w-md rounded-2xl border border-stone-700 bg-stone-900 p-5 shadow-2xl space-y-4 text-right">
-                <div className="flex items-center justify-between border-b border-stone-800 pb-3">
-                  <h2 className="text-base font-bold text-amber-400">
-                    {splashDialog === 'about_station'
-                      ? 'نبذة عن المحطة'
-                      : 'نبذة عن المصمم'}
-                  </h2>
+            <div className="pointer-events-auto absolute inset-0 z-50 flex items-center justify-center bg-stone-950/80 backdrop-blur-md p-4">
+              <div className="w-full max-w-lg rounded-2xl border border-stone-700/85 bg-stone-900/95 p-6 shadow-2xl space-y-5 text-right">
+                {/* Segmented Switcher + Close */}
+                <div className="flex items-center justify-between gap-2 border-b border-stone-800 pb-4">
+                  <div className="flex items-center gap-1 rounded-xl bg-stone-950/80 p-1 border border-stone-800">
+                    <button
+                      type="button"
+                      onClick={() => setSplashDialog('about_station')}
+                      className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                        splashDialog === 'about_station'
+                          ? 'bg-amber-500 text-stone-950 font-bold'
+                          : 'text-stone-300 hover:text-stone-100'
+                      }`}
+                    >
+                      نبذة عن المحطة
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSplashDialog('about_designer')}
+                      className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                        splashDialog === 'about_designer'
+                          ? 'bg-amber-500 text-stone-950 font-bold'
+                          : 'text-stone-300 hover:text-stone-100'
+                      }`}
+                    >
+                      نبذة عن المصمم
+                    </button>
+                  </div>
+
                   <button
                     type="button"
                     onClick={() => setSplashDialog('none')}
-                    className="rounded-lg p-1.5 text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer"
+                    className="rounded-lg p-1.5 text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer transition-colors"
                     aria-label="إغلاق"
                   >
                     <X className="h-5 w-5" />
@@ -545,31 +584,69 @@ export default function App() {
                 </div>
 
                 {splashDialog === 'about_station' ? (
-                  <p className="text-sm text-stone-200 leading-loose">
-                    أنشئت عام 2009، تستلم النفط الخام من 18 بئراً، وتعزل الغاز المصاحب على مراحل بضغط متدرج، ثم تضخ النفط للتصدير. تعتمد على سيطرة هوائية للمستوى والضغط.
-                  </p>
+                  <div className="space-y-4">
+                    <p className="text-sm text-stone-200 leading-loose">
+                      محطة عزل غاز نور أنشئت عام 2009، تستلم النفط الخام والغاز المصاحب من 18 بئراً لعزل الغاز على مراحل ضغط متدرجة، ثم دفع النفط المعزول نحو التصدير مع منظومة سيطرة هوائية للمستوى والضغط.
+                    </p>
+
+                    <div className="grid grid-cols-3 divide-x divide-x-reverse divide-stone-800 border-y border-stone-800 py-3 text-center">
+                      <div className="px-2">
+                        <div className="font-mono-num text-lg font-bold text-amber-400">2009</div>
+                        <div className="text-[11px] text-stone-400">سنة الإنشاء</div>
+                      </div>
+                      <div className="px-2">
+                        <div className="font-mono-num text-lg font-bold text-amber-400">18</div>
+                        <div className="text-[11px] text-stone-400">بئراً منتجاً</div>
+                      </div>
+                      <div className="px-2">
+                        <div className="font-mono-num text-lg font-bold text-amber-400">4</div>
+                        <div className="text-[11px] text-stone-400">عازلات أفقية</div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5 text-xs sm:text-sm text-stone-300 leading-relaxed">
+                      <div className="flex items-baseline justify-between gap-2 py-1 border-b border-stone-800/70">
+                        <span className="font-semibold text-stone-100">مراحل العزل</span>
+                        <span className="text-stone-400 font-mono-num" dir="ltr">Test · S1 (10) · S2 (5) · S3 (0) kg/cm²</span>
+                      </div>
+                      <div className="flex items-baseline justify-between gap-2 py-1">
+                        <span className="font-semibold text-stone-100">السيطرة والحماية</span>
+                        <span className="text-stone-400">متحكمات هوائية · سكربر · فلير عالي ومنخفض</span>
+                      </div>
+                    </div>
+                  </div>
                 ) : (
-                  <div className="space-y-2 text-sm text-stone-200 leading-relaxed">
-                    <p className="font-bold text-stone-50">
-                      تصميم وتنفيذ: المهندس محمد الخفاجي
-                    </p>
-                    <p className="font-semibold text-amber-300">
-                      مهندس أقدم - قسم السيطرة والنظم
-                    </p>
-                    <p className="font-semibold text-emerald-300">
-                      موظف في شركة نفط ميسان
-                    </p>
-                    <p className="text-stone-300 leading-loose">
-                      مهندس كهرباء يعمل في محطة النور لعزل الغاز. أعدّ هذا التطبيق لتبسيط فهم المعدات والسيطرة والمعايرة الميدانية.
+                  <div className="space-y-4">
+                    <div className="flex items-center gap-3.5">
+                      <img
+                        src={APP_ICON_URL}
+                        alt="NOOR SIMU"
+                        referrerPolicy="no-referrer"
+                        className="h-12 w-12 rounded-xl bg-white object-cover shrink-0 shadow"
+                      />
+                      <div className="space-y-0.5">
+                        <h3 className="text-base font-bold text-stone-50">
+                          المهندس محمد الخفاجي
+                        </h3>
+                        <p className="text-xs text-amber-300 font-medium">
+                          مهندس أقدم — قسم السيطرة والنظم <span aria-hidden="true" className="text-stone-500 mx-1">·</span> شركة نفط ميسان
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="h-px bg-stone-800" />
+
+                    <p className="text-sm text-stone-200 leading-loose">
+                      مهندس كهرباء يعمل في محطة النور لعزل الغاز. قام بتصميم وتنفيذ تطبيق <span dir="ltr" className="font-semibold text-amber-300">NOOR SIMU</span> لتبسيط فهم المعدات الميدانية، وحلقات السيطرة الهوائية، والمعايرة، والتعامل العملي مع الأعطال داخل المحطة.
                     </p>
                   </div>
                 )}
 
-                <div className="flex justify-end">
+                <div className="flex justify-end pt-1">
                   <button
                     type="button"
                     onClick={() => setSplashDialog('none')}
-                    className="min-h-[40px] rounded-xl bg-amber-500 px-5 py-2 text-xs font-bold text-stone-950 hover:bg-amber-400 cursor-pointer"
+                    className="min-h-[40px] rounded-xl bg-amber-500 px-5 py-2 text-xs sm:text-sm font-bold text-stone-950 hover:bg-amber-400 cursor-pointer transition-colors"
                   >
                     إغلاق
                   </button>
@@ -578,7 +655,7 @@ export default function App() {
             </div>
           )}
 
-          <footer className="pointer-events-none absolute bottom-3 inset-x-0 text-center text-[11px] font-normal text-stone-200/75 drop-shadow select-none">
+          <footer className="pointer-events-none absolute bottom-3 inset-x-0 text-center text-[11px] font-normal text-stone-300/80 drop-shadow select-none">
             تصميم وتنفيذ المهندس محمد الخفاجي
           </footer>
         </div>
