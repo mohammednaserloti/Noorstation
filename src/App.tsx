@@ -30,6 +30,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { initLiveUpdater, type ApplyUpdateHandler } from './utils/otaUpdater';
 const APP_ICON_URL = './assets/aistudio/icon_05b049dc.jpg';
 const INTRO_VIDEO_URL = './assets/aistudio/video__17__d5d7d8fc.mp4';
 const APP_UPDATE_VERSION = '2026.12.2';
@@ -109,9 +110,19 @@ export default function App() {
       return true;
     }
   });
+  const [readyOtaUpdate, setReadyOtaUpdate] = useState<{
+    version: string;
+    apply: ApplyUpdateHandler;
+  } | null>(null);
   const introVideoRef = useRef<HTMLVideoElement | null>(null);
   const showIntroRef = useRef(true);
   showIntroRef.current = showIntroVideo;
+
+  useEffect(() => {
+    void initLiveUpdater((apply, version) => {
+      setReadyOtaUpdate({ version, apply });
+    });
+  }, []);
 
   const handleDismissUpdateNotice = () => {
     try {
@@ -415,6 +426,32 @@ export default function App() {
               videoPlaying ? 'opacity-100' : 'opacity-0'
             }`}
           />
+        </div>
+      )}
+
+      {/* Discreet Banner When a Background OTA Station Update Has Downloaded */}
+      {!showIntroVideo && readyOtaUpdate && (
+        <div className="pointer-events-auto fixed bottom-14 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 rounded-xl border border-amber-500/70 bg-stone-900/95 px-4 py-2.5 text-xs sm:text-sm text-stone-100 shadow-2xl max-w-[92vw]">
+          <span className="font-medium text-amber-200">
+            يتوفر تحديث جديد للمحطة تم تحميله تلقائياً
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              void readyOtaUpdate.apply();
+            }}
+            className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-bold text-stone-950 hover:bg-amber-400 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+          >
+            تحديث الآن
+          </button>
+          <button
+            type="button"
+            onClick={() => setReadyOtaUpdate(null)}
+            className="rounded-lg p-1 text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer"
+            aria-label="تأجيل التحديث للمرة القادمة"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
       )}
 

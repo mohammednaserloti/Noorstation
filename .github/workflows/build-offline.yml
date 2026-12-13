@@ -6,7 +6,7 @@ on:
 
 jobs:
   build-web-dist:
-    name: Build Offline Web Bundle (dist)
+    name: Build Offline Web Bundle & OTA Package
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -20,8 +20,30 @@ jobs:
       - name: Install dependencies
         run: npm install --legacy-peer-deps
 
-      - name: Build static offline bundle
-        run: npm run build
+      - name: Build web bundle with OTA metadata
+        run: |
+          OWNER_LOWER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          REPO_NAME="${{ github.event.repository.name }}"
+          if [ "$REPO_NAME" = "${OWNER_LOWER}.github.io" ]; then
+            PAGES_URL="https://${OWNER_LOWER}.github.io"
+          else
+            PAGES_URL="https://${OWNER_LOWER}.github.io/${REPO_NAME}"
+          fi
+          export VITE_APP_BUILD_NUMBER="${{ github.run_number }}"
+          export VITE_OTA_MANIFEST_URL="${PAGES_URL}/ota/update.json"
+          npm run build
+
+          mkdir -p ota_tmp
+          (cd dist && zip -rq ../ota_tmp/bundle.zip .)
+          mkdir -p dist/ota
+          cp ota_tmp/bundle.zip dist/ota/bundle.zip
+          cat << EOF > dist/ota/update.json
+          {
+            "version": "1.0.${{ github.run_number }}",
+            "buildNumber": ${{ github.run_number }},
+            "bundleUrl": "${PAGES_URL}/ota/bundle.zip"
+          }
+          EOF
 
       - name: Upload built web bundle (dist)
         uses: actions/upload-artifact@v4
@@ -29,6 +51,30 @@ jobs:
           name: alnoor-station-web-dist
           path: dist
           if-no-files-found: error
+
+      - name: Upload GitHub Pages OTA artifact
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy-ota-pages:
+    name: Publish OTA Updates to GitHub Pages
+    needs: build-web-dist
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    continue-on-error: true
+    permissions:
+      pages: write
+      id-token: write
+      contents: read
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy OTA bundle to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
 
   build-android-apk:
     name: Build Offline Android APK
@@ -51,11 +97,21 @@ jobs:
       - name: Install project dependencies
         run: npm install --legacy-peer-deps
 
-      - name: Build offline web assets
-        run: npm run build
+      - name: Build offline web assets with OTA endpoint
+        run: |
+          OWNER_LOWER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          REPO_NAME="${{ github.event.repository.name }}"
+          if [ "$REPO_NAME" = "${OWNER_LOWER}.github.io" ]; then
+            PAGES_URL="https://${OWNER_LOWER}.github.io"
+          else
+            PAGES_URL="https://${OWNER_LOWER}.github.io/${REPO_NAME}"
+          fi
+          export VITE_APP_BUILD_NUMBER="${{ github.run_number }}"
+          export VITE_OTA_MANIFEST_URL="${PAGES_URL}/ota/update.json"
+          npm run build
 
       - name: Install Capacitor Android & Asset tools (CI only)
-        run: npm install --no-save --legacy-peer-deps @capacitor/core@6.2.0 @capacitor/cli@6.2.0 @capacitor/android@6.2.0 @capacitor/splash-screen@6.0.2 @capacitor/assets@3 sharp
+        run: npm install --no-save --legacy-peer-deps @capacitor/cli@6.2.0 @capacitor/android@6.2.0 @capacitor/splash-screen@6.0.2 @capacitor/assets@3 sharp
 
       - name: Initialize Capacitor Android project & branding assets
         run: |
@@ -73,6 +129,10 @@ jobs:
                   backgroundColor: '#ffffff',
                   androidScaleType: 'CENTER_CROP',
                   showSpinner: false
+                },
+                CapacitorUpdater: {
+                  autoUpdate: false,
+                  appReadyTimeout: 15000
                 }
               }
             }, null, 2));
