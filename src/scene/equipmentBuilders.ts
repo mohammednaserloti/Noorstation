@@ -1050,17 +1050,30 @@ export function createHorizontalSeparator(
     g.add(stairGroup);
   }
 
-  // Manway on top (positioned cleanly between PSV and Gas Outlet)
+  // End-Head Manway (بوابة الفحص والصيانة) on +Z head (right side when viewed horizontally from the Electrical Building)
+  const manwayY = centerPos.y;
+  const manwayNeckZ = centerPos.z + halfTotal + 0.04;
   const manwayNeck = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.3, 0.3, 0.28, 16),
+    new THREE.CylinderGeometry(0.3, 0.3, 0.26, 18),
     shellMat,
   );
-  manwayNeck.position.set(centerPos.x + 0.18, centerPos.y + R + 0.1, centerPos.z + L * 0.03);
+  manwayNeck.rotation.x = Math.PI / 2;
+  manwayNeck.position.set(centerPos.x, manwayY, manwayNeckZ);
   manwayNeck.renderOrder = 4;
+  if (!isSoftwareGl) manwayNeck.castShadow = true;
   g.add(manwayNeck);
-  const manwayCover = createFlangeMesh(0.22, new THREE.Vector3(0, 1, 0), materials);
-  manwayCover.position.set(centerPos.x + 0.18, centerPos.y + R + 0.25, centerPos.z + L * 0.03);
+
+  const manwayCover = createFlangeMesh(0.22, new THREE.Vector3(0, 0, 1), materials);
+  manwayCover.position.set(centerPos.x, manwayY, manwayNeckZ + 0.14);
   g.add(manwayCover);
+
+  // Davit hinge bracket on the +X side of the end-head manway door
+  const manwayHinge = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.025, 0.025, 0.34, 8),
+    materials.steelDark,
+  );
+  manwayHinge.position.set(centerPos.x + 0.35, manwayY, manwayNeckZ + 0.13);
+  g.add(manwayHinge);
 
   // === LEVEL GAUGE GLASS (0-60) WITH TOP & BOTTOM MANUAL ISOLATION VALVES + DRAIN VALVE ===
   const lgGroup = new THREE.Group();
@@ -1220,12 +1233,13 @@ export function createHorizontalSeparator(
   plaqueSide.position.set(centerPos.x + R + 0.03, centerPos.y + 0.18, centerPos.z - 0.8);
   g.add(plaqueSide);
 
-  const plaqueFront = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.2, 0.36),
+  const plaqueWest = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.3, 0.38),
     new THREE.MeshBasicMaterial({ map: plateTex }),
   );
-  plaqueFront.position.set(centerPos.x, centerPos.y + 0.05, centerPos.z + halfTotal + 0.04);
-  g.add(plaqueFront);
+  plaqueWest.rotation.y = -Math.PI / 2;
+  plaqueWest.position.set(centerPos.x - R - 0.03, centerPos.y + 0.18, centerPos.z + 0.78);
+  g.add(plaqueWest);
 
   // Tag main separator hull first, then individually tag Gauge Glass & Float
   // Keep internal fluid layers and gas bubbles un-tinted during vessel selection highlight
@@ -1311,9 +1325,9 @@ export function createHorizontalSeparator(
     0.28,
   );
 
-  // 5. Safety Valve (PSV) offset to -X side on top so gas outlet piping never collides with it
-  const psvOffsetX = -0.42;
-  const psvZ = centerPos.z - L * 0.14;
+  // 5. Safety Valve (PSV) centered symmetrically on top centerline between Oil Inlet and Gas Outlet
+  const psvOffsetX = 0;
+  const psvZ = centerPos.z;
   const shellTopAtPsvX = centerPos.y + Math.sqrt(Math.max(0.2, R * R - psvOffsetX * psvOffsetX));
   const psvBase = new THREE.Vector3(centerPos.x + psvOffsetX, centerPos.y + R + 0.16, psvZ);
   const psvNeckH = psvBase.y - (shellTopAtPsvX - 0.05);

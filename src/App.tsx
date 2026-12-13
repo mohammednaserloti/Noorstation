@@ -18,7 +18,6 @@ import {
   Gamepad2,
   Hand,
   Home,
-  Loader2,
   LogIn,
   Moon,
   MousePointerClick,
@@ -101,9 +100,9 @@ export default function App() {
     sep_3: false,
   });
   const [contextLost, setContextLost] = useState(false);
-  const [bootProgress, setBootProgress] = useState(12);
-  const [bootReady, setBootReady] = useState(false);
   const [showIntroVideo, setShowIntroVideo] = useState(true);
+  const [videoPlaying, setVideoPlaying] = useState(false);
+  const [readyToInitEngine, setReadyToInitEngine] = useState(false);
   const [showUpdateNotice, setShowUpdateNotice] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem(UPDATE_NOTICE_STORAGE_KEY) !== APP_UPDATE_VERSION;
@@ -112,6 +111,8 @@ export default function App() {
     }
   });
   const introVideoRef = useRef<HTMLVideoElement | null>(null);
+  const showIntroRef = useRef(true);
+  showIntroRef.current = showIntroVideo;
 
   const handleDismissUpdateNotice = () => {
     try {
@@ -123,7 +124,10 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (!showIntroVideo) return;
+    if (!showIntroVideo) {
+      setReadyToInitEngine(true);
+      return;
+    }
     const vid = introVideoRef.current;
     let unmuteOnGesture: (() => void) | null = null;
 
@@ -133,7 +137,9 @@ export default function App() {
       void vid.play().catch(() => {
         // Fallback if browser blocks unmuted autoplay before first gesture
         vid.muted = true;
-        void vid.play().catch(() => {});
+        void vid.play().catch(() => {
+          setShowIntroVideo(false);
+        });
         unmuteOnGesture = () => {
           if (introVideoRef.current) {
             introVideoRef.current.muted = false;
@@ -150,10 +156,16 @@ export default function App() {
       });
     }
 
+    // Pre-build 3D engine quietly after the intro video starts so transition has zero loading screen
+    const initDelay = window.setTimeout(() => {
+      setReadyToInitEngine(true);
+    }, 1400);
+
     const safetyTimer = window.setTimeout(() => {
       setShowIntroVideo(false);
-    }, 14500);
+    }, 12500);
     return () => {
+      window.clearTimeout(initDelay);
       window.clearTimeout(safetyTimer);
       if (unmuteOnGesture) {
         window.removeEventListener('pointerdown', unmuteOnGesture);
@@ -163,10 +175,10 @@ export default function App() {
   }, [showIntroVideo]);
 
   useEffect(() => {
+    if (!readyToInitEngine) return;
     const el = mountRef.current;
     if (!el) return;
 
-    setBootProgress(38);
     const engine = new StationSceneEngine(el, {
       onSelectEquipment: (id) => {
         setSelectedEquipmentId(id);
@@ -187,19 +199,18 @@ export default function App() {
       onSimulationTick: (sim) => setSimState(sim),
       onContextLost: (lost) => setContextLost(lost),
     });
+    engine.setRenderPaused(showIntroRef.current);
     engineRef.current = engine;
-    setBootProgress(78);
-
-    const t1 = window.setTimeout(() => setBootProgress(100), 360);
-    const t2 = window.setTimeout(() => setBootReady(true), 880);
 
     return () => {
-      window.clearTimeout(t1);
-      window.clearTimeout(t2);
       engine.dispose();
       engineRef.current = null;
     };
-  }, []);
+  }, [readyToInitEngine]);
+
+  useEffect(() => {
+    engineRef.current?.setRenderPaused(showIntroVideo);
+  }, [showIntroVideo]);
 
   const handleToggleCameraMode = () => {
     const next: CameraMode = cameraMode === 'orbit' ? 'buttons' : 'orbit';
@@ -381,60 +392,35 @@ export default function App() {
       {/* Fullscreen Intro Video on App Launch (Sound Always On) */}
       {showIntroVideo && (
         <div className="absolute inset-0 z-50 flex items-center justify-center bg-[#dce5ec]">
+          {!videoPlaying && (
+            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#dce5ec]">
+              <img
+                src={APP_ICON_URL}
+                alt="NOOR SIMU"
+                className="h-24 w-24 rounded-3xl bg-white object-cover shadow-lg"
+              />
+            </div>
+          )}
           <video
             ref={introVideoRef}
             src={INTRO_VIDEO_URL}
             autoPlay
             playsInline
             preload="auto"
+            disablePictureInPicture
+            disableRemotePlayback
+            onPlaying={() => setVideoPlaying(true)}
             onEnded={() => setShowIntroVideo(false)}
             onError={() => setShowIntroVideo(false)}
-            className="h-full w-full object-contain portrait:object-cover"
+            className={`h-full w-full object-contain portrait:object-cover transition-opacity duration-200 ${
+              videoPlaying ? 'opacity-100' : 'opacity-0'
+            }`}
           />
         </div>
       )}
 
-      {/* Opening Loading Screen (shown only if video skipped before 3D finishes loading) */}
-      {!showIntroVideo && !bootReady && (
-        <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-stone-950/88 backdrop-blur-sm p-6">
-          <div className="relative z-10 flex w-full max-w-xs flex-col items-center text-center space-y-5">
-            <img
-              src={APP_ICON_URL}
-              alt="أيقونة NOOR SIMU"
-              referrerPolicy="no-referrer"
-              className="h-24 w-24 rounded-3xl bg-white object-cover shadow-2xl"
-            />
-            <div className="space-y-1">
-              <h1 dir="ltr" className="text-2xl font-bold tracking-wider text-stone-50 drop-shadow">
-                NOOR SIMU
-              </h1>
-              <p className="text-xs text-stone-300">
-                جاري تحميل المحطة ثلاثية الأبعاد...
-              </p>
-            </div>
-
-            <div className="w-full space-y-2">
-              <div className="h-2 w-full overflow-hidden rounded-full bg-stone-800/90 border border-stone-700/70">
-                <div
-                  className="h-full rounded-full bg-amber-400 transition-all duration-300"
-                  style={{ width: `${bootProgress}%` }}
-                />
-              </div>
-              <div className="flex items-center justify-center gap-2 text-xs font-mono-num text-amber-300">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                <span>{bootProgress}%</span>
-              </div>
-            </div>
-          </div>
-
-          <footer className="pointer-events-none absolute bottom-4 inset-x-0 z-10 text-center text-[11px] text-stone-400/70 select-none">
-            تصميم وتنفيذ المهندس محمد الخفاجي
-          </footer>
-        </div>
-      )}
-
       {/* One-Time Post-Install Updates Dialog (Strictly after Intro Video ends) */}
-      {!showIntroVideo && bootReady && showUpdateNotice && (
+      {!showIntroVideo && showUpdateNotice && (
         <div className="pointer-events-auto absolute inset-0 z-50 flex items-center justify-center bg-stone-950/75 backdrop-blur-sm p-4">
           <div className="w-full max-w-md rounded-2xl border border-amber-500/60 bg-stone-900/96 p-5 shadow-2xl space-y-4 text-right">
             <div className="flex items-start justify-between gap-2 border-b border-stone-800 pb-3">
@@ -493,7 +479,7 @@ export default function App() {
       )}
 
       {/* Entry Screen over Live 360° Rotating Station */}
-      {!showIntroVideo && bootReady && !entered && (
+      {!showIntroVideo && !entered && (
         <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center bg-gradient-to-b from-stone-950/30 via-transparent to-stone-950/45 p-5">
           <div className="pointer-events-auto relative z-10 w-full max-w-md rounded-2xl border border-stone-200/25 bg-stone-950/60 backdrop-blur-md p-7 text-center shadow-2xl space-y-5">
             <div className="flex flex-col items-center gap-3">

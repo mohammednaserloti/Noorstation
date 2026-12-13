@@ -151,6 +151,7 @@ export class StationSceneEngine {
   private stationEntered = false;
   private welcomeOrbitAngle = 0.65;
   private appBackgrounded = false;
+  private renderPaused = false;
 
   private audio = new StationAudioEngine();
   private faultBeaconGroup: THREE.Group;
@@ -196,11 +197,12 @@ export class StationSceneEngine {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2),
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5),
     );
     this.renderer.setSize(container.clientWidth, container.clientHeight);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -225,7 +227,10 @@ export class StationSceneEngine {
     this.controls.target.set(...initial.target);
     this.controls.enabled = false;
     this.controls.enableDamping = !this.isSoftwareGl;
-    this.controls.dampingFactor = 0.075;
+    this.controls.dampingFactor = 0.12;
+    this.controls.rotateSpeed = 1.15;
+    this.controls.panSpeed = 1.25;
+    this.controls.zoomSpeed = 1.25;
     this.controls.maxPolarAngle = Math.PI / 2 - 0.025;
     this.controls.minPolarAngle = 0.08;
     this.controls.minDistance = 3.2;
@@ -248,8 +253,8 @@ export class StationSceneEngine {
     this.sunLight = new THREE.DirectionalLight(0xfff1d6, 2.15);
     this.sunLight.position.set(42, 58, 34);
     this.sunLight.castShadow = !this.isSoftwareGl;
-    this.sunLight.shadow.mapSize.width = 2048;
-    this.sunLight.shadow.mapSize.height = 2048;
+    this.sunLight.shadow.mapSize.width = 1024;
+    this.sunLight.shadow.mapSize.height = 1024;
     const d = 84;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
@@ -337,10 +342,18 @@ export class StationSceneEngine {
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
     }
+    this.renderer.shadowMap.needsUpdate = true;
 
     this.bindEvents();
     this.startLoop();
     this.callbacks.onSimulationTick?.(this.simState);
+  }
+
+  public setRenderPaused(paused: boolean): void {
+    this.renderPaused = paused;
+    if (!paused) {
+      this.clock.getDelta();
+    }
   }
 
   public setEntered(entered: boolean): void {
@@ -543,7 +556,8 @@ export class StationSceneEngine {
       this.materials.buildingWindow.emissiveIntensity = 1.65;
       this.materials.lampBulb.emissiveIntensity = 2.4;
       this.nightLights.forEach((l) => {
-        l.intensity = 18;
+        l.visible = true;
+        l.intensity = 24;
       });
     } else {
       this.scene.background = new THREE.Color(0xe6d4b5);
@@ -559,6 +573,7 @@ export class StationSceneEngine {
       this.materials.lampBulb.emissiveIntensity = 0.05;
       this.nightLights.forEach((l) => {
         l.intensity = 0;
+        l.visible = false;
       });
     }
   }
@@ -711,13 +726,13 @@ export class StationSceneEngine {
   };
 
   private onPointerMove = (e: PointerEvent): void => {
-    if (e.pointerType !== 'mouse') return;
+    if (e.pointerType !== 'mouse' || e.buttons !== 0) return;
     if (!this.selectionEnabled) {
       this.renderer.domElement.style.cursor = 'grab';
       return;
     }
     const now = performance.now();
-    if (now - this.lastHoverCheck < 75) return;
+    if (now - this.lastHoverCheck < 140) return;
     this.lastHoverCheck = now;
 
     const picked = this.raycastAtClientPoint(e.clientX, e.clientY);
@@ -1076,10 +1091,12 @@ export class StationSceneEngine {
   private startLoop(): void {
     const tick = () => {
       if (this.disposed) return;
-      if (this.appBackgrounded || document.hidden) {
-        this.audio.setAppPaused(true);
+      if (this.renderPaused || this.appBackgrounded || document.hidden) {
+        if (this.appBackgrounded || document.hidden) {
+          this.audio.setAppPaused(true);
+        }
         if (this.isSoftwareGl) {
-          this.frameId = window.setTimeout(tick, 250);
+          this.frameId = window.setTimeout(tick, 180);
         } else {
           this.frameId = requestAnimationFrame(tick);
         }
@@ -1188,7 +1205,7 @@ export class StationSceneEngine {
         elapsed,
       );
 
-      if (elapsed - this.lastUiSyncTime >= 0.2) {
+      if (this.stationEntered && elapsed - this.lastUiSyncTime >= 0.25) {
         this.lastUiSyncTime = elapsed;
         this.callbacks.onSimulationTick?.(this.simState);
       }

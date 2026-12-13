@@ -204,8 +204,44 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
   const renderControls = () => {
     const id = info.id;
 
-    // 1. Manifold (18 wells, 2 valves each: Test & S1)
-    if (id === 'manifold' || id.startsWith('manifold_') || id.startsWith('well_')) {
+    // 1A. Individual Well (show ONLY that well's 2 valves: Test & S1)
+    if (id.startsWith('well_')) {
+      const match = id.match(/^well_(\d+)/);
+      const wellNum = match ? Number(match[1]) : 1;
+      const w = sim.wells.find((x) => x.wellNumber === wellNum) ?? sim.wells[0];
+      const tPct = Math.round(w.testValveOpen * 100);
+      const sPct = Math.round(w.s1ValveOpen * 100);
+
+      return (
+        <div className="space-y-2.5">
+          {renderToggleRow(
+            `صمام خط الاختبار (Test) للبئر #${String(w.wellNumber).padStart(2, '0')}`,
+            'يوجّه إنتاج هذا البئر نحو عازلة الاختبار (Test)',
+            tPct > 4,
+            () =>
+              onUpdateSim((p) =>
+                setManualValveOpening(p, `well_${w.wellNumber}_test_valve`, tPct > 4 ? 0 : 1),
+              ),
+            `مفتوح (${tPct}%)`,
+            'مغلق',
+          )}
+          {renderToggleRow(
+            `صمام خط الإنتاج (S1) للبئر #${String(w.wellNumber).padStart(2, '0')}`,
+            'يوجّه إنتاج هذا البئر نحو خط الإنتاج الرئيسي (S1)',
+            sPct > 4,
+            () =>
+              onUpdateSim((p) =>
+                setManualValveOpening(p, `well_${w.wellNumber}_s1_valve`, sPct > 4 ? 0 : 1),
+              ),
+            `مفتوح (${sPct}%)`,
+            'مغلق',
+          )}
+        </div>
+      );
+    }
+
+    // 1B. Manifold Skid (18 wells, 2 valves each: Test & S1)
+    if (id === 'manifold' || id.startsWith('manifold_')) {
       const testCount = sim.wells.filter((w) => w.testValveOpen > 0.04).length;
       const prodCount = sim.wells.filter((w) => w.s1ValveOpen > 0.04).length;
       const closedCount = sim.wells.filter((w) => w.testValveOpen <= 0.04 && w.s1ValveOpen <= 0.04).length;
@@ -340,54 +376,31 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
       );
     }
 
-    // 2. Test PD Meter & its isolation/bypass valves
+    // 2. Test PD Meter (live meter readout only — isolation/bypass valves have their own popups)
     if (id.startsWith('test_pd_')) {
+      const meterFlowing = sim.testPdUpOpen && sim.testPdDownOpen && sim.testPdRateM3h > 0.1;
       return (
         <div className="space-y-2.5">
-          <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-3 text-xs font-mono-num">
+          <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-3 text-xs font-mono-num space-y-2">
             <div className="flex justify-between">
               <span className="text-stone-400">معدل الجريان عبر العداد</span>
               <span className="font-bold text-emerald-300">{sim.testPdRateM3h.toFixed(1)} m³/h</span>
             </div>
-            <div className="mt-1 flex justify-between">
+            <div className="flex justify-between">
               <span className="text-stone-400">القراءة التراكمية</span>
               <span className="font-bold text-amber-300">{Math.round(sim.testPdTotalM3)} m³</span>
             </div>
+            <div className="flex justify-between border-t border-stone-800 pt-2">
+              <span className="text-stone-400">حالة القياس</span>
+              <span className={`font-bold ${meterFlowing ? 'text-emerald-300' : 'text-amber-300'}`}>
+                {sim.testPdBypassOpen && (!sim.testPdUpOpen || !sim.testPdDownOpen)
+                  ? 'معزول (الجريان عبر Bypass)'
+                  : meterFlowing
+                    ? 'يقيس الجريان'
+                    : 'متوقف'}
+              </span>
+            </div>
           </div>
-
-          {renderToggleRow(
-            'صمام العزل اليدوي قبل العداد (Upstream)',
-            'عزل دخول النفط لعداد Test PD Meter',
-            sim.testPdUpOpen,
-            () =>
-              onUpdateSim((p) =>
-                setManualValveOpening(p, 'test_pd_up_bv', p.testPdUpOpen ? 0 : 1),
-              ),
-            'مفتوح',
-            'مغلق',
-          )}
-          {renderToggleRow(
-            'صمام العزل اليدوي بعد العداد (Downstream)',
-            'عزل خروج النفط من العداد نحو صمام السيطرة',
-            sim.testPdDownOpen,
-            () =>
-              onUpdateSim((p) =>
-                setManualValveOpening(p, 'test_pd_down_bv', p.testPdDownOpen ? 0 : 1),
-              ),
-            'مفتوح',
-            'مغلق',
-          )}
-          {renderToggleRow(
-            'صمام الباي باص (PD Meter Bypass)',
-            'يمرر النفط حول العداد أثناء صيانة أو فحص العداد',
-            sim.testPdBypassOpen,
-            () =>
-              onUpdateSim((p) =>
-                setManualValveOpening(p, 'test_pd_bypass', p.testPdBypassOpen ? 0 : 1),
-              ),
-            'مفتوح',
-            'مغلق',
-          )}
         </div>
       );
     }
@@ -692,10 +705,14 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
       );
     }
 
-    // 5. Flares
-    if (id === 'high_flare' || id === 'low_flare') {
+    // 5. Flares (strictly per-flare)
+    if (id === 'high_flare') {
       return (
         <div className="space-y-2.5">
+          <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 text-xs font-mono-num flex justify-between">
+            <span className="text-stone-400">حمل الغاز على الفلير العالي</span>
+            <span className="font-bold text-amber-300">{Math.round(sim.highFlareLoad * 100)}%</span>
+          </div>
           {renderToggleRow(
             'شعلة الفلير العالي (High Flare)',
             'يحرق حصة الغاز الموزّعة من Test و S1 و S2 وصمامات PSV',
@@ -704,6 +721,17 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
             'مشتعل',
             'مطفأ',
           )}
+        </div>
+      );
+    }
+
+    if (id === 'low_flare') {
+      return (
+        <div className="space-y-2.5">
+          <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 text-xs font-mono-num flex justify-between">
+            <span className="text-stone-400">حمل الغاز على الفلير الواطئ</span>
+            <span className="font-bold text-amber-300">{Math.round(sim.lowFlareLoad * 100)}%</span>
+          </div>
           {renderToggleRow(
             'شعلة الفلير الواطئ (Low Flare)',
             'يحرق غاز أعلى السكربر وغاز S3 وفائض غاز المضخات الترددية',
@@ -716,44 +744,67 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
       );
     }
 
-    // 6. Pumps (A, B, C, Roher) & Export
-    if (id === 'pump_a' || id === 'pump_b' || id === 'pump_c' || id === 'export_metering_pd' || id === 'export_line_valve') {
+    // 6. Individual Reciprocating Pumps & Export Metering (strictly per-equipment)
+    if (id === 'pump_a' || id === 'pump_b' || id === 'pump_c') {
+      const key = id === 'pump_a' ? 'a' : id === 'pump_b' ? 'b' : 'c';
+      const label = key.toUpperCase();
+      const running = sim.pumpsRunning[key];
+      const suctionOpen = (sim.manualValves[`pump_${key}_suction_valve`] ?? 1) > 0.04;
+      const gasOk =
+        (sim.valveTrains.pumps_gas.upBlockOpen &&
+          sim.valveTrains.pumps_gas.downBlockOpen &&
+          sim.pumpsGasCvOpening > 0.05) ||
+        sim.valveTrains.pumps_gas.bypassOpen;
+      const pumpingNow = running && suctionOpen && gasOk && sim.separators.sep_3.level > 2.2;
+
       return (
         <div className="space-y-2.5">
-          <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 text-xs font-mono-num flex justify-between">
-            <span className="text-stone-400">معدل التصدير الفعلي</span>
-            <span className="font-bold text-emerald-300">{sim.exportRateM3h.toFixed(1)} m³/h</span>
+          <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 text-xs space-y-1.5">
+            <div className="flex justify-between">
+              <span className="text-stone-400">حالة المضخة {label}</span>
+              <span className={`font-bold ${pumpingNow ? 'text-emerald-300' : 'text-amber-300'}`}>
+                {!running
+                  ? 'متوقفة'
+                  : !suctionOpen
+                    ? 'متوقفة (صمام السحب مغلق)'
+                    : !gasOk
+                      ? 'متوقفة (لا يوجد غاز تشغيل)'
+                      : 'تعمل وتضخ للتصدير'}
+              </span>
+            </div>
           </div>
           {renderToggleRow(
-            'تشغيل / إيقاف المضخة الترددية A',
-            'مضخة دفع نفط التصدير (تعمل بالغاز من السكربر)',
-            sim.pumpsRunning.a,
+            `تشغيل / إيقاف المضخة الترددية ${label}`,
+            key === 'b'
+              ? 'مضخة دفع احتياطية للتصدير (تعمل بالغاز من السكربر)'
+              : 'مضخة دفع نفط التصدير (تعمل بالغاز من السكربر)',
+            running,
             () =>
               onUpdateSim((p) => ({
                 ...p,
-                pumpsRunning: { ...p.pumpsRunning, a: !p.pumpsRunning.a },
+                pumpsRunning: { ...p.pumpsRunning, [key]: !p.pumpsRunning[key] },
               })),
           )}
-          {renderToggleRow(
-            'تشغيل / إيقاف المضخة الترددية B (الاحتياطية)',
-            'تُشغّل عند صيانة A أو C أو زيادة الضخ',
-            sim.pumpsRunning.b,
-            () =>
-              onUpdateSim((p) => ({
-                ...p,
-                pumpsRunning: { ...p.pumpsRunning, b: !p.pumpsRunning.b },
-              })),
-          )}
-          {renderToggleRow(
-            'تشغيل / إيقاف المضخة الترددية C',
-            'مضخة دفع نفط التصدير (تعمل بالغاز من السكربر)',
-            sim.pumpsRunning.c,
-            () =>
-              onUpdateSim((p) => ({
-                ...p,
-                pumpsRunning: { ...p.pumpsRunning, c: !p.pumpsRunning.c },
-              })),
-          )}
+        </div>
+      );
+    }
+
+    if (id === 'export_metering_pd') {
+      const exportOpen = (sim.manualValves.export_line_valve ?? 1) > 0.04;
+      return (
+        <div className="space-y-2.5">
+          <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-3 text-xs font-mono-num space-y-1.5">
+            <div className="flex justify-between">
+              <span className="text-stone-400">معدل التصدير الفعلي</span>
+              <span className="font-bold text-emerald-300">{sim.exportRateM3h.toFixed(1)} m³/h</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-stone-400">صمام خط التصدير</span>
+              <span className={`font-bold ${exportOpen ? 'text-emerald-300' : 'text-red-300'}`}>
+                {exportOpen ? 'مفتوح' : 'مغلق'}
+              </span>
+            </div>
+          </div>
         </div>
       );
     }
@@ -766,8 +817,8 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
       );
     }
 
-    // 7. Scrubber & Sump Pit
-    if (id === 'scrubber' || id === 'sump_pit') {
+    // 7. Scrubber & Sump Pit (strictly separated)
+    if (id === 'scrubber') {
       return (
         <div className="space-y-2.5">
           {renderToggleRow(
@@ -781,6 +832,17 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
             'مفتوح',
             'مغلق',
           )}
+        </div>
+      );
+    }
+
+    if (id === 'sump_pit') {
+      return (
+        <div className="space-y-2.5">
+          <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 text-xs font-mono-num flex justify-between">
+            <span className="text-stone-400">مستوى السوائل في حوض المُعدة</span>
+            <span className="font-bold text-sky-300">{Math.round(sim.sumpLevel * 100)}%</span>
+          </div>
           {renderToggleRow(
             'مضخة حوض المُعدة (Sump Pump)',
             'تضخ السوائل المتجمعة في حفرة التصريف خارج الحوض',
@@ -793,16 +855,123 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
       );
     }
 
-    // 8. Electrical Building, Generators A/B, Air Compressors & Vertical Air Tank
-    if (
-      id === 'elec_building' ||
-      id === 'gen_a' ||
-      id === 'gen_b' ||
-      id === 'comp_a' ||
-      id === 'comp_b' ||
-      id === 'comp_diesel' ||
-      id === 'air_tank'
-    ) {
+    // 8. Electrical Building, Generators A/B, Air Compressors & Vertical Air Tank (strictly per-equipment)
+    if (id === 'elec_building') {
+      const hasGen = sim.generatorsRunning.a || sim.generatorsRunning.b;
+      return (
+        <div className="space-y-2.5">
+          <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 text-xs flex justify-between">
+            <span className="text-stone-400">حالة التغذية الكهربائية</span>
+            <span className={`font-bold ${sim.powerOk && hasGen ? 'text-emerald-300' : 'text-red-300'}`}>
+              {sim.powerOk && hasGen ? 'الكهرباء متوفرة في المحطة' : 'الكهرباء منقطعة'}
+            </span>
+          </div>
+          {renderToggleRow(
+            'القاطع الرئيسي لبناية الكهرباء (Main Power)',
+            'إيصال أو قطع التغذية الكهربائية عن لوحات المحطة',
+            sim.powerOk,
+            () => onUpdateSim((p) => ({ ...p, powerOk: !p.powerOk })),
+            'موصولة',
+            'مقطوعة',
+          )}
+        </div>
+      );
+    }
+
+    if (id === 'gen_a') {
+      return (
+        <div className="space-y-2.5">
+          {renderToggleRow(
+            'المولدة الكهربائية A',
+            'مصدر التغذية الرئيسي لبناية الكهرباء والضاغطات الكهربائية',
+            sim.generatorsRunning.a,
+            () =>
+              onUpdateSim((p) => ({
+                ...p,
+                powerOk: !p.generatorsRunning.a || p.generatorsRunning.b ? true : p.powerOk,
+                generatorsRunning: { ...p.generatorsRunning, a: !p.generatorsRunning.a },
+              })),
+          )}
+        </div>
+      );
+    }
+
+    if (id === 'gen_b') {
+      return (
+        <div className="space-y-2.5">
+          {renderToggleRow(
+            'المولدة الكهربائية B (الاحتياطية)',
+            'تُشغّل لتعويض التغذية عند توقف المولدة الرئيسية A',
+            sim.generatorsRunning.b,
+            () =>
+              onUpdateSim((p) => ({
+                ...p,
+                powerOk: !p.generatorsRunning.b || p.generatorsRunning.a ? true : p.powerOk,
+                generatorsRunning: { ...p.generatorsRunning, b: !p.generatorsRunning.b },
+              })),
+          )}
+        </div>
+      );
+    }
+
+    if (id === 'comp_a' || id === 'comp_b') {
+      const compKey = id === 'comp_a' ? 'a' : 'b';
+      const compLabel = compKey.toUpperCase();
+      const hasElectricPower = sim.powerOk && (sim.generatorsRunning.a || sim.generatorsRunning.b);
+      const isSelected = sim.activeElecComp === compKey;
+      const isRunning = isSelected && hasElectricPower;
+
+      return (
+        <div className="space-y-2.5">
+          <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 text-xs flex justify-between">
+            <span className="text-stone-400">حالة الضاغطة {compLabel}</span>
+            <span
+              className={`font-bold ${
+                isRunning ? 'text-emerald-300' : !hasElectricPower ? 'text-red-300' : 'text-amber-300'
+              }`}
+            >
+              {!hasElectricPower
+                ? 'لا توجد تغذية كهربائية'
+                : isSelected
+                  ? 'تعمل بالخدمة الآن'
+                  : 'في وضع الاحتياط (Standby)'}
+            </span>
+          </div>
+          {renderToggleRow(
+            `تشغيل الضاغطة الكهربائية ${compLabel}`,
+            'تضغط الهواء إلى خزان الهواء العمودي لتغذية منظومة السيطرة',
+            isSelected,
+            () =>
+              onUpdateSim((p) => ({
+                ...p,
+                activeElecComp: compKey === 'a' ? (isSelected ? 'b' : 'a') : isSelected ? 'a' : 'b',
+              })),
+            'في الخدمة',
+            'احتياط',
+          )}
+        </div>
+      );
+    }
+
+    if (id === 'comp_diesel') {
+      return (
+        <div className="space-y-2.5">
+          {renderToggleRow(
+            'ضاغطة الديزل الاحتياطية (Diesel Compressor)',
+            'تؤمّن الهواء المضغوط عند انقطاع الكهرباء وتوقف الضاغطات الكهربائية',
+            sim.dieselRunning,
+            () =>
+              onUpdateSim((p) => ({
+                ...p,
+                dieselRunning: !p.dieselRunning,
+                instrumentAirOk: !p.dieselRunning ? true : p.instrumentAirOk,
+              })),
+          )}
+        </div>
+      );
+    }
+
+    if (id === 'air_tank') {
       return (
         <div className="space-y-2.5">
           <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 text-xs font-mono-num flex justify-between">
@@ -817,73 +986,8 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
           </div>
 
           {renderToggleRow(
-            'القاطع الرئيسي لبناية الكهرباء (Main Power)',
-            'إيصال أو قطع الكهرباء عن الضاغطات الكهربائية A و B',
-            sim.powerOk,
-            () => onUpdateSim((p) => ({ ...p, powerOk: !p.powerOk })),
-            'موصولة',
-            'مقطوعة',
-          )}
-
-          {renderToggleRow(
-            'المولدة الكهربائية A',
-            'مصدر التغذية الرئيسي للضواغط الكهربائية وبناية الكهرباء',
-            sim.generatorsRunning.a,
-            () =>
-              onUpdateSim((p) => ({
-                ...p,
-                powerOk: !p.generatorsRunning.a || p.generatorsRunning.b ? true : p.powerOk,
-                generatorsRunning: { ...p.generatorsRunning, a: !p.generatorsRunning.a },
-              })),
-          )}
-
-          {renderToggleRow(
-            'المولدة الكهربائية B (الاحتياطية)',
-            'تشغّل عند توقف المولدة A أو انقطاع التغذية',
-            sim.generatorsRunning.b,
-            () =>
-              onUpdateSim((p) => ({
-                ...p,
-                powerOk: true,
-                generatorsRunning: { ...p.generatorsRunning, b: !p.generatorsRunning.b },
-              })),
-          )}
-
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-stone-800 bg-stone-950/75 p-2.5">
-            <span className="text-xs font-bold text-stone-100">اختيار الضاغطة الكهربائية العاملة</span>
-            <div className="flex gap-1">
-              {(['a', 'b'] as const).map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => onUpdateSim((p) => ({ ...p, activeElecComp: c }))}
-                  className={`rounded-lg px-3 py-1.5 font-mono-num text-xs font-bold cursor-pointer ${
-                    sim.activeElecComp === c
-                      ? 'bg-emerald-600 text-stone-950'
-                      : 'bg-stone-800 text-stone-300'
-                  }`}
-                >
-                  Comp {c.toUpperCase()}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {renderToggleRow(
-            'ضاغطة الديزل الاحتياطية (Diesel Compressor)',
-            'تؤمّن الهواء عند انقطاع الكهرباء وتوقف A و B',
-            sim.dieselRunning,
-            () =>
-              onUpdateSim((p) => ({
-                ...p,
-                dieselRunning: !p.dieselRunning,
-                instrumentAirOk: !p.dieselRunning ? true : p.instrumentAirOk,
-              })),
-          )}
-
-          {renderToggleRow(
             'صمام خط تغذية هواء السيطرة (Air Header Valve)',
-            'الصمام الرئيسي الخارج من خزان الهواء إلى المسيطرات',
+            'الصمام الرئيسي الخارج من خزان الهواء إلى مسيطرات المحطة',
             sim.airHeaderValveOpen && sim.instrumentAirOk,
             () =>
               onUpdateSim((p) =>

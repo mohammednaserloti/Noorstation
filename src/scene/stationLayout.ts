@@ -1999,7 +1999,8 @@ function buildLightPoles(
     [-26, -12.5],
   ];
 
-  for (const [px, pz] of poleLocations) {
+  for (let idx = 0; idx < poleLocations.length; idx++) {
+    const [px, pz] = poleLocations[idx];
     const pole = new THREE.Mesh(
       new THREE.CylinderGeometry(0.06, 0.09, 6.2, 8),
       materials.steelDark,
@@ -2022,9 +2023,11 @@ function buildLightPoles(
     bulb.position.set(px, 6.12, pz);
     parent.add(bulb);
 
-    if (!isSoftwareGl) {
-      const pt = new THREE.PointLight(0xfef08a, 0, 26, 1.4);
-      pt.position.set(px, 5.9, pz);
+    // Use 4 wide area lights (hidden during daytime) instead of 17 separate GPU point lights
+    if (!isSoftwareGl && idx < 4) {
+      const pt = new THREE.PointLight(0xfef08a, 0, 38, 1.3);
+      pt.position.set(px, 6.2, pz);
+      pt.visible = false;
       parent.add(pt);
       lights.push(pt);
     }
@@ -2035,7 +2038,7 @@ function buildLightPoles(
 function buildPerimeterRoadAndSidewalk(
   materials: StationMaterials,
   parent: THREE.Group,
-  isSoftwareGl: boolean,
+  _isSoftwareGl: boolean,
 ): THREE.PointLight[] {
   const g = new THREE.Group();
   g.name = 'PerimeterRoadAndSidewalk';
@@ -2101,8 +2104,7 @@ function buildPerimeterRoadAndSidewalk(
   addBox(6.8, 0.08, 22.8, -8.0, 0.04, 19.2, materials.asphaltPlain);
   addBox(6.8, 0.19, 2.5, -8.0, 0.095, 30.7, materials.asphaltPlain);
 
-  // Road streetlight poles along the inner sidewalk
-  const roadLights: THREE.PointLight[] = [];
+  // Road streetlight poles along the inner sidewalk (emissive bulbs without extra PointLights for 60fps)
   const streetLampCoords: [number, number][] = [
     [-46, 30.7],
     [-20, 30.7],
@@ -2138,16 +2140,9 @@ function buildPerimeterRoadAndSidewalk(
     bulb.rotation.x = Math.PI / 2;
     bulb.position.set(lx, 5.72, lz);
     g.add(bulb);
-
-    if (!isSoftwareGl) {
-      const pt = new THREE.PointLight(0xfef08a, 0, 24, 1.5);
-      pt.position.set(lx, 5.5, lz);
-      g.add(pt);
-      roadLights.push(pt);
-    }
   }
 
-  return roadLights;
+  return [];
 }
 
 export function buildCompleteStation(
@@ -2895,11 +2890,11 @@ export function buildCompleteStation(
     ],
   });
 
-  // Sep Test / S1 / S2 PSV Discharges -> High Flare Header (Y = 2.05, routed cleanly on -X side)
+  // Sep Test / S1 / S2 PSV Discharges -> High Flare Header (Y = 2.05, routed cleanly on -X side clear of side manway)
   for (const psvSpec of [
-    { id: 'sep_test_psv', x: -25.5, y: 3.32, z: -0.588 },
-    { id: 'sep_1_psv', x: -13.5, y: 3.42, z: -0.616 },
-    { id: 'sep_2_psv', x: -1.5, y: 3.42, z: -0.616 },
+    { id: 'sep_test_psv', x: -25.55, y: 3.32, z: 0.0 },
+    { id: 'sep_1_psv', x: -13.65, y: 3.52, z: 0.0 },
+    { id: 'sep_2_psv', x: -1.65, y: 3.52, z: 0.0 },
   ]) {
     graph.addPipe({
       id: `pipe_${psvSpec.id}_to_high_flare`,
@@ -2968,9 +2963,9 @@ export function buildCompleteStation(
     radius: 0.07,
     fluidType: 'flare',
     waypoints: [
-      new THREE.Vector3(10.4, 7.9, -0.602),
-      new THREE.Vector3(10.4, 2.45, -0.602),
-      new THREE.Vector3(10.4, 2.45, -15.5),
+      new THREE.Vector3(10.35, 7.9, 0.0),
+      new THREE.Vector3(10.35, 2.45, 0.0),
+      new THREE.Vector3(10.35, 2.45, -15.5),
     ],
   });
 
