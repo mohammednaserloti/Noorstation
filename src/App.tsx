@@ -606,31 +606,48 @@ export default function App() {
         </div>
       )}
 
-      {/* Discreet Banner When a Background OTA Station Update Has Downloaded */}
+      
+      {/* Redesigned OTA Update Notification */}
       {!showIntroVideo && readyOtaUpdate && (
-        <div className="pointer-events-auto fixed bottom-14 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 rounded-xl border border-amber-500/70 bg-stone-900/95 px-4 py-2.5 text-xs sm:text-sm text-stone-100 shadow-2xl max-w-[92vw]">
-          <span className="font-medium text-amber-200">
-            يتوفر تحديث جديد للمحطة تم تحميله تلقائياً
-          </span>
+        <div
+          dir="rtl"
+          className="pointer-events-auto fixed bottom-6 left-1/2 z-50 w-[92vw] max-w-sm -translate-x-1/2 flex flex-col items-center gap-3 rounded-2xl border border-amber-500/60 bg-stone-900/95 p-5 text-center text-stone-100 shadow-2xl"
+        >
+          <div className="flex items-center justify-center gap-2">
+            <span className="text-xl text-amber-400">⬆</span>
+            <h2 className="text-base font-bold text-amber-300">
+              تحديث جديد متوفر
+            </h2>
+          </div>
+
+          <p className="w-full text-sm leading-7 text-stone-200">
+            تم تحميل تحديث جديد لمحاكاة محطة غاز نور بنجاح.
+          </p>
+
+          <p className="text-xs text-stone-400" dir="ltr">
+            Version {readyOtaUpdate.version}
+          </p>
+
           <button
             type="button"
             onClick={() => {
               void readyOtaUpdate.apply();
             }}
-            className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-bold text-stone-950 hover:bg-amber-400 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            className="w-full min-h-[46px] rounded-xl bg-amber-500 px-4 py-3 text-sm font-bold text-stone-950 hover:bg-amber-400 cursor-pointer transition-colors"
           >
             تحديث الآن
           </button>
+
           <button
             type="button"
             onClick={() => setReadyOtaUpdate(null)}
-            className="rounded-lg p-1 text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer"
-            aria-label="تأجيل التحديث للمرة القادمة"
+            className="text-xs text-stone-400 hover:text-white"
           >
-            <X className="h-4 w-4" />
+            لاحقاً
           </button>
         </div>
       )}
+
 
       {/* One-Time Post-Install Station Updates Dialog (Strictly after Intro Video ends) */}
       {!showIntroVideo && showUpdateNotice && (
