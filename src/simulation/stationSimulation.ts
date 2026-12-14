@@ -120,7 +120,7 @@ function createInitialCvControllers(): Record<ControlValveId, CvControllerSettin
       pbPct: 50,
       resetRate: 1.0,
       autoMode: true,
-      manualOpening: 0.56,
+      manualOpening: 0.45,
       integralAcc: 0,
     },
   };
@@ -136,6 +136,20 @@ function createInitialWells(): ManifoldWellState[] {
   }));
 }
 
+export const STATION_STORAGE_KEY = 'noor_simu_station_state_v1';
+
+function createInitialCvMotion(): Record<ControlValveId, number> {
+  return {
+    test_oil_train_cv: 0,
+    sep1_oil_train_cv: 0,
+    sep2_oil_train_cv: 0,
+    sep_test_gas_train_cv: 0,
+    sep_1_gas_train_cv: 0,
+    sep_2_gas_train_cv: 0,
+    pumps_gas_cv: 0,
+  };
+}
+
 export function createInitialSimulationState(): SimulationState {
   return {
     running: true,
@@ -147,6 +161,7 @@ export function createInitialSimulationState(): SimulationState {
     wells: createInitialWells(),
     manualValves: createInitialManualValves(),
     cvControllers: createInitialCvControllers(),
+    cvMotion: createInitialCvMotion(),
     instrumentAirOk: true,
     airHeaderValveOpen: true,
     powerOk: true,
@@ -159,16 +174,17 @@ export function createInitialSimulationState(): SimulationState {
     sumpPumpRunning: true,
     highFlareLit: true,
     lowFlareLit: true,
-    pumpsRunning: { a: true, b: false, c: true },
-    pumpsGasCvOpening: 0.56,
-    pumpsGasSignalPsi: 9.7,
+    pumpsRunning: { a: true, b: true, c: true },
+    pumpsTrippedByLowLevel: false,
+    pumpsGasCvOpening: 0.45,
+    pumpsGasSignalPsi: 8.4,
     testPdUpOpen: true,
     testPdDownOpen: true,
     testPdBypassOpen: false,
     testPdTotalM3: 42815,
-    testPdRateM3h: 18.5,
+    testPdRateM3h: 14.0,
     exportTotalM3: 184920,
-    exportRateM3h: 64.0,
+    exportRateM3h: 65.0,
     highFlareLoad: 0.72,
     lowFlareLoad: 0.65,
     sumpLevel: 0.35,
@@ -187,8 +203,8 @@ export function createInitialSimulationState(): SimulationState {
         level: 35.0,
         pressure: 10.0,
         temp: 46.0,
-        oilInFlow: 18.5,
-        oilOutFlow: 18.5,
+        oilInFlow: 14.0,
+        oilOutFlow: 14.0,
         gasOutFlow: 0.7,
         oilCvOpening: 0.52,
         gasCvOpening: 0.48,
@@ -198,19 +214,24 @@ export function createInitialSimulationState(): SimulationState {
         pressureSetpoint: 10.0,
         gaugeGlassOpen: true,
         floatIsolated: false,
+        floatTopValveOpen: true,
+        floatBottomValveOpen: true,
+        floatDrainOpen: false,
+        floatLevel: 35.0,
         drainOpen: false,
         psvSetPressure: 12.0,
         psvOpen: false,
         carryOverActive: false,
         blowByActive: false,
+        emptyAlarmActive: false,
       },
       sep_1: {
         id: 'sep_1',
         level: 35.0,
         pressure: 10.0,
         temp: 45.0,
-        oilInFlow: 64.0,
-        oilOutFlow: 64.0,
+        oilInFlow: 65.0,
+        oilOutFlow: 65.0,
         gasOutFlow: 1.0,
         oilCvOpening: 0.58,
         gasCvOpening: 0.5,
@@ -220,19 +241,24 @@ export function createInitialSimulationState(): SimulationState {
         pressureSetpoint: 10.0,
         gaugeGlassOpen: true,
         floatIsolated: false,
+        floatTopValveOpen: true,
+        floatBottomValveOpen: true,
+        floatDrainOpen: false,
+        floatLevel: 35.0,
         drainOpen: false,
         psvSetPressure: 12.0,
         psvOpen: false,
         carryOverActive: false,
         blowByActive: false,
+        emptyAlarmActive: false,
       },
       sep_2: {
         id: 'sep_2',
         level: 35.0,
         pressure: 5.0,
         temp: 41.0,
-        oilInFlow: 64.0,
-        oilOutFlow: 64.0,
+        oilInFlow: 65.0,
+        oilOutFlow: 65.0,
         gasOutFlow: 0.85,
         oilCvOpening: 0.6,
         gasCvOpening: 0.52,
@@ -242,37 +268,265 @@ export function createInitialSimulationState(): SimulationState {
         pressureSetpoint: 5.0,
         gaugeGlassOpen: true,
         floatIsolated: false,
+        floatTopValveOpen: true,
+        floatBottomValveOpen: true,
+        floatDrainOpen: false,
+        floatLevel: 35.0,
         drainOpen: false,
         psvSetPressure: 7.0,
         psvOpen: false,
         carryOverActive: false,
         blowByActive: false,
+        emptyAlarmActive: false,
       },
       sep_3: {
         id: 'sep_3',
         level: 15.0,
         pressure: 0.0,
         temp: 36.0,
-        oilInFlow: 64.0,
-        oilOutFlow: 64.0,
+        oilInFlow: 65.0,
+        oilOutFlow: 65.0,
         gasOutFlow: 0.55,
-        oilCvOpening: 0.56,
+        oilCvOpening: 0.45,
         gasCvOpening: 0,
-        levelSignalPsi: 9.7,
+        levelSignalPsi: 8.4,
         gasSignalPsi: 0,
         levelSetpoint: 15.0,
         pressureSetpoint: 0.0,
         gaugeGlassOpen: true,
         floatIsolated: false,
+        floatTopValveOpen: true,
+        floatBottomValveOpen: true,
+        floatDrainOpen: false,
+        floatLevel: 15.0,
         drainOpen: false,
         psvSetPressure: 2.0,
         psvOpen: false,
         carryOverActive: false,
         blowByActive: false,
+        emptyAlarmActive: false,
       },
     },
     activeFault: 'none',
     faultResolvedReport: null,
+  };
+}
+
+export function saveSimulationState(sim: SimulationState): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const payload = {
+      v: 1,
+      testActive: sim.testActive,
+      manifoldToTestOpen: sim.manifoldToTestOpen,
+      manifoldToSep1Open: sim.manifoldToSep1Open,
+      manualValves: sim.manualValves,
+      cvControllers: sim.cvControllers,
+      instrumentAirOk: sim.instrumentAirOk,
+      airHeaderValveOpen: sim.airHeaderValveOpen,
+      powerOk: sim.powerOk,
+      activeElecComp: sim.activeElecComp,
+      dieselRunning: sim.dieselRunning,
+      generatorsRunning: sim.generatorsRunning,
+      airTankBar: sim.airTankBar,
+      airTankDrainOpen: sim.airTankDrainOpen,
+      scrubberDrainOpen: sim.scrubberDrainOpen,
+      sumpPumpRunning: sim.sumpPumpRunning,
+      highFlareLit: sim.highFlareLit,
+      lowFlareLit: sim.lowFlareLit,
+      pumpsRunning: sim.pumpsRunning,
+      pumpsTrippedByLowLevel: sim.pumpsTrippedByLowLevel,
+      pumpsGasCvOpening: sim.pumpsGasCvOpening,
+      pumpsGasSignalPsi: sim.pumpsGasSignalPsi,
+      testPdUpOpen: sim.testPdUpOpen,
+      testPdDownOpen: sim.testPdDownOpen,
+      testPdBypassOpen: sim.testPdBypassOpen,
+      testPdTotalM3: sim.testPdTotalM3,
+      exportTotalM3: sim.exportTotalM3,
+      sumpLevel: sim.sumpLevel,
+      separators: sim.separators,
+      speed: sim.speed,
+    };
+    window.localStorage.setItem(STATION_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota / private mode failures
+  }
+}
+
+export function loadSimulationState(): SimulationState {
+  const base = createInitialSimulationState();
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return base;
+    const raw = window.localStorage.getItem(STATION_STORAGE_KEY);
+    if (!raw) return base;
+    const parsed = JSON.parse(raw) as Partial<SimulationState>;
+    if (!parsed || typeof parsed !== 'object') return base;
+
+    const mergedManual = { ...base.manualValves, ...(parsed.manualValves || {}) };
+    const mergedCv = { ...base.cvControllers };
+    if (parsed.cvControllers) {
+      (Object.keys(base.cvControllers) as ControlValveId[]).forEach((k) => {
+        if (parsed.cvControllers?.[k]) {
+          mergedCv[k] = { ...base.cvControllers[k], ...parsed.cvControllers[k] };
+        }
+      });
+    }
+    const mergedSeps = { ...base.separators };
+    if (parsed.separators) {
+      (['sep_test', 'sep_1', 'sep_2', 'sep_3'] as SeparatorId[]).forEach((sid) => {
+        if (parsed.separators?.[sid]) {
+          mergedSeps[sid] = { ...base.separators[sid], ...parsed.separators[sid] };
+        }
+      });
+    }
+
+    let restored: SimulationState = {
+      ...base,
+      testActive: parsed.testActive ?? base.testActive,
+      manifoldToTestOpen: parsed.manifoldToTestOpen ?? base.manifoldToTestOpen,
+      manifoldToSep1Open: parsed.manifoldToSep1Open ?? base.manifoldToSep1Open,
+      manualValves: mergedManual,
+      cvControllers: mergedCv,
+      instrumentAirOk: parsed.instrumentAirOk ?? base.instrumentAirOk,
+      airHeaderValveOpen: parsed.airHeaderValveOpen ?? base.airHeaderValveOpen,
+      powerOk: parsed.powerOk ?? base.powerOk,
+      activeElecComp: parsed.activeElecComp ?? base.activeElecComp,
+      dieselRunning: parsed.dieselRunning ?? base.dieselRunning,
+      generatorsRunning: parsed.generatorsRunning
+        ? { ...base.generatorsRunning, ...parsed.generatorsRunning }
+        : base.generatorsRunning,
+      airTankBar: typeof parsed.airTankBar === 'number' ? clamp(parsed.airTankBar, 0, 7) : base.airTankBar,
+      airTankDrainOpen: parsed.airTankDrainOpen ?? base.airTankDrainOpen,
+      scrubberDrainOpen: parsed.scrubberDrainOpen ?? base.scrubberDrainOpen,
+      sumpPumpRunning: parsed.sumpPumpRunning ?? base.sumpPumpRunning,
+      highFlareLit: parsed.highFlareLit ?? base.highFlareLit,
+      lowFlareLit: parsed.lowFlareLit ?? base.lowFlareLit,
+      pumpsRunning: parsed.pumpsRunning
+        ? { ...base.pumpsRunning, ...parsed.pumpsRunning }
+        : base.pumpsRunning,
+      pumpsTrippedByLowLevel: parsed.pumpsTrippedByLowLevel ?? false,
+      pumpsGasCvOpening:
+        typeof parsed.pumpsGasCvOpening === 'number' ? clamp(parsed.pumpsGasCvOpening, 0, 1) : base.pumpsGasCvOpening,
+      pumpsGasSignalPsi:
+        typeof parsed.pumpsGasSignalPsi === 'number' ? clamp(parsed.pumpsGasSignalPsi, 0, 15) : base.pumpsGasSignalPsi,
+      testPdUpOpen: parsed.testPdUpOpen ?? base.testPdUpOpen,
+      testPdDownOpen: parsed.testPdDownOpen ?? base.testPdDownOpen,
+      testPdBypassOpen: parsed.testPdBypassOpen ?? base.testPdBypassOpen,
+      testPdTotalM3: typeof parsed.testPdTotalM3 === 'number' ? parsed.testPdTotalM3 : base.testPdTotalM3,
+      exportTotalM3: typeof parsed.exportTotalM3 === 'number' ? parsed.exportTotalM3 : base.exportTotalM3,
+      sumpLevel: typeof parsed.sumpLevel === 'number' ? clamp(parsed.sumpLevel, 0.05, 0.95) : base.sumpLevel,
+      separators: mergedSeps,
+      speed: parsed.speed === 2 || parsed.speed === 4 ? parsed.speed : 1,
+    };
+
+    // Re-sync derived valve train & well flags from merged manualValves
+    Object.keys(mergedManual).forEach((vid) => {
+      restored = setManualValveOpening(restored, vid, mergedManual[vid]);
+    });
+    return restored;
+  } catch {
+    return base;
+  }
+}
+
+export function clearSavedSimulationState(): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(STATION_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function setSeparatorFloatValve(
+  prev: SimulationState,
+  sepId: SeparatorId,
+  valve: 'top' | 'bottom' | 'drain',
+  open: boolean,
+): SimulationState {
+  const s = prev.separators[sepId];
+  const floatTopValveOpen = valve === 'top' ? open : s.floatTopValveOpen;
+  const floatBottomValveOpen = valve === 'bottom' ? open : s.floatBottomValveOpen;
+  const floatDrainOpen = valve === 'drain' ? open : s.floatDrainOpen;
+  const floatIsolated = !floatTopValveOpen && !floatBottomValveOpen;
+
+  const levelCvId: ControlValveId =
+    sepId === 'sep_test'
+      ? 'test_oil_train_cv'
+      : sepId === 'sep_1'
+        ? 'sep1_oil_train_cv'
+        : sepId === 'sep_2'
+          ? 'sep2_oil_train_cv'
+          : 'pumps_gas_cv';
+
+  // When both isolation valves are reopened (and drain closed), clear calibration integral windup
+  // so the control valve reacts immediately to the true float chamber level.
+  const restoredToService = floatTopValveOpen && floatBottomValveOpen && !floatDrainOpen;
+  const updatedCv = restoredToService
+    ? {
+        ...prev.cvControllers[levelCvId],
+        integralAcc: 0,
+      }
+    : prev.cvControllers[levelCvId];
+
+  return {
+    ...prev,
+    cvControllers: {
+      ...prev.cvControllers,
+      [levelCvId]: updatedCv,
+    },
+    separators: {
+      ...prev.separators,
+      [sepId]: {
+        ...s,
+        floatTopValveOpen,
+        floatBottomValveOpen,
+        floatDrainOpen,
+        floatIsolated,
+      },
+    },
+  };
+}
+
+export function applyCalibrationToController(
+  prev: SimulationState,
+  cvId: ControlValveId,
+  params: { zeroShift: number; spanScale: number; resetTrim?: number },
+): SimulationState {
+  const curr = prev.cvControllers[cvId];
+  return {
+    ...prev,
+    cvControllers: {
+      ...prev.cvControllers,
+      [cvId]: {
+        ...curr,
+        autoMode: true,
+        integralAcc: 0,
+        calZeroOffset: clamp(params.zeroShift, -3.5, 3.5),
+        calSpanScale: clamp(params.spanScale, 0.65, 1.35),
+        calResetTrim: clamp(params.resetTrim ?? 0, -1.5, 1.5),
+      },
+    },
+  };
+}
+
+export function fillSeparatorFloatWithGasoil(
+  prev: SimulationState,
+  sepId: SeparatorId,
+  targetLevel = 60,
+): SimulationState {
+  const s = prev.separators[sepId];
+  if (s.floatDrainOpen) return prev;
+  return {
+    ...prev,
+    separators: {
+      ...prev.separators,
+      [sepId]: {
+        ...s,
+        floatLevel: clamp(targetLevel, 0, 60),
+      },
+    },
   };
 }
 
@@ -494,6 +748,7 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
       sep_2_gas_train_cv: { ...prev.cvControllers.sep_2_gas_train_cv },
       pumps_gas_cv: { ...prev.cvControllers.pumps_gas_cv },
     },
+    cvMotion: createInitialCvMotion(),
     wells: prev.wells.map((w) => ({ ...w })),
     pumpsRunning: { ...prev.pumpsRunning },
     generatorsRunning: { ...prev.generatorsRunning },
@@ -517,16 +772,27 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
   const getValveOpen = (id: string, fallback = 1): number =>
     next.manualValves[id] !== undefined ? clamp(next.manualValves[id], 0, 1) : fallback;
 
-  // 1. Electrical & Instrument Air System
+  // 1. Electrical & Instrument Air System (Air Tank Drain bleeds tank independently!)
   const hasGridOrGen = prev.powerOk && (prev.generatorsRunning.a || prev.generatorsRunning.b);
-  const compPowered = hasGridOrGen || prev.dieselRunning;
+  const compRunning = prev.instrumentAirOk && (hasGridOrGen || prev.dieselRunning);
   const airHeaderOpenAmt = getValveOpen('air_header_valve', prev.airHeaderValveOpen ? 1 : 0);
   const airDrainAmt = getValveOpen('air_tank_drain_valve', prev.airTankDrainOpen ? 1 : 0);
-  const airGenerating = prev.instrumentAirOk && compPowered && airHeaderOpenAmt > 0.15;
-  const targetBar = airGenerating ? clamp(6.2 - airDrainAmt * 2.2, 1.8, 6.4) : 0.0;
-  next.airTankBar = approach(prev.airTankBar, targetBar, airGenerating ? 2.4 : 1.8, dt);
+  next.airTankDrainOpen = airDrainAmt > 0.04;
+  next.airHeaderValveOpen = airHeaderOpenAmt > 0.04;
+
+  if (!compRunning) {
+    // When compressors are stopped, open drain bleeds tank much faster all the way to 0 bar!
+    const leakRate = airDrainAmt > 0.04 ? 0.45 + airDrainAmt * 1.35 : 0.18;
+    next.airTankBar = clamp(prev.airTankBar - leakRate * dt, 0, 7.0);
+  } else {
+    const targetBar = clamp(6.2 - airDrainAmt * 4.4, 1.3, 6.4);
+    next.airTankBar = approach(prev.airTankBar, targetBar, airDrainAmt > 0.2 ? 1.8 : 2.2, dt);
+  }
+
   const airUsable = next.airTankBar > 1.4 && prev.instrumentAirOk && airHeaderOpenAmt > 0.15;
-  const airRatio = airUsable ? clamp((next.airTankBar - 1.2) / 4.2, 0.2, 1.0) * clamp(0.4 + airHeaderOpenAmt * 0.6, 0, 1) : 0;
+  const airRatio = airUsable
+    ? clamp((next.airTankBar - 1.2) / 4.2, 0.2, 1.0) * clamp(0.4 + airHeaderOpenAmt * 0.6, 0, 1)
+    : 0;
 
   // 2. Manifold 18 Wells Flow Calculation (each well has Test valve & S1 valve)
   let totalTestWellsEquiv = 0;
@@ -548,44 +814,46 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
 
   const testFeed =
     next.testActive && manTestOpen > 0.04 && totalTestWellsEquiv > 0.04
-      ? (totalTestWellsEquiv * 18.5 + ripple * 0.25) * manTestOpen
+      ? (totalTestWellsEquiv * 14.0 + ripple * 0.2) * manTestOpen
       : 0;
   const directToSep1 =
     manSep1Open > 0.04 && totalS1WellsEquiv > 0.04
-      ? Math.max(4, totalS1WellsEquiv * 3.8 + ripple) * manSep1Open
+      ? Math.max(4, totalS1WellsEquiv * 3.0 + ripple * 0.5) * manSep1Open
       : 0;
 
-  // Helper to compute PI pneumatic loop command from Setpoint, PB%, Reset
+  // Helper to compute PI pneumatic loop command from Setpoint, PB%, Reset & Calibration Trim
   const computeLoopOutput = (
     cvId: ControlValveId,
     measuredVal: number,
     baseBias: number,
     baseSpanScale: number,
+    freezeIntegral = false,
   ): number => {
     const ctrl = next.cvControllers[cvId];
     const err = measuredVal - ctrl.setpoint;
-    // Proportional Band: smaller PB -> higher proportional gain (100 / pbPct)
-    const propGain = (100 / Math.max(8, ctrl.pbPct)) * baseSpanScale;
+    const calSpan = ctrl.calSpanScale ?? 1.0;
+    const calOffsetFrac = ((ctrl.calZeroOffset ?? 0) + (ctrl.calResetTrim ?? 0)) / 12;
+    const propGain = (100 / Math.max(8, ctrl.pbPct)) * baseSpanScale * calSpan;
     const pTerm = err * propGain;
 
-    // Reset (Integral): eliminates steady-state offset over time
-    if (ctrl.resetRate > 0) {
-      ctrl.integralAcc = clamp(
-        ctrl.integralAcc + err * ctrl.resetRate * baseSpanScale * 0.14 * dt,
-        -0.45,
-        0.45,
-      );
-    } else {
-      ctrl.integralAcc = approach(ctrl.integralAcc, 0, 0.5, dt);
+    if (!freezeIntegral) {
+      if (ctrl.resetRate > 0) {
+        ctrl.integralAcc = clamp(
+          ctrl.integralAcc + err * ctrl.resetRate * baseSpanScale * 0.18 * dt,
+          -0.65,
+          0.55,
+        );
+      } else {
+        ctrl.integralAcc = approach(ctrl.integralAcc, 0, 0.5, dt);
+      }
     }
 
-    // Subtle hunting oscillation if PB is tuned too tight (< 18%)
     const hunting =
       ctrl.pbPct < 18
         ? Math.sin(next.simTimeSec * 5.2) * ((18 - ctrl.pbPct) / 18) * 0.28
         : 0;
 
-    return clamp(baseBias + pTerm + ctrl.integralAcc + hunting, 0.04, 1.0);
+    return clamp(baseBias + pTerm + ctrl.integralAcc + calOffsetFrac + hunting, 0.0, 1.0);
   };
 
   // Helper to update a separator
@@ -600,10 +868,17 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
     active: boolean,
   ) => {
     const s = next.separators[id];
+    const prevOilCv = s.oilCvOpening;
+    const prevGasCv = s.gasCvOpening;
     const oilTrain = next.valveTrains[oilTrainKey];
     const gasTrain = next.valveTrains[gasTrainKey];
     const oilPrefix = `${oilTrainKey}_train_`;
-    const gasPrefix = id === 'sep_test' ? 'sep_test_gas_train_' : id === 'sep_1' ? 'sep_1_gas_train_' : 'sep_2_gas_train_';
+    const gasPrefix =
+      id === 'sep_test'
+        ? 'sep_test_gas_train_'
+        : id === 'sep_1'
+          ? 'sep_1_gas_train_'
+          : 'sep_2_gas_train_';
 
     s.oilInFlow = oilIn;
     s.levelSetpoint = next.cvControllers[oilCvId].setpoint;
@@ -622,6 +897,30 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
     const oilCtrl = next.cvControllers[oilCvId];
     const gasCtrl = next.cvControllers[gasCvId];
 
+    // Float Chamber (طوافة) independent level physics!
+    s.floatIsolated = !s.floatTopValveOpen && !s.floatBottomValveOpen;
+    if (s.floatTopValveOpen && s.floatBottomValveOpen) {
+      if (s.floatDrainOpen) {
+        s.floatLevel = approach(s.floatLevel, Math.max(0, s.level * 0.55 - 4), 4.0, dt);
+      } else {
+        s.floatLevel = approach(s.floatLevel, s.level, 6.5, dt);
+      }
+    } else if (s.floatIsolated) {
+      if (s.floatDrainOpen) {
+        s.floatLevel = Math.max(0, s.floatLevel - 28.0 * dt);
+      }
+    } else {
+      // One isolation valve closed: if drain open, slowly empties; otherwise drifts slowly
+      if (s.floatDrainOpen) {
+        s.floatLevel = Math.max(0, s.floatLevel - 16.0 * dt);
+      } else if (s.floatBottomValveOpen) {
+        s.floatLevel = approach(s.floatLevel, s.level, 1.8, dt);
+      }
+    }
+
+    const floatInCalTest =
+      s.floatIsolated || s.floatDrainOpen || !s.floatTopValveOpen || !s.floatBottomValveOpen;
+
     if (!airUsable) {
       s.levelSignalPsi = approach(s.levelSignalPsi, 0, 3.2, dt);
       s.gasSignalPsi = approach(s.gasSignalPsi, 0, 3.2, dt);
@@ -633,39 +932,50 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
       s.oilCvOpening = approach(s.oilCvOpening, 0, 1.8, dt);
       s.gasCvOpening = approach(s.gasCvOpening, 0.25, 1.5, dt);
     } else {
-      // Level controller -> ATO
+      // Level controller reads s.floatLevel (NOT main separator level!) -> ATO Oil CV
       if (!oilCtrl.autoMode || oilTrain.manualCvOverride !== null) {
         const manualCmd = oilTrain.manualCvOverride ?? oilCtrl.manualOpening;
         s.oilCvOpening = approach(s.oilCvOpening, manualCmd, 2.5, dt);
         s.levelSignalPsi = approach(s.levelSignalPsi, 3 + s.oilCvOpening * 12, 2.5, dt);
-      } else if (!s.floatIsolated) {
+      } else {
         const desiredOilOpen =
-          computeLoopOutput(oilCvId, s.level, 0.55, 0.028) * airRatio;
+          computeLoopOutput(oilCvId, s.floatLevel, 0.55, 0.036, floatInCalTest || oilByp > 0.1) *
+          airRatio;
         const desiredLvlPsi = 3 + desiredOilOpen * 12;
-        s.levelSignalPsi = approach(s.levelSignalPsi, desiredLvlPsi, 2.2, dt);
-        s.oilCvOpening = approach(s.oilCvOpening, desiredOilOpen, 2.4, dt);
+        s.levelSignalPsi = approach(s.levelSignalPsi, desiredLvlPsi, 3.8, dt);
+        s.oilCvOpening = approach(s.oilCvOpening, desiredOilOpen, 4.0, dt);
       }
 
-      // Pressure controller -> ATC
+      // Pressure controller -> ATC Gas CV (Direct acting: drops signal toward 15 psi / closes CV when pressure drops below setpoint!)
       if (!gasCtrl.autoMode || gasTrain.manualCvOverride !== null) {
         const manualGasCmd = gasTrain.manualCvOverride ?? gasCtrl.manualOpening;
         s.gasCvOpening = approach(s.gasCvOpening, manualGasCmd, 2.5, dt);
-        s.gasSignalPsi = approach(s.gasSignalPsi, clamp(15 - s.gasCvOpening * 12, 3, 15), 2.5, dt);
+        s.gasSignalPsi = approach(
+          s.gasSignalPsi,
+          clamp(15 - s.gasCvOpening * 12, 3, 15),
+          2.5,
+          dt,
+        );
       } else {
-        const desiredGasOpen = computeLoopOutput(gasCvId, s.pressure, 0.48, 0.08);
+        const desiredGasOpen = computeLoopOutput(gasCvId, s.pressure, 0.48, 0.14, gasByp > 0.1);
         const desiredGasPsi = clamp(15 - desiredGasOpen * 12, 3, 15) * airRatio;
-        s.gasSignalPsi = approach(s.gasSignalPsi, desiredGasPsi, 2.2, dt);
-        s.gasCvOpening = approach(s.gasCvOpening, desiredGasOpen, 2.4, dt);
+        s.gasSignalPsi = approach(s.gasSignalPsi, desiredGasPsi, 3.4, dt);
+        s.gasCvOpening = approach(s.gasCvOpening, desiredGasOpen, 3.6, dt);
       }
     }
 
-    const effectiveOilOpening = s.oilCvOpening * oilBlocksFactor + oilByp * 0.72;
-    const clampedOilOpening = clamp(effectiveOilOpening, 0, 1.3);
-    const effectiveGasOpening = s.gasCvOpening * gasBlocksFactor + gasByp * 0.6;
+    next.cvMotion[oilCvId] = (s.oilCvOpening - prevOilCv) / Math.max(0.001, dt);
+    next.cvMotion[gasCvId] = (s.gasCvOpening - prevGasCv) / Math.max(0.001, dt);
+
+    const effectiveOilOpening = s.oilCvOpening * oilBlocksFactor + oilByp * 1.15;
+    const clampedOilOpening = clamp(effectiveOilOpening, 0, 1.65);
+    const effectiveGasOpening = s.gasCvOpening * gasBlocksFactor + gasByp * 1.15;
 
     const drainValveOpen = getValveOpen(`${id}_drain_valve`, s.drainOpen ? 1 : 0);
+    const floatTopDrainLoss =
+      s.floatDrainOpen && (s.floatTopValveOpen || s.floatBottomValveOpen) ? 2.2 : 0;
     s.drainOpen = drainValveOpen > 0.04;
-    const drainLoss = drainValveOpen * 2.4;
+    const drainLoss = drainValveOpen * 4.5 + floatTopDrainLoss;
 
     const pdPathOpenFactor =
       id === 'sep_test'
@@ -680,33 +990,51 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
         : 1.0;
 
     const pressureDrive = clamp(0.35 + s.pressure / Math.max(1, s.pressureSetpoint), 0.25, 1.25);
-    s.oilOutFlow = active ? maxOutFlow * clampedOilOpening * pdPathOpenFactor * pressureDrive : 0;
 
-    // Mass balance on 0-60 Gauge Glass
-    const netOil = s.oilInFlow - s.oilOutFlow - drainLoss;
-    const levelFillRate = id === 'sep_test' ? 0.045 : 0.032;
-    s.level = clamp(s.level + netOil * levelFillRate * dt, 2.0, 59.0);
+    // Physical discharge from vessel + mass balance
+    const rawOutletDemand = active ? maxOutFlow * clampedOilOpening * pdPathOpenFactor * pressureDrive : 0;
+    const levelFillRate = id === 'sep_test' ? 0.068 : 0.052;
+    const netOil = s.oilInFlow - rawOutletDemand - drainLoss;
+    s.level = clamp(s.level + netOil * levelFillRate * dt, 0.0, 59.0);
+
+    // If vessel empties (e.g. full oil bypass opened -> vessel drained!), liquid seal fails & clean downstream oil feed collapses!
+    s.emptyAlarmActive = active && s.level <= 3.5;
+    const liquidHeadFactor =
+      oilByp > 0.75 && s.level <= 4.5
+        ? clamp((s.level - 0.8) / 3.8, 0.04, 1.0)
+        : clamp(s.level / 2.2, 0.0, 1.0);
+
+    // Downstream oil delivery collapses when upstream is empty/blowing gas or oil outlet is shut
+    s.oilOutFlow = active ? Math.min(rawOutletDemand, Math.max(s.oilInFlow * liquidHeadFactor, rawOutletDemand * liquidHeadFactor)) : 0;
+    if (oilByp > 0.75 && s.level <= 4.0) {
+      // Bypass remains open: gas blows by through bypass instead of building a liquid seal!
+      s.level = approach(s.level, 1.2, 1.4, dt);
+      s.oilOutFlow = s.oilInFlow * 0.06;
+    }
 
     // Carry over & Gas blow-by physical flags
     s.carryOverActive = active && s.level >= 50.5;
     s.blowByActive = active && s.level <= 6.5 && clampedOilOpening > 0.35;
 
-    // Pressure dynamics
-    const gasIn = active ? 0.65 + (oilIn / 64.0) * 0.35 : 0.12;
-    const gasVent = clamp(effectiveGasOpening, 0, 1.25) * (0.65 + s.pressure * 0.09);
+    // Pressure dynamics: Gas Bypass genuinely bleeds pressure below Setpoint so Gas PC closes ATC valve!
+    const feedFactor = clamp(oilIn / (id === 'sep_test' ? 18.5 : 64.0), 0.08, 1.25);
+    const gasIn = active ? (0.45 + feedFactor * 0.55) * (s.emptyAlarmActive ? 0.35 : 1.0) : 0.1;
+    const gasVent = clamp(effectiveGasOpening, 0, 1.5) * (0.65 + s.pressure * 0.09);
 
     if (!airUsable && gasBlocksFactor > 0.1) {
       s.pressure = approach(s.pressure, active ? 1.2 : 0.6, 0.65, dt);
     } else if (active) {
       const carryBoost = s.carryOverActive ? 1.15 : 0;
       const blowByDrop = s.blowByActive ? -1.4 : 0;
-      const gasBlocked = effectiveGasOpening < 0.12;
+      const bypassDrop = gasByp * s.pressureSetpoint * 0.42;
+      const starvationDrop = feedFactor < 0.25 ? -s.pressureSetpoint * (0.25 - feedFactor) * 1.4 : 0;
+      const gasBlocked = effectiveGasOpening < 0.08;
       const targetStageP = gasBlocked
         ? s.psvSetPressure + 0.45
-        : s.pressureSetpoint + carryBoost + blowByDrop;
+        : Math.max(0.2, s.pressureSetpoint + carryBoost + blowByDrop - bypassDrop + starvationDrop);
       s.pressure = clamp(
-        approach(s.pressure, Math.max(0.2, targetStageP), gasBlocked ? 0.65 : 0.9, dt) +
-          (gasIn - gasVent) * 0.22 * dt,
+        approach(s.pressure, targetStageP, gasBlocked ? 0.65 : 1.15, dt) +
+          (gasIn - gasVent) * 0.26 * dt,
         0,
         s.psvSetPressure + 0.8,
       );
@@ -718,7 +1046,10 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
     if (s.psvOpen) {
       s.pressure = Math.max(s.psvSetPressure - 0.1, s.pressure - 0.65 * dt);
     }
-    s.gasOutFlow = active ? clamp(gasVent * 0.72 + (s.carryOverActive ? 0.45 : 0), 0.08, 1.9) : 0.05;
+    const gasEmptyFactor = s.emptyAlarmActive ? 0.15 : clamp(feedFactor, 0.05, 1.2);
+    s.gasOutFlow = active
+      ? clamp((effectiveGasOpening * (0.65 + s.pressure * 0.08)) * (0.35 + 0.65 * gasEmptyFactor) + (s.carryOverActive ? 0.45 : 0), 0.02, 2.0)
+      : 0.02;
   };
 
   // Stage 0: Test Separator + Test PD Meter path
@@ -766,7 +1097,7 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
     110.0,
     true,
   );
-  if (s1BlowBySurge > 0) {
+  if (s1BlowBySurge > 0 && !next.separators.sep_1.emptyAlarmActive) {
     next.separators.sep_2.pressure = clamp(
       approach(next.separators.sep_2.pressure, 6.8, 1.5, dt),
       0,
@@ -777,6 +1108,7 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
 
   // Stage 3: S3 (0 kg/cm2) + Masoneilan 12813 -> Pumps Gas CV (ATO)
   const sep3 = next.separators.sep_3;
+  const prevPumpsGasCv = next.pumpsGasCvOpening;
   sep3.oilInFlow = next.separators.sep_2.oilOutFlow;
   sep3.levelSetpoint = next.cvControllers.pumps_gas_cv.setpoint;
   const pumpGasTrain = next.valveTrains.pumps_gas;
@@ -786,6 +1118,30 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
   const pumpGasBlocksFactor = Math.min(pgBv1, pgBv2);
   const pgCtrl = next.cvControllers.pumps_gas_cv;
 
+  // S3 Float Chamber independent level physics
+  sep3.floatIsolated = !sep3.floatTopValveOpen && !sep3.floatBottomValveOpen;
+  if (sep3.floatTopValveOpen && sep3.floatBottomValveOpen) {
+    if (sep3.floatDrainOpen) {
+      sep3.floatLevel = approach(sep3.floatLevel, Math.max(0, sep3.level * 0.55 - 3), 4.0, dt);
+    } else {
+      sep3.floatLevel = approach(sep3.floatLevel, sep3.level, 6.5, dt);
+    }
+  } else if (sep3.floatIsolated) {
+    if (sep3.floatDrainOpen) {
+      sep3.floatLevel = Math.max(0, sep3.floatLevel - 28.0 * dt);
+    }
+  } else if (sep3.floatDrainOpen) {
+    sep3.floatLevel = Math.max(0, sep3.floatLevel - 16.0 * dt);
+  } else if (sep3.floatBottomValveOpen) {
+    sep3.floatLevel = approach(sep3.floatLevel, sep3.level, 1.8, dt);
+  }
+
+  const sep3FloatInCalTest =
+    sep3.floatIsolated ||
+    sep3.floatDrainOpen ||
+    !sep3.floatTopValveOpen ||
+    !sep3.floatBottomValveOpen;
+
   if (!airUsable) {
     next.pumpsGasSignalPsi = approach(next.pumpsGasSignalPsi, 0, 3.2, dt);
     next.pumpsGasCvOpening = approach(next.pumpsGasCvOpening, 0, 3.2, dt);
@@ -793,53 +1149,83 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
     const manualPg = pumpGasTrain.manualCvOverride ?? pgCtrl.manualOpening;
     next.pumpsGasCvOpening = approach(next.pumpsGasCvOpening, manualPg, 2.4, dt);
     next.pumpsGasSignalPsi = approach(next.pumpsGasSignalPsi, 3 + next.pumpsGasCvOpening * 12, 2.4, dt);
-  } else if (!sep3.floatIsolated) {
-    const desiredPumpGasOpen = computeLoopOutput('pumps_gas_cv', sep3.level, 0.56, 0.028) * airRatio;
+  } else {
+    const desiredPumpGasOpen =
+      computeLoopOutput(
+        'pumps_gas_cv',
+        sep3.floatLevel,
+        0.45,
+        0.055,
+        sep3FloatInCalTest || pgByp > 0.1,
+      ) * airRatio;
     const desiredPsi3 = 3 + desiredPumpGasOpen * 12;
-    next.pumpsGasSignalPsi = approach(next.pumpsGasSignalPsi, desiredPsi3, 2.2, dt);
-    next.pumpsGasCvOpening = approach(next.pumpsGasCvOpening, desiredPumpGasOpen, 2.2, dt);
+    next.pumpsGasSignalPsi = approach(next.pumpsGasSignalPsi, desiredPsi3, 3.8, dt);
+    next.pumpsGasCvOpening = approach(next.pumpsGasCvOpening, desiredPumpGasOpen, 4.0, dt);
   }
+  next.cvMotion.pumps_gas_cv = (next.pumpsGasCvOpening - prevPumpsGasCv) / Math.max(0.001, dt);
   sep3.levelSignalPsi = next.pumpsGasSignalPsi;
   sep3.oilCvOpening = next.pumpsGasCvOpening;
 
-  const effectivePumpGasOpen = next.pumpsGasCvOpening * pumpGasBlocksFactor + pgByp * 0.65;
+  // Upstream gas available from Test / S1 / S2 -> Scrubber -> Pumps Gas Drive
+  const totalTestS1S2Gas =
+    next.separators.sep_test.gasOutFlow * 0.28 +
+    next.separators.sep_1.gasOutFlow * 0.45 +
+    next.separators.sep_2.gasOutFlow * 0.35;
+  const scrubberGasSupply = clamp(totalTestS1S2Gas / 0.25, 0, 1);
 
-  const pumpAFactor = prev.pumpsRunning.a ? getValveOpen('pump_a_suction_valve', 1) : 0;
-  const pumpBFactor = prev.pumpsRunning.b ? getValveOpen('pump_b_suction_valve', 1) : 0;
-  const pumpCFactor = prev.pumpsRunning.c ? getValveOpen('pump_c_suction_valve', 1) : 0;
+  const rawPumpGasDrive = next.pumpsGasCvOpening * pumpGasBlocksFactor + pgByp * 0.9;
+  const effectivePumpGasOpen = rawPumpGasDrive * scrubberGasSupply;
+  const hasGasDrive = effectivePumpGasOpen > 0.03;
+
+  // Pumps operate strictly automatically whenever gas arrives (speed & stroke scale with gas flow)
+  next.pumpsRunning = { a: hasGasDrive, b: hasGasDrive, c: hasGasDrive };
+
+  const pumpAFactor = hasGasDrive ? getValveOpen('pump_a_suction_valve', 1) : 0;
+  const pumpBFactor = hasGasDrive ? getValveOpen('pump_b_suction_valve', 1) : 0;
+  const pumpCFactor = hasGasDrive ? getValveOpen('pump_c_suction_valve', 1) : 0;
   const exportLineOpen = getValveOpen('export_line_valve', 1);
-  const activePumpEquiv = (pumpAFactor + pumpBFactor + pumpCFactor) * clamp(0.2 + exportLineOpen * 0.8, 0, 1);
+  const activePumpEquiv =
+    exportLineOpen > 0.04
+      ? (pumpAFactor + pumpBFactor + pumpCFactor) * clamp(0.2 + exportLineOpen * 0.8, 0, 1)
+      : 0;
 
-  const effectivePumpFlow =
-    effectivePumpGasOpen > 0.04 ? activePumpEquiv * 56.0 * effectivePumpGasOpen : 0;
+  const effectivePumpFlow = hasGasDrive ? activePumpEquiv * 48.0 * effectivePumpGasOpen : 0;
   sep3.oilOutFlow = sep3.level > 2.2 ? effectivePumpFlow : 0;
 
   const sep3DrainAmt = getValveOpen('sep_3_drain_valve', sep3.drainOpen ? 1 : 0);
+  const sep3FloatLoss =
+    sep3.floatDrainOpen && (sep3.floatTopValveOpen || sep3.floatBottomValveOpen) ? 1.8 : 0;
   sep3.drainOpen = sep3DrainAmt > 0.04;
-  const sep3DrainLoss = sep3DrainAmt * 1.6;
+  const sep3DrainLoss = sep3DrainAmt * 3.2 + sep3FloatLoss;
   sep3.level = clamp(
-    sep3.level + (sep3.oilInFlow - sep3.oilOutFlow - sep3DrainLoss) * 0.03 * dt,
-    2.0,
+    sep3.level + (sep3.oilInFlow - sep3.oilOutFlow - sep3DrainLoss) * 0.048 * dt,
+    0.0,
     59.0,
   );
+  sep3.emptyAlarmActive = sep3.level <= 2.6;
   sep3.carryOverActive = sep3.level >= 50.0;
   sep3.blowByActive = sep3.level <= 3.0 && activePumpEquiv > 0.1;
   sep3.pressure = clamp(approach(sep3.pressure, 0.0, 1.2, dt), 0, 2.4);
-  sep3.psvOpen = sep3.pressure >= sep3.psvSetPressure;
-  sep3.gasOutFlow = clamp(0.35 + (sep3.oilInFlow / 64.0) * 0.35, 0.1, 1.4);
+  sep3.psvOpen = sep3.pressure >= spsvClamp(sep3.psvSetPressure);
+  function spsvClamp(v: number) {
+    return v;
+  }
+  const sep3InRatio = clamp(sep3.oilInFlow / 64.0, 0.0, 1.2);
+  sep3.gasOutFlow = sep3.emptyAlarmActive ? 0.01 : clamp(0.04 + sep3InRatio * 0.55, 0.02, 1.4);
+
+  // Low-level / no-gas automatic stop flag for alarms (clears automatically when gas resumes)
+  next.pumpsTrippedByLowLevel = !hasGasDrive && (sep3.level <= 2.6 || scrubberGasSupply <= 0.12);
 
   // Export Metering
   next.exportRateM3h = sep3.oilOutFlow * exportLineOpen;
   next.exportTotalM3 += (next.exportRateM3h / 3600) * dt;
 
   // Flare loads (Test/S1/S2 gas splits between Scrubber and High Flare; Scrubber excess + S3 + Pumps exhaust -> Low Flare)
-  const totalTestS1S2Gas =
-    next.separators.sep_test.gasOutFlow * 0.28 +
-    next.separators.sep_1.gasOutFlow * 0.45 +
-    next.separators.sep_2.gasOutFlow * 0.35;
+  const upstreamCascadeDry =
+    next.separators.sep_1.emptyAlarmActive || next.separators.sep_2.emptyAlarmActive;
   const gasToHighFlareDirect = totalTestS1S2Gas * 0.46;
   const gasToScrubber = totalTestS1S2Gas * 0.54;
-  const scrubberExcessToLowFlare = Math.max(0.12, gasToScrubber - effectivePumpGasOpen * 0.25);
+  const scrubberExcessToLowFlare = Math.max(0.0, gasToScrubber - effectivePumpGasOpen * 0.22);
 
   const psvHighBoost =
     (next.separators.sep_test.psvOpen ? 0.6 : 0) +
@@ -853,18 +1239,29 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
 
   next.highFlareLoad = clamp(
     gasToHighFlareDirect + psvHighBoost + (anyHighCarryOver ? 0.65 : 0),
-    0.18,
-    1.95,
+    0.0,
+    2.1,
   );
   next.lowFlareLoad = clamp(
     scrubberExcessToLowFlare * 0.75 +
       sep3.gasOutFlow * 0.65 +
-      effectivePumpGasOpen * 0.4 +
+      (next.pumpsRunning.a || next.pumpsRunning.b || next.pumpsRunning.c ? effectivePumpGasOpen * 0.4 : 0) +
       (sep3.psvOpen ? 0.6 : 0) +
       (sep3.carryOverActive ? 0.5 : 0),
-    0.18,
-    1.9,
+    0.0,
+    2.0,
   );
+
+  // Automatic Flare extinguishment when affected cascade starves gas flow to flare!
+  if (upstreamCascadeDry && sep3.emptyAlarmActive && next.lowFlareLoad < 0.28) {
+    next.lowFlareLoad = 0;
+    next.lowFlareLit = false;
+  } else if (next.lowFlareLoad < 0.04) {
+    next.lowFlareLit = false;
+  }
+  if (next.highFlareLoad < 0.04) {
+    next.highFlareLit = false;
+  }
 
   // Sump pit level (المعدة)
   const scrubberDrainAmt = getValveOpen('scrubber_drain_valve', next.scrubberDrainOpen ? 1 : 0);
@@ -1097,7 +1494,7 @@ export function getPipeFlowRate(
         const blk = Math.min(getV('sep_test_gas_train_bv1', 1), getV('sep_test_gas_train_bv2', 1));
         return blk > 0.04 && sTest.gasCvOpening > 0.03 ? clamp(sTest.gasCvOpening * blk * 1.4, 0.15, 1.5) : 0;
       }
-      return clamp(sTest.gasOutFlow, 0.15, 1.6);
+      return sTest.gasOutFlow > 0.03 ? clamp(sTest.gasOutFlow, 0.15, 1.6) : 0;
     }
   }
 
@@ -1151,14 +1548,19 @@ export function getPipeFlowRate(
   // Gas & Flare lines
   const pgBlk = Math.min(getV('pumps_gas_train_bv1', 1), getV('pumps_gas_train_bv2', 1));
   const pgByp = getV('pumps_gas_train_bypass', 0);
-  const pumpsGasMainActive = pgBlk > 0.04 && sim.pumpsGasCvOpening > 0.05;
-  const pumpsGasEffectiveOpen = sim.pumpsGasCvOpening * pgBlk + pgByp * 0.65;
-  const pumpsGasAnyActive = pumpsGasMainActive || pgByp > 0.04;
+  const scrubberGasSupply = clamp(
+    (sTest.gasOutFlow * 0.28 + s1.gasOutFlow * 0.45 + s2.gasOutFlow * 0.35) / 0.25,
+    0,
+    1,
+  );
+  const pumpsGasMainActive = scrubberGasSupply > 0.05 && pgBlk > 0.04 && sim.pumpsGasCvOpening > 0.05;
+  const pumpsGasEffectiveOpen = (sim.pumpsGasCvOpening * pgBlk + pgByp * 0.9) * scrubberGasSupply;
+  const pumpsGasAnyActive = scrubberGasSupply > 0.05 && (pumpsGasMainActive || pgByp > 0.04);
 
   if (fluidType === 'gas') {
     if (pipeId.includes('sep_1_gas_train_p_byp')) return getV('sep_1_gas_train_bypass', 0) * 0.95;
     if (pipeId.includes('sep_2_gas_train_p_byp')) return getV('sep_2_gas_train_bypass', 0) * 0.95;
-    if (pipeId.includes('pumps_gas_train_p_byp')) return pgByp * 0.95;
+    if (pipeId.includes('pumps_gas_train_p_byp')) return pgByp * scrubberGasSupply * 1.15;
     if (pipeId.includes('_byp')) return 0;
     if (pipeId.startsWith('sep_1_gas_train_p')) {
       const blk = Math.min(getV('sep_1_gas_train_bv1', 1), getV('sep_1_gas_train_bv2', 1));
@@ -1174,32 +1576,33 @@ export function getPipeFlowRate(
       pipeId === 'pumps_gas_train_p3' ||
       pipeId === 'pumps_gas_train_p4'
     ) {
-      return pumpsGasMainActive ? clamp(sim.pumpsGasCvOpening * pgBlk * 1.5, 0.2, 1.4) : 0;
+      return pumpsGasMainActive ? clamp(sim.pumpsGasCvOpening * pgBlk * scrubberGasSupply * 1.5, 0.2, 1.5) : 0;
     }
-    if (pipeId.includes('pump_a')) return sim.pumpsRunning.a && pumpsGasAnyActive ? 1.0 : 0;
-    if (pipeId.includes('pump_b')) return sim.pumpsRunning.b && pumpsGasAnyActive ? 1.0 : 0;
-    if (pipeId.includes('pump_c')) return sim.pumpsRunning.c && pumpsGasAnyActive ? 1.0 : 0;
+    if (pipeId.includes('pump_a')) return pumpsGasAnyActive ? clamp(pumpsGasEffectiveOpen * 1.5, 0.2, 1.6) : 0;
+    if (pipeId.includes('pump_b')) return pumpsGasAnyActive ? clamp(pumpsGasEffectiveOpen * 1.5, 0.2, 1.6) : 0;
+    if (pipeId.includes('pump_c')) return pumpsGasAnyActive ? clamp(pumpsGasEffectiveOpen * 1.5, 0.2, 1.6) : 0;
     if (pipeId.includes('pumps_gas') || pipeId.includes('scrubber_to_pumps')) {
-      return pumpsGasAnyActive ? clamp(pumpsGasEffectiveOpen * 1.4, 0.2, 1.4) : 0;
+      return pumpsGasAnyActive ? clamp(pumpsGasEffectiveOpen * 1.45, 0.2, 1.6) : 0;
     }
-    if (pipeId.includes('sep_1')) return clamp(s1.gasOutFlow, 0.2, 1.6);
-    if (pipeId.includes('sep_2')) return clamp(s2.gasOutFlow, 0.2, 1.6);
-    if (pipeId.includes('sep3')) return clamp(s3.gasOutFlow, 0.2, 1.5);
+    if (pipeId.includes('sep_1')) return s1.gasOutFlow > 0.03 ? clamp(s1.gasOutFlow, 0.2, 1.6) : 0;
+    if (pipeId.includes('sep_2')) return s2.gasOutFlow > 0.03 ? clamp(s2.gasOutFlow, 0.2, 1.6) : 0;
+    if (pipeId.includes('sep3')) return s3.gasOutFlow > 0.03 ? clamp(s3.gasOutFlow, 0.2, 1.5) : 0;
     if (pipeId === 'pipe_gas_hdr_to_scrubber' || pipeId === 'pipe_gas_hdr_to_high_flare') {
-      return clamp((sTest.gasOutFlow + s1.gasOutFlow + s2.gasOutFlow) * 0.45, 0.25, 1.6);
+      const totalG = sTest.gasOutFlow + s1.gasOutFlow + s2.gasOutFlow;
+      return totalG > 0.05 ? clamp(totalG * 0.45, 0.25, 1.6) : 0;
     }
     return 0.95;
   }
 
   if (fluidType === 'flare') {
     if (pipeId.includes('high_flare')) {
-      return clamp(sim.highFlareLoad, 0.2, 1.9);
+      return sim.highFlareLoad > 0.03 ? clamp(sim.highFlareLoad, 0.15, 1.9) : 0;
     }
-    if (pipeId.includes('pump_a')) return sim.pumpsRunning.a && pumpsGasAnyActive ? 0.9 : 0;
-    if (pipeId.includes('pump_b')) return sim.pumpsRunning.b && pumpsGasAnyActive ? 0.9 : 0;
-    if (pipeId.includes('pump_c')) return sim.pumpsRunning.c && pumpsGasAnyActive ? 0.9 : 0;
+    if (pipeId.includes('pump_a')) return pumpsGasAnyActive ? clamp(pumpsGasEffectiveOpen * 1.4, 0.15, 1.5) : 0;
+    if (pipeId.includes('pump_b')) return pumpsGasAnyActive ? clamp(pumpsGasEffectiveOpen * 1.4, 0.15, 1.5) : 0;
+    if (pipeId.includes('pump_c')) return pumpsGasAnyActive ? clamp(pumpsGasEffectiveOpen * 1.4, 0.15, 1.5) : 0;
     if (pipeId.includes('low_flare') || pipeId.includes('scrubber_top') || pipeId.includes('pumps_exhaust')) {
-      return clamp(sim.lowFlareLoad, 0.2, 1.8);
+      return sim.lowFlareLoad > 0.03 ? clamp(sim.lowFlareLoad, 0.15, 1.8) : 0;
     }
     return 0.8;
   }

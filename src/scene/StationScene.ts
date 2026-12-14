@@ -6,7 +6,10 @@ import { buildCompleteStation, FlareSystemHandle } from './stationLayout';
 import { DynamicStationHandles, StationFlowVisualizer } from './flowVisualizer';
 import { StationAudioEngine } from '../audio/stationAudio';
 import {
+  clearSavedSimulationState,
   createInitialSimulationState,
+  loadSimulationState,
+  saveSimulationState,
   stepSimulation,
 } from '../simulation/stationSimulation';
 import {
@@ -79,8 +82,8 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'electrical_air',
     labelAr: 'الكهرباء والهواء',
-    position: [-34, 12, 24],
-    target: [-49, 1.6, 5],
+    position: [-30, 11, 24],
+    target: [-48.5, 1.5, 11],
   },
 ];
 
@@ -109,6 +112,10 @@ const _spherical = new THREE.Spherical();
 const _forward = new THREE.Vector3();
 const _right = new THREE.Vector3();
 const _highlightTint = new THREE.Color(0x22d3ee);
+const _projVec = new THREE.Vector3();
+const _anchorBox = new THREE.Box3();
+const _anchorCenter = new THREE.Vector3();
+const _anchorSize = new THREE.Vector3();
 
 export class StationSceneEngine {
   private renderer: THREE.WebGLRenderer;
@@ -118,8 +125,9 @@ export class StationSceneEngine {
   private materials: StationMaterials;
   private flareHandle: FlareSystemHandle;
   private flowVisualizer: StationFlowVisualizer;
-  private simState: SimulationState = createInitialSimulationState();
+  private simState: SimulationState = loadSimulationState();
   private lastUiSyncTime = 0;
+  private lastSaveTime = 0;
   private tags: EquipmentTag[] = [];
   private stationRoot: THREE.Group;
   private isSoftwareGl: boolean;
@@ -143,7 +151,10 @@ export class StationSceneEngine {
 
   private raycaster = new THREE.Raycaster();
   private pointerNDC = new THREE.Vector2();
+  private pickableMeshes: THREE.Object3D[] = [];
   private pointerDownInfo: { x: number; y: number; time: number } | null = null;
+  private isControlsDragging = false;
+  private touchDragActive = false;
   private lastTapTime = 0;
   private lastTapPos = { x: 0, y: 0 };
   private lastHoverCheck = 0;
@@ -165,6 +176,10 @@ export class StationSceneEngine {
   private highlightedMeshes: { mesh: THREE.Mesh; origMat: THREE.Material | THREE.Material[] }[] = [];
   private selectedEquipmentId: string | null = null;
   private selectedPipeId: string | null = null;
+  private selectedAnchorWorld: THREE.Vector3 | null = null;
+  private calibrationAnchorWorld: THREE.Vector3 | null = null;
+  private mainOverlayEl: HTMLElement | null = null;
+  private calOverlayEl: HTMLElement | null = null;
   private separatorHandles: DynamicStationHandles['separators'];
   private transparentSeparators: Record<SeparatorId, boolean> = {
     sep_test: false,
@@ -189,6 +204,10 @@ export class StationSceneEngine {
       return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
     })();
 
+    const isTouchDevice =
+      typeof window !== 'undefined' &&
+      Boolean(window.matchMedia?.('(pointer: coarse)').matches || 'ontouchstart' in window);
+
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl,
       powerPreference: 'high-performance',
@@ -197,7 +216,7 @@ export class StationSceneEngine {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5),
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, isTouchDevice ? 1.25 : 1.5),
     );
     this.renderer.setSize(container.clientWidth, container.clientHeight);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
@@ -206,6 +225,7 @@ export class StationSceneEngine {
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.style.touchAction = 'none';
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
@@ -227,10 +247,10 @@ export class StationSceneEngine {
     this.controls.target.set(...initial.target);
     this.controls.enabled = false;
     this.controls.enableDamping = !this.isSoftwareGl;
-    this.controls.dampingFactor = 0.12;
-    this.controls.rotateSpeed = 1.15;
-    this.controls.panSpeed = 1.25;
-    this.controls.zoomSpeed = 1.25;
+    this.controls.dampingFactor = 0.18;
+    this.controls.rotateSpeed = 1.25;
+    this.controls.panSpeed = 1.3;
+    this.controls.zoomSpeed = 1.3;
     this.controls.maxPolarAngle = Math.PI / 2 - 0.025;
     this.controls.minPolarAngle = 0.08;
     this.controls.minDistance = 3.2;
@@ -242,8 +262,12 @@ export class StationSceneEngine {
     };
 
     this.controls.addEventListener('start', () => {
+      this.isControlsDragging = true;
       this.transitionPos = null;
       this.transitionTarget = null;
+    });
+    this.controls.addEventListener('end', () => {
+      this.isControlsDragging = false;
     });
 
     this.hemiLight = new THREE.HemisphereLight(0xdbeafe, 0xc29b68, 0.72);
@@ -287,6 +311,15 @@ export class StationSceneEngine {
     this.nightLights = built.nightLights;
     this.separatorHandles = built.dynamicHandles.separators;
     this.verificationReport = built.verificationReport;
+
+    this.pickableMeshes = [];
+    this.stationRoot.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        if (this.resolveEquipmentId(obj) || this.resolvePipeInfo(obj)) {
+          this.pickableMeshes.push(obj);
+        }
+      }
+    });
 
     this.flowVisualizer = new StationFlowVisualizer(
       this.stationRoot,
@@ -477,6 +510,10 @@ export class StationSceneEngine {
       manual_carry_sep_1: { ar: 'تنبيه: هروب نفط S1 للغاز', en: 'S1 CARRY OVER ALERT' },
       manual_carry_sep_2: { ar: 'تنبيه: هروب نفط S2 للغاز', en: 'S2 CARRY OVER ALERT' },
       manual_carry_sep_3: { ar: 'تنبيه: هروب نفط S3 للغاز', en: 'S3 CARRY OVER ALERT' },
+      empty_sep_test: { ar: 'إنذار: فراغ عازلة Test', en: 'TEST SEPARATOR EMPTY' },
+      empty_sep_1: { ar: 'إنذار: فراغ العازلة S1', en: 'S1 SEPARATOR EMPTY' },
+      empty_sep_2: { ar: 'إنذار: فراغ العازلة S2', en: 'S2 SEPARATOR EMPTY' },
+      empty_sep_3: { ar: 'إنذار: توقف المضخات وانخفاض S3', en: 'S3 LOW LEVEL · PUMPS TRIPPED' },
     };
     const meta = titles[alertKey] ?? titles.carry_over;
 
@@ -497,12 +534,19 @@ export class StationSceneEngine {
     const carrySep = (['sep_test', 'sep_1', 'sep_2', 'sep_3'] as SeparatorId[]).find(
       (sid) => this.simState.separators[sid].carryOverActive,
     );
+    const emptySep = (['sep_test', 'sep_1', 'sep_2', 'sep_3'] as SeparatorId[]).find(
+      (sid) => this.simState.separators[sid].emptyAlarmActive,
+    );
 
     let alertKey = 'none';
     if (active !== 'none' && !this.simState.faultResolvedReport) {
       alertKey = active;
     } else if (carrySep) {
       alertKey = `manual_carry_${carrySep}`;
+    } else if (emptySep) {
+      alertKey = `empty_${emptySep}`;
+    } else if (this.simState.pumpsTrippedByLowLevel) {
+      alertKey = 'empty_sep_3';
     }
 
     if (alertKey === 'none') {
@@ -518,13 +562,17 @@ export class StationSceneEngine {
 
     this.faultBeaconGroup.visible = true;
     const bob = Math.sin(elapsed * 4.5) * 0.22;
-    if (alertKey === 'carry_over' || alertKey === 'manual_carry_sep_1') {
+    if (alertKey === 'carry_over' || alertKey === 'manual_carry_sep_1' || alertKey === 'empty_sep_1') {
       this.faultBeaconGroup.position.set(-12, 4.5 + bob, -0.4);
-    } else if (alertKey === 'manual_carry_sep_test') {
+    } else if (alertKey === 'manual_carry_sep_test' || alertKey === 'empty_sep_test') {
       this.faultBeaconGroup.position.set(-24, 4.4 + bob, -0.4);
-    } else if (alertKey === 'manual_carry_sep_2') {
+    } else if (alertKey === 'manual_carry_sep_2' || alertKey === 'empty_sep_2') {
       this.faultBeaconGroup.position.set(0, 4.5 + bob, -0.4);
-    } else if (alertKey === 'manual_carry_sep_3' || alertKey === 'pump_export_block') {
+    } else if (
+      alertKey === 'manual_carry_sep_3' ||
+      alertKey === 'empty_sep_3' ||
+      alertKey === 'pump_export_block'
+    ) {
       this.faultBeaconGroup.position.set(12, 8.9 + bob, -0.4);
     } else if (alertKey === 'gas_blow_by') {
       this.faultBeaconGroup.position.set(-6.2, 2.7 + bob, 2.2);
@@ -647,7 +695,53 @@ export class StationSceneEngine {
     return null;
   }
 
-  private raycastAtClientPoint(clientX: number, clientY: number): {
+  private isBackgroundVesselOrPad(eqId: string | null): boolean {
+    return (
+      eqId === 'manifold' ||
+      eqId === 'sep_test' ||
+      eqId === 'sep_1' ||
+      eqId === 'sep_2' ||
+      eqId === 'sep_3' ||
+      eqId === 'scrubber' ||
+      eqId === 'air_tank'
+    );
+  }
+
+  private pickBestFromHits(hits: THREE.Intersection[]): {
+    hit: THREE.Intersection | null;
+    equipmentId: string | null;
+    pipeInfo: PipeSelectionInfo | null;
+  } {
+    let manifoldFallback: THREE.Intersection | null = null;
+    let firstPipeHit: { hit: THREE.Intersection; pipeInfo: PipeSelectionInfo } | null = null;
+
+    for (const hit of hits) {
+      const eqId = this.resolveEquipmentId(hit.object);
+      if (eqId && eqId !== 'manifold') {
+        if (firstPipeHit && hit.distance - firstPipeHit.hit.distance > 0.55) {
+          return { hit: firstPipeHit.hit, equipmentId: null, pipeInfo: firstPipeHit.pipeInfo };
+        }
+        return { hit, equipmentId: eqId, pipeInfo: null };
+      }
+      const pipeInfo = this.resolvePipeInfo(hit.object);
+      if (pipeInfo && !firstPipeHit) {
+        firstPipeHit = { hit, pipeInfo };
+      }
+      if (eqId === 'manifold' && !manifoldFallback) {
+        manifoldFallback = hit;
+      }
+    }
+
+    if (firstPipeHit) {
+      return { hit: firstPipeHit.hit, equipmentId: null, pipeInfo: firstPipeHit.pipeInfo };
+    }
+    if (manifoldFallback) {
+      return { hit: manifoldFallback, equipmentId: 'manifold', pipeInfo: null };
+    }
+    return { hit: hits.length > 0 ? hits[0] : null, equipmentId: null, pipeInfo: null };
+  }
+
+  private castAtScreenPoint(clientX: number, clientY: number): {
     hit: THREE.Intersection | null;
     equipmentId: string | null;
     pipeInfo: PipeSelectionInfo | null;
@@ -656,31 +750,51 @@ export class StationSceneEngine {
     this.pointerNDC.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     this.pointerNDC.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     this.raycaster.setFromCamera(this.pointerNDC, this.camera);
-    const hits = this.raycaster.intersectObjects(this.stationRoot.children, true);
+    const hits = this.raycaster.intersectObjects(this.pickableMeshes, false);
+    return this.pickBestFromHits(hits);
+  }
 
-    let manifoldFallback: THREE.Intersection | null = null;
-    for (const hit of hits) {
-      const eqId = this.resolveEquipmentId(hit.object);
-      if (eqId && eqId !== 'manifold') {
-        return { hit, equipmentId: eqId, pipeInfo: null };
+  private raycastAtClientPoint(
+    clientX: number,
+    clientY: number,
+    haloPx = 0,
+  ): {
+    hit: THREE.Intersection | null;
+    equipmentId: string | null;
+    pipeInfo: PipeSelectionInfo | null;
+  } {
+    const center = this.castAtScreenPoint(clientX, clientY);
+    if (haloPx <= 0) return center;
+
+    const centerIsSpecificPart =
+      (center.equipmentId && !this.isBackgroundVesselOrPad(center.equipmentId)) ||
+      Boolean(center.pipeInfo);
+    if (centerIsSpecificPart) return center;
+
+    // Probe a tight cross-halo so narrow valves/gauges/pipes don't fail by a few pixels on touch
+    const offsets: [number, number][] = [
+      [haloPx, 0],
+      [-haloPx, 0],
+      [0, haloPx],
+      [0, -haloPx],
+    ];
+    for (const [dx, dy] of offsets) {
+      const probe = this.castAtScreenPoint(clientX + dx, clientY + dy);
+      if (probe.equipmentId && !this.isBackgroundVesselOrPad(probe.equipmentId)) {
+        return probe;
       }
-      const pipeInfo = this.resolvePipeInfo(hit.object);
-      if (pipeInfo) {
-        return { hit, equipmentId: null, pipeInfo };
-      }
-      if (eqId === 'manifold' && !manifoldFallback) {
-        manifoldFallback = hit;
+      if (!center.equipmentId && !center.pipeInfo && (probe.equipmentId || probe.pipeInfo)) {
+        return probe;
       }
     }
-    if (manifoldFallback) {
-      return { hit: manifoldFallback, equipmentId: 'manifold', pipeInfo: null };
-    }
-    return { hit: hits.length > 0 ? hits[0] : null, equipmentId: null, pipeInfo: null };
+
+    return center;
   }
 
   private onPointerDown = (e: PointerEvent): void => {
     this.audio.unlock();
     if (!e.isPrimary) return;
+    this.touchDragActive = false;
     this.pointerDownInfo = { x: e.clientX, y: e.clientY, time: performance.now() };
   };
 
@@ -694,10 +808,14 @@ export class StationSceneEngine {
     const dt = performance.now() - this.pointerDownInfo.time;
     this.pointerDownInfo = null;
 
-    if (dist > 12 || dt > 480) return;
+    const isTouch = e.pointerType === 'touch' || e.pointerType === 'pen';
+    if (dist > (isTouch ? 24 : 12) || dt > (isTouch ? 700 : 480)) {
+      this.touchDragActive = true;
+      return;
+    }
     if (!this.selectionEnabled) return;
 
-    const picked = this.raycastAtClientPoint(e.clientX, e.clientY);
+    const picked = this.raycastAtClientPoint(e.clientX, e.clientY, isTouch ? 10 : 5);
     if (picked.equipmentId) {
       if (picked.equipmentId === this.selectedEquipmentId) {
         this.audio.playClickSound(picked.equipmentId);
@@ -707,7 +825,7 @@ export class StationSceneEngine {
         return;
       }
       this.audio.playClickSound(picked.equipmentId);
-      this.highlightEquipment(picked.equipmentId);
+      this.highlightEquipment(picked.equipmentId, picked.hit?.point);
       this.callbacks.onSelectPipe?.(null);
       this.callbacks.onSelectEquipment?.(picked.equipmentId);
     } else if (picked.pipeInfo) {
@@ -719,20 +837,24 @@ export class StationSceneEngine {
         return;
       }
       this.audio.playClickSound(picked.pipeInfo.id);
-      this.highlightPipe(picked.pipeInfo.id);
+      this.highlightPipe(picked.pipeInfo.id, picked.hit?.point);
       this.callbacks.onSelectEquipment?.(null);
       this.callbacks.onSelectPipe?.(picked.pipeInfo);
+    } else if (this.selectedEquipmentId || this.selectedPipeId) {
+      this.highlightEquipment(null);
+      this.callbacks.onSelectPipe?.(null);
+      this.callbacks.onSelectEquipment?.(null);
     }
   };
 
   private onPointerMove = (e: PointerEvent): void => {
-    if (e.pointerType !== 'mouse' || e.buttons !== 0) return;
+    if (e.pointerType !== 'mouse' || e.buttons !== 0 || this.isControlsDragging) return;
     if (!this.selectionEnabled) {
       this.renderer.domElement.style.cursor = 'grab';
       return;
     }
     const now = performance.now();
-    if (now - this.lastHoverCheck < 140) return;
+    if (now - this.lastHoverCheck < 200) return;
     this.lastHoverCheck = now;
 
     const picked = this.raycastAtClientPoint(e.clientX, e.clientY);
@@ -745,12 +867,15 @@ export class StationSceneEngine {
   };
 
   private onTouchEnd = (e: TouchEvent): void => {
-    if (e.changedTouches.length !== 1) return;
+    if (e.touches.length > 0 || e.changedTouches.length !== 1 || this.touchDragActive || this.isControlsDragging) {
+      this.lastTapTime = 0;
+      return;
+    }
     const t = e.changedTouches[0];
     const now = performance.now();
     const dt = now - this.lastTapTime;
     const dist = Math.hypot(t.clientX - this.lastTapPos.x, t.clientY - this.lastTapPos.y);
-    if (dt < 320 && dist < 28) {
+    if (dt < 320 && dist < 24) {
       this.zoomToScreenPoint(t.clientX, t.clientY);
       this.lastTapTime = 0;
     } else {
@@ -771,7 +896,9 @@ export class StationSceneEngine {
   private onAppPause = (): void => {
     this.appBackgrounded = true;
     this.activeAction = null;
+    this.isControlsDragging = false;
     this.audio.setAppPaused(true);
+    saveSimulationState(this.simState);
   };
 
   private onAppResume = (): void => {
@@ -846,26 +973,162 @@ export class StationSceneEngine {
     });
   }
 
-  public highlightEquipment(equipmentId: string | null): void {
+  public bindFloatingOverlayRefs(
+    mainEl: HTMLElement | null,
+    calEl: HTMLElement | null,
+  ): void {
+    this.mainOverlayEl = mainEl;
+    this.calOverlayEl = calEl;
+    this.updateFloatingOverlays();
+  }
+
+  public setCalibrationAnchorId(equipmentId: string | null): void {
+    this.calibrationAnchorWorld = equipmentId
+      ? this.computeEquipmentAnchorWorld(equipmentId)
+      : null;
+    this.updateFloatingOverlays();
+  }
+
+  private computeEquipmentAnchorWorld(
+    equipmentId: string,
+    hitPoint?: THREE.Vector3,
+  ): THREE.Vector3 | null {
+    _anchorBox.makeEmpty();
+    this.stationRoot.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh && obj.userData?.equipmentId === equipmentId) {
+        _anchorBox.expandByObject(obj);
+      }
+    });
+    if (!_anchorBox.isEmpty()) {
+      _anchorBox.getCenter(_anchorCenter);
+      _anchorBox.getSize(_anchorSize);
+      if (hitPoint && _anchorSize.length() > 7.0) {
+        return new THREE.Vector3(hitPoint.x, hitPoint.y + 0.35, hitPoint.z);
+      }
+      const topY =
+        _anchorSize.y > 6.5
+          ? _anchorCenter.y + Math.min(3.5, _anchorSize.y * 0.25)
+          : _anchorBox.max.y + Math.min(0.45, Math.max(0.16, _anchorSize.y * 0.14));
+      return new THREE.Vector3(_anchorCenter.x, topY, _anchorCenter.z);
+    }
+    if (hitPoint) {
+      return new THREE.Vector3(hitPoint.x, hitPoint.y + 0.3, hitPoint.z);
+    }
+    const matchedTag = this.tags.find((t) => t.id === equipmentId);
+    return matchedTag ? matchedTag.focusTarget.clone() : null;
+  }
+
+  private computePipeAnchorWorld(
+    pipeId: string,
+    hitPoint?: THREE.Vector3,
+  ): THREE.Vector3 | null {
+    if (hitPoint) {
+      return new THREE.Vector3(hitPoint.x, hitPoint.y + 0.25, hitPoint.z);
+    }
+    _anchorBox.makeEmpty();
+    this.stationRoot.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh && obj.userData?.pipeId === pipeId) {
+        _anchorBox.expandByObject(obj);
+      }
+    });
+    if (!_anchorBox.isEmpty()) {
+      _anchorBox.getCenter(_anchorCenter);
+      return new THREE.Vector3(_anchorCenter.x, _anchorBox.max.y + 0.25, _anchorCenter.z);
+    }
+    return null;
+  }
+
+  private positionOverlayElement(
+    el: HTMLElement | null,
+    worldPos: THREE.Vector3 | null,
+  ): void {
+    if (!el) return;
+    if (!worldPos || !this.stationEntered) {
+      el.style.visibility = 'hidden';
+      return;
+    }
+
+    const vw = this.container.clientWidth || window.innerWidth;
+    const vh = this.container.clientHeight || window.innerHeight;
+    _projVec.copy(worldPos).project(this.camera);
+
+    const behind = _projVec.z > 1;
+    const ndcX = behind ? -_projVec.x : _projVec.x;
+    const ndcY = behind ? -_projVec.y : _projVec.y;
+    const sxRaw = (ndcX * 0.5 + 0.5) * vw;
+    const syRaw = (-ndcY * 0.5 + 0.5) * vh;
+
+    const sx = Math.max(18, Math.min(vw - 18, sxRaw));
+    const sy = Math.max(66, Math.min(vh - 70, syRaw));
+
+    const w = el.offsetWidth || 250;
+    const h = el.offsetHeight || 110;
+
+    const left = Math.max(10, Math.min(vw - w - 10, sx - w * 0.5));
+    let top = sy - h - 14;
+    let placedBelow = false;
+    if (top < 60) {
+      top = sy + 16;
+      placedBelow = true;
+    }
+    top = Math.max(60, Math.min(vh - h - 18, top));
+
+    el.style.transform = `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)`;
+    el.style.visibility = 'visible';
+
+    const arrow = el.querySelector<HTMLElement>('[data-anchor-arrow]');
+    if (arrow) {
+      const arrowLeft = Math.max(18, Math.min(w - 18, sx - left));
+      arrow.style.left = `${Math.round(arrowLeft)}px`;
+      if (placedBelow) {
+        arrow.style.top = '-7px';
+        arrow.style.bottom = 'auto';
+        arrow.style.transform = 'translateX(-50%) rotate(225deg)';
+      } else {
+        arrow.style.bottom = '-7px';
+        arrow.style.top = 'auto';
+        arrow.style.transform = 'translateX(-50%) rotate(45deg)';
+      }
+    }
+  }
+
+  private updateFloatingOverlays(): void {
+    this.positionOverlayElement(this.mainOverlayEl, this.selectedAnchorWorld);
+    this.positionOverlayElement(this.calOverlayEl, this.calibrationAnchorWorld);
+  }
+
+  public highlightEquipment(equipmentId: string | null, hitPoint?: THREE.Vector3): void {
     this.clearHighlights();
-    if (!equipmentId) return;
+    if (!equipmentId) {
+      this.selectedAnchorWorld = null;
+      this.updateFloatingOverlays();
+      return;
+    }
     this.selectedEquipmentId = equipmentId;
     this.applyMeshHighlight(
       (obj) => obj.userData?.equipmentId === equipmentId && !obj.userData?.skipHighlight,
       0x06b6d4,
       0.78,
     );
+    this.selectedAnchorWorld = this.computeEquipmentAnchorWorld(equipmentId, hitPoint);
+    this.updateFloatingOverlays();
   }
 
-  public highlightPipe(pipeId: string | null): void {
+  public highlightPipe(pipeId: string | null, hitPoint?: THREE.Vector3): void {
     this.clearHighlights();
-    if (!pipeId) return;
+    if (!pipeId) {
+      this.selectedAnchorWorld = null;
+      this.updateFloatingOverlays();
+      return;
+    }
     this.selectedPipeId = pipeId;
     this.applyMeshHighlight(
       (obj) => obj.userData?.pipeId === pipeId && !obj.userData?.skipHighlight,
       0x0891b2,
       0.86,
     );
+    this.selectedAnchorWorld = this.computePipeAnchorWorld(pipeId, hitPoint);
+    this.updateFloatingOverlays();
   }
 
   public zoomToEquipment(equipmentId: string): void {
@@ -908,6 +1171,43 @@ export class StationSceneEngine {
     this.transitionPos = newPos;
   }
 
+  public focusCalibrationTarget(equipmentId: string): void {
+    const box = new THREE.Box3();
+    let found = false;
+    this.stationRoot.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh && obj.userData?.equipmentId === equipmentId) {
+        box.expandByObject(obj);
+        found = true;
+      }
+    });
+
+    let target: THREE.Vector3 | null = null;
+    let dist = 3.8;
+    if (found) {
+      target = new THREE.Vector3();
+      box.getCenter(target);
+      const size = new THREE.Vector3();
+      box.getSize(size);
+      dist = THREE.MathUtils.clamp(size.length() * 2.35, 3.2, 5.8);
+    } else {
+      const matchedTag = this.tags.find((t) => t.id === equipmentId);
+      if (matchedTag) {
+        target = matchedTag.focusTarget.clone();
+        dist = Math.min(5.2, matchedTag.focusDistance);
+      }
+    }
+
+    if (!target) return;
+
+    this.highlightEquipment(equipmentId);
+    // Clean front-right inspection angle so float chamber valves & controller dials face camera clearly
+    const frontDir = new THREE.Vector3(1.6, 0.7, 3.6).normalize();
+    const newPos = target.clone().addScaledVector(frontDir, dist);
+    newPos.y = Math.max(1.0, newPos.y);
+    this.transitionTarget = target;
+    this.transitionPos = newPos;
+  }
+
   private zoomToScreenPoint(clientX: number, clientY: number): void {
     const picked = this.raycastAtClientPoint(clientX, clientY);
     if (!picked.hit) return;
@@ -919,12 +1219,12 @@ export class StationSceneEngine {
     if (this.selectionEnabled) {
       if (picked.equipmentId) {
         this.audio.playClickSound(picked.equipmentId);
-        this.highlightEquipment(picked.equipmentId);
+        this.highlightEquipment(picked.equipmentId, picked.hit?.point);
         this.callbacks.onSelectPipe?.(null);
         this.callbacks.onSelectEquipment?.(picked.equipmentId);
       } else if (picked.pipeInfo) {
         this.audio.playClickSound(picked.pipeInfo.id);
-        this.highlightPipe(picked.pipeInfo.id);
+        this.highlightPipe(picked.pipeInfo.id, picked.hit?.point);
         this.callbacks.onSelectEquipment?.(null);
         this.callbacks.onSelectPipe?.(picked.pipeInfo);
       }
@@ -1053,11 +1353,17 @@ export class StationSceneEngine {
     this.simState = updater(this.simState);
     this.flareHandle.setIgnited(this.simState.highFlareLit, this.simState.lowFlareLit);
     this.flowVisualizer.update(this.simState, this.clock.elapsedTime, 0);
+    saveSimulationState(this.simState);
     this.callbacks.onSimulationTick?.(this.simState);
   }
 
   public resetSimulation(): void {
+    clearSavedSimulationState();
     this.simState = createInitialSimulationState();
+    (['sep_test', 'sep_1', 'sep_2', 'sep_3'] as SeparatorId[]).forEach((sid) => {
+      this.setSeparatorTransparent(sid, false);
+    });
+    this.highlightEquipment(null);
     this.flareHandle.setIgnited(this.simState.highFlareLit, this.simState.lowFlareLit);
     this.flowVisualizer.update(this.simState, this.clock.elapsedTime, 0);
     this.callbacks.onSimulationTick?.(this.simState);
@@ -1181,8 +1487,26 @@ export class StationSceneEngine {
       }
 
       this.simState = stepSimulation(this.simState, delta);
+
+      if (this.stationEntered && this.simState.running) {
+        const atoCvs = ['test_oil_train_cv', 'sep1_oil_train_cv', 'sep2_oil_train_cv', 'pumps_gas_cv'] as const;
+        const atcCvs = ['sep_test_gas_train_cv', 'sep_1_gas_train_cv', 'sep_2_gas_train_cv'] as const;
+        let maxVentSpeed = 0;
+        for (const id of atoCvs) {
+          const m = this.simState.cvMotion[id] ?? 0;
+          if (m < -0.015) maxVentSpeed = Math.max(maxVentSpeed, Math.abs(m));
+        }
+        for (const id of atcCvs) {
+          const m = this.simState.cvMotion[id] ?? 0;
+          if (m > 0.015) maxVentSpeed = Math.max(maxVentSpeed, m);
+        }
+        if (maxVentSpeed > 0.015 && this.camera.position.distanceTo(this.controls.target) < 85) {
+          this.audio.playCvVentSound(Math.min(1, maxVentSpeed * 3.2));
+        }
+      }
+
       this.flareHandle.setIgnited(this.simState.highFlareLit, this.simState.lowFlareLit);
-      this.flowVisualizer.update(this.simState, elapsed, delta);
+      this.flowVisualizer.update(this.simState, elapsed, delta, this.isControlsDragging);
       const highCarryOver =
         this.simState.separators.sep_test.carryOverActive ||
         this.simState.separators.sep_1.carryOverActive ||
@@ -1205,12 +1529,19 @@ export class StationSceneEngine {
         elapsed,
       );
 
-      if (this.stationEntered && elapsed - this.lastUiSyncTime >= 0.25) {
-        this.lastUiSyncTime = elapsed;
-        this.callbacks.onSimulationTick?.(this.simState);
+      if (!this.isControlsDragging) {
+        if (this.stationEntered && elapsed - this.lastUiSyncTime >= 0.45) {
+          this.lastUiSyncTime = elapsed;
+          this.callbacks.onSimulationTick?.(this.simState);
+        }
+        if (this.stationEntered && elapsed - this.lastSaveTime >= 6.0) {
+          this.lastSaveTime = elapsed;
+          saveSimulationState(this.simState);
+        }
       }
 
       this.renderer.render(this.scene, this.camera);
+      this.updateFloatingOverlays();
 
       if (this.isSoftwareGl) {
         this.afterDraw(tick);

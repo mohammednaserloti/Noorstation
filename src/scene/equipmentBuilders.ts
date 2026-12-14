@@ -9,6 +9,22 @@ import {
 import { PipingGraphBuilder } from './nozzleRegistry';
 import { EquipmentTag } from './types';
 
+const HIT_PROXY_MATERIAL = new THREE.MeshBasicMaterial({ visible: false });
+
+function createHitProxyBox(
+  w: number,
+  h: number,
+  d: number,
+  x = 0,
+  y = 0,
+  z = 0,
+): THREE.Mesh {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), HIT_PROXY_MATERIAL);
+  m.position.set(x, y, z);
+  m.userData.skipHighlight = true;
+  return m;
+}
+
 export function tagInteractiveObject(root: THREE.Object3D, equipmentId: string): void {
   root.userData.equipmentId = equipmentId;
   root.traverse((child) => {
@@ -67,35 +83,68 @@ export function createCircularGauge(
   materials: StationMaterials,
   maxAniso: number,
   scale = 1,
+  liveGaugeKey?: string,
 ): THREE.Group {
   const g = new THREE.Group();
   const stem = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.022 * scale, 0.022 * scale, 0.16 * scale, 8),
+    new THREE.CylinderGeometry(0.024 * scale, 0.024 * scale, 0.16 * scale, 8),
     materials.brass,
   );
   stem.position.y = 0.08 * scale;
   g.add(stem);
 
   const caseMesh = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.14 * scale, 0.14 * scale, 0.06 * scale, 18),
+    new THREE.CylinderGeometry(0.155 * scale, 0.155 * scale, 0.065 * scale, 20),
     materials.flangeSteel,
   );
   caseMesh.rotation.x = Math.PI / 2;
-  caseMesh.position.y = 0.24 * scale;
+  caseMesh.position.y = 0.25 * scale;
   g.add(caseMesh);
 
-  const tex = createDialTexture(title, unit, minVal, maxVal, val, maxAniso);
+  const tex = createDialTexture(title, unit, minVal, maxVal, val, maxAniso, '#dc2626', !liveGaugeKey);
   const faceMat = new THREE.MeshStandardMaterial({
     map: tex,
     roughness: 0.35,
     metalness: 0.05,
   });
-  const face = new THREE.Mesh(new THREE.CircleGeometry(0.125 * scale, 18), faceMat);
-  face.position.set(0, 0.24 * scale, 0.032 * scale);
+  const face = new THREE.Mesh(new THREE.CircleGeometry(0.14 * scale, 20), faceMat);
+  face.position.set(0, 0.25 * scale, 0.035 * scale);
   g.add(face);
 
-  const lens = new THREE.Mesh(new THREE.CircleGeometry(0.126 * scale, 18), materials.glass);
-  lens.position.set(0, 0.24 * scale, 0.035 * scale);
+  if (liveGaugeKey) {
+    const needlePivot = new THREE.Group();
+    needlePivot.position.set(0, 0.25 * scale, 0.037 * scale);
+    const ratio = Math.max(0, Math.min(1, (val - minVal) / Math.max(0.0001, maxVal - minVal)));
+    needlePivot.rotation.z = -(0.75 * Math.PI + ratio * 1.5 * Math.PI);
+
+    const needleMat = new THREE.MeshBasicMaterial({ color: 0xdc2626 });
+    const needle = new THREE.Mesh(
+      new THREE.BoxGeometry(0.115 * scale, 0.014 * scale, 0.006 * scale),
+      needleMat,
+    );
+    needle.position.x = 0.042 * scale;
+    needle.userData.skipHighlight = true;
+    needlePivot.add(needle);
+
+    const cap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.014 * scale, 0.014 * scale, 0.01 * scale, 10),
+      materials.steelDark,
+    );
+    cap.rotation.x = Math.PI / 2;
+    cap.userData.skipHighlight = true;
+    needlePivot.add(cap);
+    g.add(needlePivot);
+
+    g.userData.liveGauge = {
+      key: liveGaugeKey,
+      needlePivot,
+      minVal,
+      maxVal,
+    };
+  }
+
+  const lens = new THREE.Mesh(new THREE.CircleGeometry(0.142 * scale, 20), materials.glass);
+  lens.position.set(0, 0.25 * scale, 0.041 * scale);
   g.add(lens);
 
   return g;
@@ -223,6 +272,7 @@ export function createSafetyValve(
     radius: 0.07,
   });
 
+  g.add(createHitProxyBox(0.56, 1.04, 0.56, 0, 0.48, 0));
   tagInteractiveObject(g, id);
   g.userData.psvDynamic = { cap, lever, baseCapY: 0.82, baseLeverY: 0.84 };
   return g;
@@ -341,6 +391,17 @@ export function createGateValve(
     requiredConnected,
   });
 
+  bodyGroup.add(
+    createHitProxyBox(
+      Math.max(0.54, halfLen * 2.0),
+      Math.max(0.74, wheelBaseY + 0.34),
+      Math.max(0.48, wheelR * 2.7),
+      0,
+      wheelBaseY * 0.46,
+      0,
+    ),
+  );
+
   tagInteractiveObject(g, id);
   g.userData.gateValveDynamic = {
     wheelGroup,
@@ -451,13 +512,23 @@ export function createControlValve(
   g2.position.set(0.05, yokeBaseY + yokeH * 0.55 + 0.02, 0.255);
   root.add(g2);
 
-  const tubeCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, yokeBaseY + yokeH * 0.65, 0.18),
-    new THREE.Vector3(0.14, domeY - 0.04, 0.18),
-    new THREE.Vector3(0.16, domeY + (actionType === 'ATC' ? 0.06 : -0.05), 0),
-  ]);
+  const tubeCurve =
+    actionType === 'ATC'
+      ? new THREE.CatmullRomCurve3([
+          // Gas Control Valve (ATC): copper air tube enters the TOP center of the circular diaphragm dome
+          new THREE.Vector3(0, yokeBaseY + yokeH * 0.65, 0.18),
+          new THREE.Vector3(0.22, domeY + 0.04, 0.12),
+          new THREE.Vector3(0.14, domeY + 0.14, 0),
+          new THREE.Vector3(0, domeY + 0.055, 0),
+        ])
+      : new THREE.CatmullRomCurve3([
+          // Oil Control Valve (ATO): copper air tube enters the BOTTOM of the circular diaphragm dome
+          new THREE.Vector3(0, yokeBaseY + yokeH * 0.65, 0.18),
+          new THREE.Vector3(0.17, domeY - 0.13, 0.11),
+          new THREE.Vector3(0.15, domeY - 0.055, 0),
+        ]);
   const tube = new THREE.Mesh(
-    new THREE.TubeGeometry(tubeCurve, 8, 0.012, 6, false),
+    new THREE.TubeGeometry(tubeCurve, 12, 0.012, 6, false),
     materials.copperTube,
   );
   root.add(tube);
@@ -489,6 +560,17 @@ export function createControlValve(
     direction: new THREE.Vector3(0, 0, 1).applyQuaternion(q),
     radius: 0.014,
   });
+
+  root.add(
+    createHitProxyBox(
+      Math.max(0.74, halfLen * 2.0),
+      domeY + 0.34,
+      0.78,
+      0,
+      (domeY + 0.14) * 0.42,
+      0.06,
+    ),
+  );
 
   tagInteractiveObject(g, id);
   g.userData.cvDynamic = {
@@ -556,10 +638,10 @@ export function createControllerStand(
   knob.position.set(caseW * 0.32, standHeight + caseH * 0.35, caseD * 0.5 + 0.03);
   g.add(knob);
 
-  const gSup = createCircularGauge('SUP', 'psi', 0, 30, 20, materials, maxAniso, 0.42);
+  const gSup = createCircularGauge('SUP', 'psi', 0, 30, 20, materials, maxAniso, 0.48, `${id}_sup`);
   gSup.position.set(-0.08, standHeight - 0.02, 0.06);
   g.add(gSup);
-  const gOut = createCircularGauge('OUT', 'psi', 0, 20, 9, materials, maxAniso, 0.42);
+  const gOut = createCircularGauge('OUT', 'psi', 0, 20, 9, materials, maxAniso, 0.48, `${id}_out`);
   gOut.position.set(0.08, standHeight - 0.02, 0.06);
   g.add(gOut);
 
@@ -588,6 +670,7 @@ export function createControllerStand(
     radius: 0.014,
   });
 
+  g.add(createHitProxyBox(0.62, standHeight + 0.72, 0.52, 0, (standHeight + 0.52) * 0.5, 0));
   tagInteractiveObject(g, id);
   return g;
 }
@@ -657,16 +740,35 @@ export function createPDMeter(
   headCase.rotation.x = Math.PI / 2;
   headGroup.add(headCase);
 
-  const dialTex = createPDMeterFaceTexture(totalM3, rateM3, maxAniso);
+  const dialTex = createPDMeterFaceTexture(totalM3, rateM3, maxAniso, false);
+  const faceMat = new THREE.MeshStandardMaterial({ map: dialTex, roughness: 0.35, metalness: 0.05 });
   const face = new THREE.Mesh(
     new THREE.CircleGeometry(0.255, 24),
-    new THREE.MeshStandardMaterial({ map: dialTex, roughness: 0.35, metalness: 0.05 }),
+    faceMat,
   );
   face.position.z = 0.072;
   headGroup.add(face);
 
+  const needlePivot = new THREE.Group();
+  needlePivot.position.set(0, 0, 0.075);
+  const pdNeedle = new THREE.Mesh(
+    new THREE.BoxGeometry(0.015, 0.21, 0.008),
+    new THREE.MeshBasicMaterial({ color: 0xdc2626 }),
+  );
+  pdNeedle.position.y = 0.08;
+  pdNeedle.userData.skipHighlight = true;
+  needlePivot.add(pdNeedle);
+  const pdCap = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.02, 0.02, 0.012, 12),
+    materials.steelDark,
+  );
+  pdCap.rotation.x = Math.PI / 2;
+  pdCap.userData.skipHighlight = true;
+  needlePivot.add(pdCap);
+  headGroup.add(needlePivot);
+
   const glassCover = new THREE.Mesh(new THREE.CircleGeometry(0.258, 24), materials.glass);
-  glassCover.position.z = 0.076;
+  glassCover.position.z = 0.079;
   headGroup.add(glassCover);
 
   graph.registerNozzle({
@@ -686,7 +788,29 @@ export function createPDMeter(
     radius: pipeRadius,
   });
 
+  root.add(
+    createHitProxyBox(
+      Math.max(0.8, halfLen * 2.0),
+      pipeRadius * 1.4 + 1.0,
+      0.76,
+      0,
+      (pipeRadius * 1.4 + 0.8) * 0.45,
+      0,
+    ),
+  );
+
   tagInteractiveObject(g, id);
+  if (id === 'test_pd_meter' || id === 'export_metering_pd') {
+    g.userData.pdMeterDynamic = {
+      id,
+      faceMat,
+      needlePivot,
+      maxAniso,
+      lastTotal: totalM3,
+      lastRate: rateM3,
+      lastUpdateElapsed: -1,
+    };
+  }
   return g;
 }
 
@@ -1014,40 +1138,11 @@ export function createHorizontalSeparator(
     const zB = centerPos.z - platD * 0.48;
     addRailSpan(xL, zF, xR, zF);
     addRailSpan(xL, zB, xR, zB);
-    addRailSpan(xL, zB, xL, zF);
-
-    // Industrial Steel Staircase on front-right edge (+X, shifted forward slightly to avoid Scrubber clearance)
-    const stairRun = 4.6;
-    const stairSteps = 16;
-    const stairZ = centerPos.z + platD * 0.25;
-    const stairGroup = new THREE.Group();
-    const treadGeo = new THREE.BoxGeometry(0.28, 0.05, 0.9);
-    for (let s = 0; s < stairSteps; s++) {
-      const t = (s + 0.5) / stairSteps;
-      const tread = new THREE.Mesh(treadGeo, materials.steelDark);
-      tread.position.set(xR + t * stairRun, towerH * (1 - t), stairZ);
-      stairGroup.add(tread);
-    }
-    const stringerLen = Math.hypot(stairRun, towerH);
-    const stringerAng = Math.atan2(towerH, stairRun);
-    for (const sz of [-0.46, 0.46]) {
-      const str = new THREE.Mesh(
-        new THREE.BoxGeometry(stringerLen, 0.16, 0.06),
-        materials.steelStruct,
-      );
-      str.position.set(xR + stairRun * 0.5, towerH * 0.5 - 0.06, stairZ + sz);
-      str.rotation.z = -stringerAng;
-      stairGroup.add(str);
-
-      const hRail = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.022, 0.022, stringerLen, 6),
-        materials.safetyYellow,
-      );
-      hRail.position.set(xR + stairRun * 0.5, towerH * 0.5 + 0.9, stairZ + sz);
-      hRail.rotation.z = Math.PI / 2 - stringerAng;
-      stairGroup.add(hRail);
-    }
-    g.add(stairGroup);
+    addRailSpan(xR, zB, xR, zF);
+    // West handrail (-X) with a 1.1m stair arrival opening centered at Z = 2.15 connecting from the elevated walkway
+    const stairZ = centerPos.z + 2.15;
+    addRailSpan(xL, zB, xL, stairZ - 0.55);
+    addRailSpan(xL, stairZ + 0.55, xL, zF);
   }
 
   // End-Head Manway (بوابة الفحص والصيانة) on +Z head (right side when viewed horizontally from the Electrical Building)
@@ -1137,9 +1232,10 @@ export function createHorizontalSeparator(
   liqCol.position.set(lgX, centerPos.y - lgH * 0.5 + (lgH * levelRatio) * 0.5, lgZ + 0.02);
   liqCol.userData.skipHighlight = true;
   lgGroup.add(liqCol);
+  lgGroup.add(createHitProxyBox(0.46, lgH + 0.52, 0.56, lgX - 0.08, centerPos.y - 0.06, lgZ));
   g.add(lgGroup);
 
-  // === DISPLACER / FLOAT CHAMBER (طوافة) RIGHT BESIDE GAUGE GLASS WITH TOP/BOTTOM ISO VALVES + DRAIN ===
+  // === DISPLACER / FLOAT CHAMBER (طوافة) WITH TOP/BOTTOM ISO VALVES + DRAIN + MOUNTED LEVEL CONTROLLER ===
   const floatGroup = new THREE.Group();
   const flX = centerPos.x + R + 0.34;
   const flZ = centerPos.z + 0.32;
@@ -1165,17 +1261,37 @@ export function createHorizontalSeparator(
   if (!isSoftwareGl) floatChamber.castShadow = true;
   floatGroup.add(floatChamber);
 
+  // Live liquid indicator window on front of Float Chamber so draining floatLevel -> 0 is clearly visible
+  const floatGlassH = flH * 0.84;
+  const floatBaseY = centerPos.y - floatGlassH * 0.5;
+  const floatWinGlass = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.028, 0.028, floatGlassH, 8),
+    materials.glass,
+  );
+  floatWinGlass.position.set(flX, centerPos.y, flZ + 0.115);
+  floatWinGlass.renderOrder = 5;
+  floatGroup.add(floatWinGlass);
+
+  const floatLiqCol = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.022, 0.022, floatGlassH, 8),
+    liqMat.clone(),
+  );
+  floatLiqCol.scale.y = levelRatio;
+  floatLiqCol.position.set(flX, floatBaseY + (floatGlassH * levelRatio) * 0.5, flZ + 0.115);
+  floatLiqCol.userData.skipHighlight = true;
+  floatGroup.add(floatLiqCol);
+
   const floatFlangeTop = createFlangeMesh(0.11, new THREE.Vector3(0, 1, 0), materials);
   floatFlangeTop.position.set(flX, centerPos.y + flH * 0.5, flZ);
   floatGroup.add(floatFlangeTop);
 
-  // Torque tube arm extending toward controller beside Gauge Glass
+  // Torque tube arm extending horizontally from upper part of Float Chamber to Level Controller
   const torqueArm = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.032, 0.032, 0.24, 8),
+    new THREE.CylinderGeometry(0.036, 0.036, 0.28, 8),
     materials.flangeSteel,
   );
   torqueArm.rotation.z = Math.PI / 2;
-  torqueArm.position.set(flX + 0.12, centerPos.y + flH * 0.34, flZ);
+  torqueArm.position.set(flX + 0.14, centerPos.y + flH * 0.36, flZ);
   floatGroup.add(torqueArm);
 
   // Float Bottom Drain + Manual Valve
@@ -1188,9 +1304,94 @@ export function createHorizontalSeparator(
   const flDrainVal = createSmallHandValve(materials, 'blue', 'z', 1.05);
   flDrainVal.position.set(flX, centerPos.y - flH * 0.5 - 0.2, flZ);
   floatGroup.add(flDrainVal);
+  floatGroup.add(createHitProxyBox(0.5, flH + 0.56, 0.56, flX - 0.06, centerPos.y - 0.06, flZ));
   g.add(floatGroup);
 
-  // Pressure Gauge (PI) & Temperature Gauge (TI)
+  // === LEVEL CONTROLLER MOUNTED DIRECTLY ON UPPER TORQUE-TUBE ARM OF FLOAT CHAMBER ===
+  const lcSpecMap: Record<string, { id: string; model: string }> = {
+    sep_test: { id: 'lc_test_2503', model: 'FISHER 2503' },
+    sep_1: { id: 'lc_sep1_2502', model: 'FISHER 2502' },
+    sep_2: { id: 'lc_sep2_2503', model: 'FISHER 2503' },
+    sep_3: { id: 'lc_sep3_12813', model: 'MASONEILAN 12813' },
+  };
+  const lcMeta = lcSpecMap[spec.id];
+  const lcGroup = new THREE.Group();
+  if (lcMeta) {
+    const lcX = flX + 0.31;
+    const lcY = centerPos.y + flH * 0.36;
+    const lcZ = flZ;
+    lcGroup.name = lcMeta.id;
+    lcGroup.position.set(lcX, lcY, lcZ);
+
+    const bracket = new THREE.Mesh(
+      new THREE.BoxGeometry(0.12, 0.14, 0.12),
+      materials.steelDark,
+    );
+    bracket.position.set(-0.1, 0, 0);
+    lcGroup.add(bracket);
+
+    const caseH = 0.42;
+    const caseW = 0.34;
+    const caseD = 0.2;
+    const housing = new THREE.Mesh(
+      new THREE.BoxGeometry(caseW, caseH, caseD),
+      materials.controllerGrey,
+    );
+    if (!isSoftwareGl) housing.castShadow = true;
+    lcGroup.add(housing);
+
+    const door = new THREE.Mesh(
+      new THREE.BoxGeometry(caseW * 0.92, caseH * 0.9, 0.025),
+      materials.flangeSteel,
+    );
+    door.position.set(0, 0, caseD * 0.5 + 0.01);
+    lcGroup.add(door);
+
+    const knob = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.025, 0.025, 0.04, 10),
+      materials.safetyYellow,
+    );
+    knob.rotation.x = Math.PI / 2;
+    knob.position.set(caseW * 0.32, 0, caseD * 0.5 + 0.03);
+    lcGroup.add(knob);
+
+    const gSup = createCircularGauge('SUP', 'psi', 0, 30, 20, materials, maxAniso, 0.48, `${lcMeta.id}_sup`);
+    gSup.position.set(-0.08, -caseH * 0.5 - 0.12, 0.04);
+    lcGroup.add(gSup);
+    const gOut = createCircularGauge('OUT', 'psi', 0, 20, 9, materials, maxAniso, 0.48, `${lcMeta.id}_out`);
+    gOut.position.set(0.08, -caseH * 0.5 - 0.12, 0.04);
+    lcGroup.add(gOut);
+
+    const lcPlateTex = createNameplateTexture(lcMeta.model, 'ON FLOAT · 3–15 PSI', '#1e293b', '#f8fafc', maxAniso);
+    const lcPlate = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.28, 0.09),
+      new THREE.MeshBasicMaterial({ map: lcPlateTex }),
+    );
+    lcPlate.position.set(0, caseH * 0.24, caseD * 0.5 + 0.026);
+    lcGroup.add(lcPlate);
+
+    graph.registerNozzle({
+      id: `${lcMeta.id}_air_in`,
+      ownerId: lcMeta.id,
+      label: `${lcMeta.model} Air Supply (20 psi)`,
+      worldPos: new THREE.Vector3(lcX - 0.08, lcY - caseH * 0.5 - 0.1, lcZ),
+      direction: new THREE.Vector3(0, -1, 0),
+      radius: 0.014,
+    });
+    graph.registerNozzle({
+      id: `${lcMeta.id}_sig_out`,
+      ownerId: lcMeta.id,
+      label: `${lcMeta.model} Output Signal (3-15 psi)`,
+      worldPos: new THREE.Vector3(lcX + 0.08, lcY - caseH * 0.5 - 0.1, lcZ),
+      direction: new THREE.Vector3(0, -1, 0),
+      radius: 0.014,
+    });
+
+    lcGroup.add(createHitProxyBox(0.6, 0.78, 0.5, 0, -0.04, 0.04));
+    g.add(lcGroup);
+  }
+
+  // Pressure Gauge (PI) & Temperature Gauge (TI) — live rotating needles & clear size
   const pGauge = createCircularGauge(
     'PI',
     'kg/cm²',
@@ -1199,9 +1400,10 @@ export function createHorizontalSeparator(
     spec.pressureVal,
     materials,
     maxAniso,
-    1.0,
+    1.32,
+    `${spec.id}_pi`,
   );
-  pGauge.position.set(centerPos.x + 0.36, centerPos.y + R + 0.06, centerPos.z + L * 0.16);
+  pGauge.position.set(centerPos.x + 0.36, centerPos.y + R + 0.08, centerPos.z + L * 0.16);
   g.add(pGauge);
 
   const tGauge = createCircularGauge(
@@ -1212,10 +1414,11 @@ export function createHorizontalSeparator(
     spec.tempVal,
     materials,
     maxAniso,
-    1.0,
+    1.15,
+    `${spec.id}_ti`,
   );
   tGauge.rotation.y = Math.PI / 2;
-  tGauge.position.set(centerPos.x + R + 0.04, centerPos.y + 0.25, centerPos.z - 0.55);
+  tGauge.position.set(centerPos.x + R + 0.04, centerPos.y + 0.28, centerPos.z - 0.55);
   g.add(tGauge);
 
   const plateTex = createNameplateTexture(
@@ -1241,11 +1444,14 @@ export function createHorizontalSeparator(
   plaqueWest.position.set(centerPos.x - R - 0.03, centerPos.y + 0.18, centerPos.z + 0.78);
   g.add(plaqueWest);
 
-  // Tag main separator hull first, then individually tag Gauge Glass & Float
+  // Tag main separator hull first, then Gauge Glass, Float, and Float-mounted Level Controller
   // Keep internal fluid layers and gas bubbles un-tinted during vessel selection highlight
   tagInteractiveObject(g, spec.id);
   tagInteractiveObject(lgGroup, `${spec.id}_gauge_glass`);
   tagInteractiveObject(floatGroup, `${spec.id}_float`);
+  if (lcMeta) {
+    tagInteractiveObject(lcGroup, lcMeta.id);
+  }
   internalsGroup.traverse((child) => {
     child.userData.skipHighlight = true;
   });
@@ -1362,6 +1568,9 @@ export function createHorizontalSeparator(
     liqMat,
     lgH,
     lgBaseY: centerPos.y - lgH * 0.5,
+    floatLiqCol,
+    floatH: floatGlassH,
+    floatBaseY,
     shellMat,
     internalsGroup,
     internalOil,
@@ -1546,8 +1755,8 @@ export function createVerticalVessel(
       0.07,
     );
   } else if (id === 'air_tank') {
-    const pGauge = createCircularGauge('AIR', 'bar', 0, 10, 6.2, materials, maxAniso, 1.05);
-    pGauge.position.set(basePos.x + 0.35, centerY - 0.25, basePos.z + radius + 0.06);
+    const pGauge = createCircularGauge('AIR', 'bar', 0, 10, 6.2, materials, maxAniso, 1.32, 'air_tank_pi');
+    pGauge.position.set(basePos.x + 0.35, centerY - 0.15, basePos.z + radius + 0.08);
     g.add(pGauge);
 
     // Air Tank Inlet (+Z from Compressors shed in front)
@@ -1575,12 +1784,17 @@ export function createVerticalVessel(
       0.04,
       0.24,
     );
+
+    // Tag air_tank BEFORE adding standalone drain valve so air_tank_drain_valve remains independently clickable!
+    tagInteractiveObject(g, id);
+
+    const drainValvePos = drainNozzlePos.clone().add(new THREE.Vector3(0.85, -0.06, 0.35));
     const drainValve = createGateValve(
       'air_tank_drain_valve',
       'Air Tank Manual Drain Valve',
-      drainNozzlePos.clone().add(new THREE.Vector3(0.55, -0.1, 0)),
+      drainValvePos,
       new THREE.Vector3(1, 0, 0),
-      0.04,
+      0.045,
       materials,
       graph,
       isSoftwareGl,
@@ -1595,7 +1809,12 @@ export function createVerticalVessel(
       toNozzleId: 'air_tank_drain_valve_in',
       radius: 0.04,
       fluidType: 'water',
+      waypoints: [
+        new THREE.Vector3(drainNozzlePos.x, drainValvePos.y, drainNozzlePos.z),
+        new THREE.Vector3(drainNozzlePos.x, drainValvePos.y, drainValvePos.z),
+      ],
     });
+    return { group: g, centerY };
   }
 
   tagInteractiveObject(g, id);

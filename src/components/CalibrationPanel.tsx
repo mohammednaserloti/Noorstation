@@ -3,7 +3,10 @@ import {
   AlertTriangle,
   BookOpen,
   CheckCircle2,
+  Compass,
+  Play,
   ShieldAlert,
+  Square,
   Wrench,
 } from 'lucide-react';
 import {
@@ -14,6 +17,16 @@ import {
   CalibrationModuleId,
   computeCalibrationOutput,
 } from '../data/calibrationModules';
+import {
+  buildGuidedCalibrationSteps,
+  GuidedCalibrationSession,
+} from '../data/guidedCalibrationSteps';
+import { SeparatorId, SimulationState } from '../scene/types';
+import {
+  fillSeparatorFloatWithGasoil,
+  setManualValveOpening,
+  setSeparatorFloatValve,
+} from '../simulation/stationSimulation';
 import { CalibrationCutawaySVG } from './CalibrationCutawaySVG';
 
 interface CalibrationPanelProps {
@@ -21,6 +34,60 @@ interface CalibrationPanelProps {
   contextNoteAr?: string;
   singleModuleOnly?: boolean;
   deviceHeaderAr?: string;
+  deviceId?: string;
+  sim?: SimulationState;
+  onUpdateSim?: (updater: (prev: SimulationState) => SimulationState) => void;
+  onFocusTarget?: (equipmentId: string) => void;
+  onStartGuidedCalibration?: (opts: { deviceId: string; moduleId: CalibrationModuleId }) => void;
+  pausedCalibration?: GuidedCalibrationSession | null;
+  onResumeGuidedCalibration?: () => void;
+}
+
+interface GuidedStepDef {
+  id: string;
+  titleAr: string;
+  instructionAr: string;
+  target3dId: string;
+  targetLabelAr: string;
+  suggestedInputPct?: number;
+  kind:
+    | 'float_isolate_drain'
+    | 'bench_zero'
+    | 'float_fill_gasoil'
+    | 'bench_span'
+    | 'float_restore'
+    | 'pc_setup'
+    | 'pc_mid'
+    | 'pc_zero'
+    | 'pc_span'
+    | 'pos_isolate'
+    | 'pos_zero'
+    | 'pos_span'
+    | 'pos_mid_restore';
+}
+
+function resolveLevelContext(
+  deviceId: string | undefined,
+  modTargetId: string,
+): { sepKey: SeparatorId; floatId: string; lcId: string } {
+  const id = deviceId || modTargetId;
+  if (id.includes('test')) {
+    return { sepKey: 'sep_test', floatId: 'sep_test_float', lcId: 'lc_test_2503' };
+  }
+  if (id.includes('sep_2') || id.includes('sep2')) {
+    return { sepKey: 'sep_2', floatId: 'sep_2_float', lcId: 'lc_sep2_2503' };
+  }
+  if (id.includes('sep_3') || id.includes('sep3') || id.includes('12813')) {
+    return { sepKey: 'sep_3', floatId: 'sep_3_float', lcId: 'lc_sep3_12813' };
+  }
+  return { sepKey: 'sep_1', floatId: 'sep_1_float', lcId: 'lc_sep1_2502' };
+}
+
+function resolvePcId(deviceId: string | undefined): string {
+  if (deviceId && deviceId.startsWith('pc_')) return deviceId;
+  if (deviceId?.includes('test')) return 'pc_test_4150k';
+  if (deviceId?.includes('sep_2') || deviceId?.includes('sep2')) return 'pc_sep2_4150k';
+  return 'pc_sep1_4150k';
 }
 
 export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
@@ -28,27 +95,33 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
   contextNoteAr,
   singleModuleOnly = false,
   deviceHeaderAr,
+  deviceId,
+  sim,
+  onUpdateSim,
+  onFocusTarget,
+  onStartGuidedCalibration,
+  pausedCalibration,
+  onResumeGuidedCalibration,
 }) => {
   const [subTab, setSubTab] = useState<'calibrate' | 'faults'>('calibrate');
   const [moduleId, setModuleId] = useState<CalibrationModuleId>(initialModuleId);
   const [stepIdx, setStepIdx] = useState(0);
 
-  useEffect(() => {
-    setModuleId(initialModuleId);
-    setStepIdx(0);
-    setStepFeedback(null);
-  }, [initialModuleId]);
-
-  // Interactive bench tuning controls (started slightly off-cal so trainee tunes Zero & Span)
+  // Interactive bench tuning controls (started slightly off-cal so trainee tunes Zero, Span & Reset)
   const [inputPct, setInputPct] = useState(0);
   const [zeroShift, setZeroShift] = useState(-1.2);
   const [spanScale, setSpanScale] = useState(0.84);
+  const [resetTrim, setResetTrim] = useState(-0.2);
   const [supplyPsi, setSupplyPsi] = useState(20);
   const [safetyChecks, setSafetyChecks] = useState({
     bypassOpen: false,
     blocksClosed: false,
     floatIsolatedDrained: false,
   });
+
+  // Live 3D Guided Station Calibration Mode ("بدء المعايرة")
+  const [liveGuidedActive, setLiveGuidedActive] = useState(false);
+  const [guidedIdx, setGuidedIdx] = useState(0);
 
   const [completedSteps, setCompletedSteps] = useState<Record<string, boolean>>({});
   const [stepFeedback, setStepFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
@@ -57,6 +130,14 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
   const [activeFaultIdx, setActiveFaultIdx] = useState(0);
   const [selectedQuizAnswer, setSelectedQuizAnswer] = useState<Record<string, string>>({});
   const [faultScoreMap, setFaultScoreMap] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    setModuleId(initialModuleId);
+    setStepIdx(0);
+    setStepFeedback(null);
+    setLiveGuidedActive(false);
+    setGuidedIdx(0);
+  }, [initialModuleId, deviceId]);
 
   const visibleFaults = useMemo(() => {
     if (!singleModuleOnly) return CALIBRATION_FAULTS;
@@ -79,21 +160,227 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
         inputPct,
         zeroShift,
         spanScale,
+        resetTrim,
         supplyPsi,
         fault: simFault,
       }),
-    [subTab, activeFaultSpec.affectedDevice, mod.id, inputPct, zeroShift, spanScale, supplyPsi, simFault],
+    [
+      subTab,
+      activeFaultSpec.affectedDevice,
+      mod.id,
+      inputPct,
+      zeroShift,
+      spanScale,
+      resetTrim,
+      supplyPsi,
+      simFault,
+    ],
   );
+
+  const levelCtx = useMemo(
+    () => resolveLevelContext(deviceId, mod.targetEquipmentId),
+    [deviceId, mod.targetEquipmentId],
+  );
+  const pcTargetId = useMemo(() => resolvePcId(deviceId), [deviceId]);
+  const cvTargetId = useMemo(
+    () => (deviceId && deviceId.endsWith('_cv') ? deviceId : 'sep1_oil_train_cv'),
+    [deviceId],
+  );
+
+  const guidedSteps = useMemo<GuidedStepDef[]>(() => {
+    if (mod.id === 'pressure_4150k') {
+      return [
+        {
+          id: 'g_pc_1',
+          titleAr: '1. تهيئة مسيطر الغاز (Open Loop · 0–1000 psi)',
+          instructionAr:
+            'تم توجيه الكاميرا إلى مسيطر الغاز Fisher 4160/4150K. افصل الخرج عن الصمام (Open Loop)، وصل مصدر ضغط جاف 0–1000 psi (بدون أي سائل)، واضبط Supply على 20 psi.',
+          target3dId: pcTargetId,
+          targetLabelAr: pcTargetId.toUpperCase(),
+          suggestedInputPct: 50,
+          kind: 'pc_setup',
+        },
+        {
+          id: 'g_pc_2',
+          titleAr: '2. نقطة المنتصف (500 psi → 9.0 psi)',
+          instructionAr:
+            'اضبط قرص الضغط على 500 psi ومصدر الضغط على 500 psi، ثم حرّك Nozzle يدوياً (Zero) حتى يستقر الخرج عند 9.0 psi.',
+          target3dId: pcTargetId,
+          targetLabelAr: pcTargetId.toUpperCase(),
+          suggestedInputPct: 50,
+          kind: 'pc_mid',
+        },
+        {
+          id: 'g_pc_3',
+          titleAr: '3. ضبط الصفر ZERO (1000 psi → 8–10 psi)',
+          instructionAr:
+            'ارفع ضغط المصدر إلى 1000 psi ودوّر مقبض الضبط إلى 1000، ثم اضبط Nozzle حتى يقرأ مقياس الخرج بين 8 و 10 psi.',
+          target3dId: pcTargetId,
+          targetLabelAr: pcTargetId.toUpperCase(),
+          suggestedInputPct: 100,
+          kind: 'pc_zero',
+        },
+        {
+          id: 'g_pc_4',
+          titleAr: '4. ضبط المدى SPAN (0 psi → 8–10 psi)',
+          instructionAr:
+            'اخفض ضغط المصدر إلى 0 psi ودوّر المقبض إلى 0، ثم عدّل Calibration Adjuster (Span) حتى يبقى الخرج بين 8 و 10 psi.',
+          target3dId: pcTargetId,
+          targetLabelAr: pcTargetId.toUpperCase(),
+          suggestedInputPct: 0,
+          kind: 'pc_span',
+        },
+      ];
+    }
+
+    if (mod.id === 'positioner_3582') {
+      return [
+        {
+          id: 'g_pos_1',
+          titleAr: '1. عزل صمام السيطرة وفتح الـ Bypass',
+          instructionAr:
+            'الكاميرا موجهة نحو الصمام. افتح الـ Bypass اليدوي وأغلق صمامي العزل قبل وبعد الصمام وتأكد من هواء 20 psi على Fisher 3582.',
+          target3dId: cvTargetId,
+          targetLabelAr: cvTargetId.toUpperCase(),
+          suggestedInputPct: 0,
+          kind: 'pos_isolate',
+        },
+        {
+          id: 'g_pos_2',
+          titleAr: '2. ضبط الصفر ZERO (دخل 3.0 psi → 0%)',
+          instructionAr:
+            'أعطِ إشارة دخل 3.0 psi (0%) واضبط برغي ZERO حتى يقف مشوار ساق الصمام على 0%.',
+          target3dId: cvTargetId,
+          targetLabelAr: cvTargetId.toUpperCase(),
+          suggestedInputPct: 0,
+          kind: 'pos_zero',
+        },
+        {
+          id: 'g_pos_3',
+          titleAr: '3. ضبط المدى SPAN (دخل 15.0 psi → 100%)',
+          instructionAr:
+            'ارفع إشارة الدخل إلى 15.0 psi (100%) واضبط ADJUSTING SCREW (Span) حتى يصل الصمام إلى 100%.',
+          target3dId: cvTargetId,
+          targetLabelAr: cvTargetId.toUpperCase(),
+          suggestedInputPct: 100,
+          kind: 'pos_span',
+        },
+        {
+          id: 'g_pos_4',
+          titleAr: '4. فحص المنتصف (9.0 psi → 50%) وإعادة للخدمة',
+          instructionAr:
+            'تحقق من استقرار الصمام عند 50% عند إشارة 9.0 psi ثم أعد فتح صمامي العزل وأغلق الـ Bypass.',
+          target3dId: cvTargetId,
+          targetLabelAr: cvTargetId.toUpperCase(),
+          suggestedInputPct: 50,
+          kind: 'pos_mid_restore',
+        },
+      ];
+    }
+
+    const zeroHint =
+      mod.id === 'masoneilan_12813'
+        ? 'حرّك برغي Alignment Micrometer (#12) على Masoneilan 12813 حتى يقرأ مقياس الخرج 3.0 psi.'
+        : mod.id === 'level_2503'
+          ? 'عدّل Hex Nut (#4) وAlignment Screw (#3) على Fisher 2500/2503 حتى يقرأ الخرج 3.0 psi.'
+          : 'اضبط Nozzle (#8) على Fisher 2502 (PB=0) حتى يقرأ مقياس الخرج 3.0 psi.';
+    const spanHint =
+      mod.id === 'masoneilan_12813'
+        ? 'اضبط Control Setting Knob على 2.5 وPB على 10–25% حتى يقرأ الخرج 15.0 psi.'
+        : mod.id === 'level_2503'
+          ? 'حرّك ذراع Level Set Arm (#2) حتى يقرأ الخرج 15.0 psi ثم شد البراغي.'
+          : 'اضبط Span على Fisher 2502 حتى يقرأ مقياس الخرج 15.0 psi ثم أرجع PB=200% وReset=0.05.';
+
+    return [
+      {
+        id: 'g_lvl_1',
+        titleAr: '1. غرفة الطوافة: أغلق الصمامين وافتح الـ Drain',
+        instructionAr: `انتقلت الكاميرا الآن إلى غرفة الطوافة (${levelCtx.sepKey.toUpperCase()}). أغلق صمامي العزل العلوي والسفلي ثم افتح الـ Drain؛ ستلاحظ نزول النفط داخل الطوافة وإغلاق صمام السيطرة حتى لو كانت العازلة ممتلئة!`,
+        target3dId: levelCtx.floatId,
+        targetLabelAr: `طوافة ${levelCtx.sepKey.toUpperCase()}`,
+        suggestedInputPct: 0,
+        kind: 'float_isolate_drain',
+      },
+      {
+        id: 'g_lvl_2',
+        titleAr: '2. المسيطر: ضبط الصفر (Zero → 3.0 psi)',
+        instructionAr: `انتقلت الكاميرا إلى المسيطر (${levelCtx.lcId.toUpperCase()}). والطوافة فارغة (0%)، ${zeroHint}`,
+        target3dId: levelCtx.lcId,
+        targetLabelAr: levelCtx.lcId.toUpperCase(),
+        suggestedInputPct: 0,
+        kind: 'bench_zero',
+      },
+      {
+        id: 'g_lvl_3',
+        titleAr: '3. غرفة الطوافة: أغلق الـ Drain واملأها بالگاز (100%)',
+        instructionAr: `رجعت الكاميرا إلى غرفة الطوافة. أغلق صمام الـ Drain أولاً ثم املأ غرفة الطوافة بالگاز حتى 100% (60/60) لمحاكاة أقصى مستوى.`,
+        target3dId: levelCtx.floatId,
+        targetLabelAr: `طوافة ${levelCtx.sepKey.toUpperCase()}`,
+        suggestedInputPct: 100,
+        kind: 'float_fill_gasoil',
+      },
+      {
+        id: 'g_lvl_4',
+        titleAr: '4. المسيطر: ضبط المدى (Span → 15.0 psi)',
+        instructionAr: `انتقلت الكاميرا إلى المسيطر. مع امتلاء الطوافة بالگاز (100%)، ${spanHint}`,
+        target3dId: levelCtx.lcId,
+        targetLabelAr: levelCtx.lcId.toUpperCase(),
+        suggestedInputPct: 100,
+        kind: 'bench_span',
+      },
+      {
+        id: 'g_lvl_5',
+        titleAr: '5. غرفة الطوافة: افتح الصمامين وأعد الطوافة للخدمة',
+        instructionAr: `رجعت الكاميرا إلى غرفة الطوافة. افتح صمامي العزل العلوي والسفلي لتعود الطوافة لقياس مستوى العازلة الفعلي وتستأنف المحطة عملها الطبيعي.`,
+        target3dId: levelCtx.floatId,
+        targetLabelAr: `طوافة ${levelCtx.sepKey.toUpperCase()}`,
+        suggestedInputPct: 50,
+        kind: 'float_restore',
+      },
+    ];
+  }, [mod.id, levelCtx, pcTargetId, cvTargetId]);
+
+  const currentGuidedStep = guidedSteps[guidedIdx] ?? guidedSteps[0];
+
+  const activateGuidedStep = (idx: number) => {
+    const step = guidedSteps[idx];
+    if (!step) return;
+    setGuidedIdx(idx);
+    setStepFeedback(null);
+    if (typeof step.suggestedInputPct === 'number') {
+      setInputPct(step.suggestedInputPct);
+    }
+    onFocusTarget?.(step.target3dId);
+  };
+
+  const handleStartLiveGuided = () => {
+    if (onStartGuidedCalibration) {
+      onStartGuidedCalibration({
+        deviceId: deviceId || mod.targetEquipmentId,
+        moduleId: mod.id,
+      });
+      return;
+    }
+    setLiveGuidedActive(true);
+    setZeroShift(mod.id === 'positioner_3582' ? 1.2 : -1.2);
+    setSpanScale(0.84);
+    setResetTrim(-0.2);
+    setSupplyPsi(20);
+    activateGuidedStep(0);
+  };
 
   const selectModule = (id: CalibrationModuleId) => {
     setModuleId(id);
     setStepIdx(0);
     setInputPct(0);
-    setZeroShift(-1.2);
+    setZeroShift(id === 'positioner_3582' ? 1.2 : -1.2);
     setSpanScale(0.84);
+    setResetTrim(-0.2);
     setSupplyPsi(20);
     setSafetyChecks({ bypassOpen: false, blocksClosed: false, floatIsolatedDrained: false });
     setStepFeedback(null);
+    setLiveGuidedActive(false);
+    setGuidedIdx(0);
   };
 
   const handleVerifyStep = () => {
@@ -105,23 +392,33 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
       ) {
         setStepFeedback({
           ok: false,
-          msg: 'يجب تأكيد فتح الـ Bypass أولاً ثم غلق صمامي العزل وعزل الطوافة وتفريغ النفط من الـ Drain قبل المعايرة بالگاز.',
+          msg:
+            mod.id === 'pressure_4150k'
+              ? 'يرجى تأكيد عزل الخرج (Open Loop) وتوصيل مصدر الضغط الجاف 0–1000 psi وضبط TUNE على PB=1.5 وReset=0.01.'
+              : 'يجب تأكيد فتح الـ Bypass أولاً ثم غلق صمامي العزل وعزل الطوافة وتفريغ النفط من الـ Drain قبل المعايرة.',
         });
         return;
       }
       setCompletedSteps((p) => ({ ...p, [currentStep.id]: true }));
       setStepFeedback({
         ok: true,
-        msg: 'تم تأمين العزل والتفريغ بنجاح. انتقل إلى تعبئة الگاز وضبط الصفر.',
+        msg:
+          mod.id === 'pressure_4150k'
+            ? 'تم تجهيز مصدر الضغط 0–1000 psi وعزل الخرج بنجاح. انتقل لنقطة التوازن.'
+            : 'تم تأمين العزل والتفريغ بنجاح. انتقل إلى خطوة الضبط التالية.',
       });
       if (stepIdx < mod.steps.length - 1) setStepIdx(stepIdx + 1);
       return;
     }
 
     if (currentStep.checkType !== 'restore_service' && Math.abs(inputPct - currentStep.targetInputVal) > 4) {
+      const targetTxt =
+        mod.id === 'pressure_4150k'
+          ? `${Math.round((currentStep.targetInputVal / 100) * 1000)} psi`
+          : `${currentStep.targetInputVal}%`;
       setStepFeedback({
         ok: false,
-        msg: `اضبط مستوى الگاز / إشارة الاختبار أولاً إلى ${currentStep.targetInputVal}% ثم افحص الخرج.`,
+        msg: `اضبط إشارة / مستوى الاختبار أولاً إلى ${targetTxt} ثم افحص الخرج.`,
       });
       return;
     }
@@ -155,6 +452,139 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
     if (stepIdx < mod.steps.length - 1) setStepIdx(stepIdx + 1);
   };
 
+  const handleVerifyGuidedStep = () => {
+    if (!sim || !onUpdateSim) return;
+    const sep = sim.separators[levelCtx.sepKey];
+    const kind = currentGuidedStep.kind;
+
+    if (kind === 'float_isolate_drain') {
+      if (sep.floatTopValveOpen || sep.floatBottomValveOpen || !sep.floatDrainOpen) {
+        setStepFeedback({
+          ok: false,
+          msg: 'أغلق صمامي العزل العلوي والسفلي للطوافة وافتح صمام الـ Drain أولاً لتفريغ النفط.',
+        });
+        return;
+      }
+      if (sep.floatLevel > 2.8) {
+        setStepFeedback({
+          ok: false,
+          msg: `انتظر لحظة حتى يفرغ النفط من الطوافة بالكامل (المستوى الحالي ${sep.floatLevel.toFixed(1)}/60).`,
+        });
+        return;
+      }
+    } else if (kind === 'float_fill_gasoil') {
+      if (sep.floatDrainOpen) {
+        setStepFeedback({
+          ok: false,
+          msg: 'أغلق صمام الـ Drain أولاً قبل تعبئة الطوافة بالگاز!',
+        });
+        return;
+      }
+      if (sep.floatLevel < 56) {
+        setStepFeedback({
+          ok: false,
+          msg: `املأ غرفة الطوافة بالگاز إلى 100% (المستوى الحالي ${Math.round((sep.floatLevel / 60) * 100)}%).`,
+        });
+        return;
+      }
+    } else if (kind === 'float_restore') {
+      if (!sep.floatTopValveOpen || !sep.floatBottomValveOpen || sep.floatDrainOpen) {
+        setStepFeedback({
+          ok: false,
+          msg: 'أغلق الـ Drain وافتح صمامي العزل العلوي والسفلي لإعادة الطوافة للخدمة.',
+        });
+        return;
+      }
+    } else if (kind === 'bench_zero' || kind === 'bench_span') {
+      const targetPsi = kind === 'bench_zero' ? 3.0 : 15.0;
+      const expectedIn = kind === 'bench_zero' ? 0 : 100;
+      if (Math.abs(inputPct - expectedIn) > 5) {
+        setStepFeedback({
+          ok: false,
+          msg: `اضبط مستوى الاختبار على ${expectedIn}% أولاً.`,
+        });
+        return;
+      }
+      if (supplyPsi < 18) {
+        setStepFeedback({ ok: false, msg: 'تأكد أن هواء التغذية 20 psi.' });
+        return;
+      }
+      if (Math.abs(calOut.outputValue - targetPsi) > 0.45) {
+        setStepFeedback({
+          ok: false,
+          msg: `القراءة الحالية ${calOut.outputValue.toFixed(1)} psi — عدّل ${kind === 'bench_zero' ? 'الصفر (Zero)' : 'المدى (Span)'} حتى تصبح ${targetPsi.toFixed(1)} psi.`,
+        });
+        return;
+      }
+    } else if (kind === 'pc_mid' || kind === 'pc_zero' || kind === 'pc_span') {
+      const expectedIn = kind === 'pc_mid' ? 50 : kind === 'pc_zero' ? 100 : 0;
+      const tol = kind === 'pc_mid' ? 0.5 : 1.0;
+      if (Math.abs(inputPct - expectedIn) > 5) {
+        setStepFeedback({
+          ok: false,
+          msg: `اضبط مصدر الضغط الجاف على ${Math.round((expectedIn / 100) * 1000)} psi أولاً.`,
+        });
+        return;
+      }
+      if (supplyPsi < 18 || Math.abs(calOut.outputValue - 9.0) > tol) {
+        setStepFeedback({
+          ok: false,
+          msg: `الخرج الحالي ${calOut.outputValue.toFixed(1)} psi — يجب ضبط ${kind === 'pc_span' ? 'Span' : 'Nozzle'} ليقرأ ضمن ${kind === 'pc_mid' ? '9.0' : '8–10'} psi.`,
+        });
+        return;
+      }
+    } else if (kind === 'pos_zero' || kind === 'pos_span' || kind === 'pos_mid_restore') {
+      const targetPct = kind === 'pos_zero' ? 0 : kind === 'pos_span' ? 100 : 50;
+      if (Math.abs(inputPct - targetPct) > 5) {
+        setStepFeedback({
+          ok: false,
+          msg: `اضبط إشارة الدخل على ${targetPct}% أولاً.`,
+        });
+        return;
+      }
+      if (supplyPsi < 18 || Math.abs(calOut.outputValue - targetPct) > 4.0) {
+        setStepFeedback({
+          ok: false,
+          msg: `مشوار الساق الحالي ${calOut.outputValue.toFixed(1)}% — اضبط ${kind === 'pos_zero' ? 'ZERO' : 'SPAN'} ليطابق ${targetPct}%.`,
+        });
+        return;
+      }
+    }
+
+    setCompletedSteps((p) => ({ ...p, [currentGuidedStep.id]: true }));
+    if (guidedIdx < guidedSteps.length - 1) {
+      setStepFeedback({
+        ok: true,
+        msg: 'تم تنفيذ الخطوة بنجاح! جاري نقل الكاميرا للخطوة التالية...',
+      });
+      activateGuidedStep(guidedIdx + 1);
+    } else {
+      setStepFeedback({
+        ok: true,
+        msg: 'تمت المعايرة الميدانية الكاملة بنجاح وإعادة الجهاز إلى الخدمة!',
+      });
+      setLiveGuidedActive(false);
+    }
+  };
+
+  const inputReadoutLabel =
+    mod.id === 'pressure_4150k'
+      ? `${Math.round((inputPct / 100) * 1000)} psi (${inputPct}%)`
+      : mod.id === 'positioner_3582'
+        ? `${(3 + (inputPct / 100) * 12).toFixed(1)} psi (${inputPct}%)`
+        : `${inputPct}% (${(3 + (inputPct / 100) * 12).toFixed(1)} psi)`;
+
+  const inputSliderTitle =
+    mod.id === 'pressure_4150k'
+      ? 'مصدر الضغط الجاف (0–1000 psi)'
+      : mod.id === 'positioner_3582'
+        ? 'إشارة الدخل (3–15 psi)'
+        : 'كمية الگاز (الديزل) في غرفة الطوافة';
+
+  const activeSep = sim?.separators[levelCtx.sepKey];
+  const isLevelMod =
+    mod.id === 'wet_cal_2502' || mod.id === 'level_2503' || mod.id === 'masoneilan_12813';
+
   return (
     <div className="space-y-3 text-xs">
       {contextNoteAr && (
@@ -180,12 +610,13 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
               : 'bg-stone-800 text-stone-300 hover:bg-stone-700'
           }`}
         >
-          معايرة المستوى بالگاز والأجهزة
+          خطوات المعايرة والأجهزة
         </button>
         <button
           type="button"
           onClick={() => {
             setSubTab('faults');
+            setLiveGuidedActive(false);
             setInputPct(50);
             setZeroShift(0);
             setSpanScale(1);
@@ -228,12 +659,14 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
                   >
                     <div className="font-bold text-[11px] truncate">
                       {m.id === 'wet_cal_2502'
-                        ? 'معايرة المستوى بالگاز (2502/2503)'
-                        : m.id === 'masoneilan_12813'
-                          ? 'Masoneilan 12813 (S3)'
-                          : m.id === 'pressure_4150k'
-                            ? 'مسيطر الغاز Fisher 4150K'
-                            : 'Fisher 3582 Positioner'}
+                        ? 'Fisher 2502 (S1)'
+                        : m.id === 'level_2503'
+                          ? 'Fisher 2500/2503 (Test/S2)'
+                          : m.id === 'masoneilan_12813'
+                            ? 'Masoneilan 12813 (S3)'
+                            : m.id === 'pressure_4150k'
+                              ? 'Fisher 4160/4150K (غاز)'
+                              : 'Fisher 3582 Positioner'}
                     </div>
                     <div className="mt-0.5 text-[10px] text-stone-400 font-mono-num">
                       {doneCount}/{m.steps.length} خطوات
@@ -241,6 +674,253 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
                   </button>
                 );
               })}
+            </div>
+          )}
+
+          {/* Live 3D Guided Calibration Launcher */}
+          {onFocusTarget && sim && onUpdateSim && (
+            <div className="rounded-xl border border-emerald-700/70 bg-emerald-950/35 p-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="font-bold text-emerald-200">
+                    المعايرة الميدانية التفاعلية في المحطة
+                  </div>
+                  <div className="text-[11px] text-stone-300">
+                    تنقّل الكاميرا تلقائياً بين الطوافة والمسيطر خطوة بخطوة مع تفاعل حقيقي للصمامات
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {pausedCalibration && onResumeGuidedCalibration && (
+                    <button
+                      type="button"
+                      onClick={onResumeGuidedCalibration}
+                      className="flex shrink-0 items-center gap-1 rounded-xl bg-amber-500 px-2.5 py-2 text-xs font-bold text-stone-950 hover:bg-amber-400 cursor-pointer"
+                    >
+                      <Play className="h-3.5 w-3.5" />
+                      <span>
+                        إكمال المعايرة ({pausedCalibration.stepIdx + 1}/
+                        {
+                          buildGuidedCalibrationSteps(
+                            pausedCalibration.moduleId,
+                            pausedCalibration.deviceId,
+                          ).length
+                        }
+                        )
+                      </span>
+                    </button>
+                  )}
+                  {!liveGuidedActive ? (
+                    <button
+                      type="button"
+                      onClick={handleStartLiveGuided}
+                      className="flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-2 text-xs font-bold text-stone-950 hover:bg-emerald-400 cursor-pointer"
+                    >
+                      <Play className="h-3.5 w-3.5" />
+                      <span>{pausedCalibration ? 'من جديد' : 'بدء المعايرة'}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setLiveGuidedActive(false)}
+                      className="flex shrink-0 items-center gap-1 rounded-xl border border-red-700 bg-red-950/70 px-2.5 py-1.5 text-[11px] font-bold text-red-200 hover:bg-red-900 cursor-pointer"
+                    >
+                      <Square className="h-3 w-3" />
+                      <span>إنهاء</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {liveGuidedActive && (
+                <div className="space-y-2 rounded-xl border border-emerald-600/60 bg-stone-950/85 p-2.5">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="font-bold text-amber-300">{currentGuidedStep.titleAr}</span>
+                    <button
+                      type="button"
+                      onClick={() => onFocusTarget(currentGuidedStep.target3dId)}
+                      className="flex items-center gap-1 rounded-lg border border-sky-700 bg-sky-950/70 px-2 py-1 text-[10px] font-bold text-sky-200 hover:bg-sky-900 cursor-pointer shrink-0"
+                    >
+                      <Compass className="h-3 w-3" />
+                      <span>{currentGuidedStep.targetLabelAr}</span>
+                    </button>
+                  </div>
+
+                  <p className="text-stone-200 leading-relaxed">{currentGuidedStep.instructionAr}</p>
+
+                  {/* Guided step dots */}
+                  <div className="flex items-center gap-1">
+                    {guidedSteps.map((gs, i) => (
+                      <button
+                        key={gs.id}
+                        type="button"
+                        onClick={() => activateGuidedStep(i)}
+                        className={`h-6 flex-1 rounded-md font-mono-num text-[11px] font-bold cursor-pointer ${
+                          i === guidedIdx
+                            ? 'bg-emerald-500 text-stone-950'
+                            : completedSteps[gs.id]
+                              ? 'bg-emerald-900/80 text-emerald-200'
+                              : 'bg-stone-800 text-stone-400'
+                        }`}
+                      >
+                        {i + 1}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Live Float Chamber Telemetry & Field Actions when on Level loop */}
+                  {isLevelMod && activeSep && (
+                    <div className="space-y-2 rounded-lg border border-stone-800 bg-stone-900/90 p-2">
+                      <div className="grid grid-cols-3 gap-1.5 text-center font-mono-num text-[10px]">
+                        <div className="rounded bg-stone-950 p-1.5">
+                          <div className="text-stone-400">مستوى الطوافة</div>
+                          <div className="font-bold text-amber-300">
+                            {activeSep.floatLevel.toFixed(1)}/60
+                          </div>
+                        </div>
+                        <div className="rounded bg-stone-950 p-1.5">
+                          <div className="text-stone-400">مستوى العازلة</div>
+                          <div className="font-bold text-sky-300">
+                            {activeSep.level.toFixed(1)}/60
+                          </div>
+                        </div>
+                        <div className="rounded bg-stone-950 p-1.5">
+                          <div className="text-stone-400">إشارة/صمام</div>
+                          <div className="font-bold text-emerald-300">
+                            {activeSep.levelSignalPsi.toFixed(1)} psi
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-1 text-[10px]">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateSim((p) =>
+                              setSeparatorFloatValve(
+                                p,
+                                levelCtx.sepKey,
+                                'top',
+                                !p.separators[levelCtx.sepKey].floatTopValveOpen,
+                              ),
+                            )
+                          }
+                          className={`rounded-lg border py-1.5 font-bold cursor-pointer ${
+                            activeSep.floatTopValveOpen
+                              ? 'border-emerald-700 bg-emerald-950/70 text-emerald-200'
+                              : 'border-red-700 bg-red-950/70 text-red-200'
+                          }`}
+                        >
+                          علوي: {activeSep.floatTopValveOpen ? 'مفتوح' : 'مغلق'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateSim((p) =>
+                              setSeparatorFloatValve(
+                                p,
+                                levelCtx.sepKey,
+                                'bottom',
+                                !p.separators[levelCtx.sepKey].floatBottomValveOpen,
+                              ),
+                            )
+                          }
+                          className={`rounded-lg border py-1.5 font-bold cursor-pointer ${
+                            activeSep.floatBottomValveOpen
+                              ? 'border-emerald-700 bg-emerald-950/70 text-emerald-200'
+                              : 'border-red-700 bg-red-950/70 text-red-200'
+                          }`}
+                        >
+                          سفلي: {activeSep.floatBottomValveOpen ? 'مفتوح' : 'مغلق'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateSim((p) =>
+                              setSeparatorFloatValve(
+                                p,
+                                levelCtx.sepKey,
+                                'drain',
+                                !p.separators[levelCtx.sepKey].floatDrainOpen,
+                              ),
+                            )
+                          }
+                          className={`rounded-lg border py-1.5 font-bold cursor-pointer ${
+                            activeSep.floatDrainOpen
+                              ? 'border-amber-500 bg-amber-950/80 text-amber-200'
+                              : 'border-stone-700 bg-stone-800 text-stone-300'
+                          }`}
+                        >
+                          Drain: {activeSep.floatDrainOpen ? 'مفتوح' : 'مغلق'}
+                        </button>
+                      </div>
+
+                      {currentGuidedStep.kind === 'float_fill_gasoil' && (
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateSim((p) => {
+                                const closed = setSeparatorFloatValve(
+                                  p,
+                                  levelCtx.sepKey,
+                                  'drain',
+                                  false,
+                                );
+                                return fillSeparatorFloatWithGasoil(closed, levelCtx.sepKey, 60);
+                              })
+                            }
+                            className="flex-1 rounded-lg bg-amber-500 py-1.5 text-[11px] font-bold text-stone-950 hover:bg-amber-400 cursor-pointer"
+                          >
+                            إغلاق Drain وتعبئة الطوافة بالگاز 100%
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {currentGuidedStep.kind === 'pos_isolate' && sim && onUpdateSim && (
+                    <div className="flex gap-1.5 text-[10px]">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateSim((p) => {
+                            const prefix = cvTargetId.replace('_cv', '_');
+                            let next = setManualValveOpening(p, `${prefix}bypass`, 1);
+                            next = setManualValveOpening(next, `${prefix}bv1`, 0);
+                            next = setManualValveOpening(next, `${prefix}bv2`, 0);
+                            return next;
+                          })
+                        }
+                        className="flex-1 rounded-lg bg-amber-500 py-1.5 font-bold text-stone-950 hover:bg-amber-400 cursor-pointer"
+                      >
+                        فتح Bypass وعزل صمام السيطرة في المحطة
+                      </button>
+                    </div>
+                  )}
+
+                  {stepFeedback && (
+                    <div
+                      className={`rounded-lg border p-2 text-[11px] ${
+                        stepFeedback.ok
+                          ? 'border-emerald-700/70 bg-emerald-950/60 text-emerald-200'
+                          : 'border-red-700/70 bg-red-950/60 text-red-200'
+                      }`}
+                    >
+                      {stepFeedback.msg}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={handleVerifyGuidedStep}
+                    className="w-full min-h-[40px] rounded-xl bg-emerald-500 py-2 font-bold text-stone-950 hover:bg-emerald-400 cursor-pointer"
+                  >
+                    {guidedIdx < guidedSteps.length - 1
+                      ? 'تحقق والانتقال للخطوة التالية'
+                      : 'إتمام المعايرة والعودة للخدمة'}
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -277,7 +957,7 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
             <p className="mt-1 text-[11px] text-stone-300 leading-relaxed">{mod.summaryAr}</p>
           </div>
 
-          {/* Live SVG Cutaway */}
+          {/* Live Diagram / Cutaway */}
           <CalibrationCutawaySVG
             kind={mod.diagramKind}
             inputPct={inputPct}
@@ -295,17 +975,9 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
           <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 space-y-2">
             <div>
               <div className="flex justify-between mb-1">
-                <span className="text-stone-300">
-                  {mod.id === 'wet_cal_2502'
-                    ? 'كمية الگاز (الديزل) في غرفة الطوافة'
-                    : mod.id === 'masoneilan_12813'
-                      ? 'مستوى الگاز الاختباري (Sep 3)'
-                      : mod.id === 'pressure_4150k'
-                        ? 'ضغط مضخة الاختبار'
-                        : 'إشارة الدخل (3–15 psi)'}
-                </span>
+                <span className="text-stone-300">{inputSliderTitle}</span>
                 <span className="font-mono-num font-bold text-amber-300">
-                  {inputPct}% ({(3 + (inputPct / 100) * 12).toFixed(1)} psi)
+                  {inputReadoutLabel}
                 </span>
               </div>
               <input
@@ -326,7 +998,7 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
                       onClick={() => setInputPct(v)}
                       className="rounded border border-stone-700 bg-stone-800 px-2 py-1 font-mono-num text-[11px] text-stone-200 hover:bg-stone-700 cursor-pointer"
                     >
-                      {v}%
+                      {mod.id === 'pressure_4150k' ? `${v * 10} psi` : `${v}%`}
                     </button>
                   ))}
                 </div>
@@ -344,17 +1016,23 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 pt-1">
+            <div className="grid grid-cols-3 gap-2 pt-1">
               <div>
                 <div className="flex justify-between mb-1">
-                  <span className="text-stone-400">الصفر (Zero)</span>
-                  <span className="font-mono-num text-sky-300">{zeroShift.toFixed(1)}</span>
+                  <span className="text-stone-400 truncate">
+                    {mod.id === 'pressure_4150k'
+                      ? 'Zero (Nozzle)'
+                      : mod.id === 'masoneilan_12813'
+                        ? 'Zero (#12)'
+                        : 'الصفر (Zero)'}
+                  </span>
+                  <span className="font-mono-num text-sky-300">{zeroShift.toFixed(2)}</span>
                 </div>
                 <input
                   type="range"
                   min={-3.5}
                   max={3.5}
-                  step={0.1}
+                  step={0.05}
                   value={zeroShift}
                   onChange={(e) => setZeroShift(Number(e.target.value))}
                   className="w-full accent-sky-400 cursor-pointer"
@@ -363,23 +1041,45 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
 
               <div>
                 <div className="flex justify-between mb-1">
-                  <span className="text-stone-400">المدى (Span/PB)</span>
+                  <span className="text-stone-400 truncate">
+                    {mod.id === 'pressure_4150k'
+                      ? 'Span (#5)'
+                      : mod.id === 'level_2503'
+                        ? 'Span (#2)'
+                        : 'المدى (Span)'}
+                  </span>
                   <span className="font-mono-num text-emerald-300">{spanScale.toFixed(2)}</span>
                 </div>
                 <input
                   type="range"
                   min={0.65}
                   max={1.35}
-                  step={0.02}
+                  step={0.01}
                   value={spanScale}
                   onChange={(e) => setSpanScale(Number(e.target.value))}
                   className="w-full accent-emerald-400 cursor-pointer"
                 />
               </div>
+
+              <div>
+                <div className="flex justify-between mb-1">
+                  <span className="text-stone-400 truncate">الريسيت (Reset)</span>
+                  <span className="font-mono-num text-amber-300">{resetTrim.toFixed(2)}</span>
+                </div>
+                <input
+                  type="range"
+                  min={-1.5}
+                  max={1.5}
+                  step={0.05}
+                  value={resetTrim}
+                  onChange={(e) => setResetTrim(Number(e.target.value))}
+                  className="w-full accent-amber-400 cursor-pointer"
+                />
+              </div>
             </div>
           </div>
 
-          {/* Active Step Card */}
+          {/* Active Manual Step Card */}
           <div className="rounded-xl border border-stone-700/80 bg-stone-950/60 p-3 space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="font-bold text-amber-400">{currentStep.titleAr}</span>
@@ -407,7 +1107,11 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
                     }
                     className="accent-amber-500"
                   />
-                  <span>فتح الـ Bypass اليدوي لتأمين جريان العازلة</span>
+                  <span>
+                    {mod.id === 'pressure_4150k'
+                      ? 'فصل الخرج عن الصمام (Open Loop) وتوجيهه إلى الـ Gauge فقط'
+                      : 'فتح الـ Bypass اليدوي لتأمين جريان العازلة'}
+                  </span>
                 </label>
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input
@@ -418,7 +1122,11 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
                     }
                     className="accent-amber-500"
                   />
-                  <span>إغلاق صمامي العزل قبل وبعد صمام السيطرة</span>
+                  <span>
+                    {mod.id === 'pressure_4150k'
+                      ? 'توصيل مصدر الضغط الجاف 0–1000 psi وضبط Supply على 20 psi'
+                      : 'إغلاق صمامي العزل قبل وبعد صمام السيطرة'}
+                  </span>
                 </label>
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input
@@ -432,7 +1140,13 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
                     }
                     className="accent-amber-500"
                   />
-                  <span>عزل الطوافة وتفريغ النفط عبر الـ Drain تمهيداً لتعبئة الگاز</span>
+                  <span>
+                    {mod.id === 'pressure_4150k'
+                      ? 'تهيئة المعاملات الأولية: Proportional Band = 1.5 و Reset = 0.01'
+                      : mod.id === 'positioner_3582'
+                        ? 'فحص هواء 20 psi وثبات ذراع الـ Cam والـ Feedback'
+                        : 'عزل الطوافة وتفريغ النفط عبر الـ Drain تمهيداً للمعايرة بالگاز'}
+                  </span>
                 </label>
               </div>
             ) : (
@@ -452,7 +1166,7 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
               </div>
             )}
 
-            {stepFeedback && (
+            {!liveGuidedActive && stepFeedback && (
               <div
                 className={`rounded-lg border p-2 text-[11px] ${
                   stepFeedback.ok

@@ -19,6 +19,7 @@ export class StationAudioEngine {
   private compGain: GainNode | null = null;
   private pumpGain: GainNode | null = null;
   private flareGain: GainNode | null = null;
+  private flareFilter: BiquadFilterNode | null = null;
   private flowGain: GainNode | null = null;
   private elecGain: GainNode | null = null;
   private pumpLfoGain: GainNode | null = null;
@@ -26,6 +27,7 @@ export class StationAudioEngine {
 
   private initializedNodes = false;
   private lastAlarmTime = -10;
+  private lastVentTime = -10;
   private pumpCyclePhase = 0;
   private lastAudioElapsed = 0;
   private muted = false;
@@ -161,15 +163,15 @@ export class StationAudioEngine {
     // 3. Flare combustion roar
     this.flareGain = ctx.createGain();
     this.flareGain.gain.value = 0;
-    const flareFilter = ctx.createBiquadFilter();
-    flareFilter.type = 'bandpass';
-    flareFilter.frequency.value = 320;
-    flareFilter.Q.value = 0.7;
+    this.flareFilter = ctx.createBiquadFilter();
+    this.flareFilter.type = 'bandpass';
+    this.flareFilter.frequency.value = 280;
+    this.flareFilter.Q.value = 0.65;
     const flareSrc = ctx.createBufferSource();
     flareSrc.buffer = this.noiseBuffer;
     flareSrc.loop = true;
-    flareSrc.connect(flareFilter);
-    flareFilter.connect(this.flareGain);
+    flareSrc.connect(this.flareFilter);
+    this.flareFilter.connect(this.flareGain);
     this.flareGain.connect(this.masterGain);
     flareSrc.start();
 
@@ -494,6 +496,34 @@ export class StationAudioEngine {
     scheduleTone(now + 0.2, 660, 0.22);
   }
 
+  public playCvVentSound(intensity = 0.6): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted || this.appPaused) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastVentTime < 0.24) return;
+    this.lastVentTime = now;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(2100, now);
+    bp.frequency.exponentialRampToValueAtTime(820, now + 0.28);
+    bp.Q.value = 1.4;
+
+    const g = this.ctx.createGain();
+    const peak = Math.min(0.32, 0.12 + intensity * 0.18);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(peak, now + 0.025);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.masterGain);
+    src.start(now);
+    src.stop(now + 0.32);
+  }
+
   private playPumpStrokeSound(kind: 'suction' | 'compress', level: number): void {
     if (!this.ctx || !this.masterGain || this.muted || this.appPaused || level <= 0.008) return;
     const ctx = this.ctx;
@@ -597,10 +627,17 @@ export class StationAudioEngine {
       sim.separators.sep_1.psvOpen ||
       sim.separators.sep_2.psvOpen ||
       sim.separators.sep_3.psvOpen;
+    const anyEmptyAlarm =
+      sim.separators.sep_test.emptyAlarmActive ||
+      sim.separators.sep_1.emptyAlarmActive ||
+      sim.separators.sep_2.emptyAlarmActive ||
+      sim.separators.sep_3.emptyAlarmActive ||
+      sim.pumpsTrippedByLowLevel;
     const hasActiveAlert =
       (sim.activeFault !== 'none' && !sim.faultResolvedReport) ||
       anyCarryOver ||
-      anyPsvOpen;
+      anyPsvOpen ||
+      anyEmptyAlarm;
 
     if (hasActiveAlert) {
       if (elapsed - this.lastAlarmTime >= 1.8) {
@@ -631,20 +668,28 @@ export class StationAudioEngine {
     }
     this.compGain?.gain.setTargetAtTime(compVol, now, 0.14);
 
-    // Reciprocating pumps: crisp silent-gap rhythmic suction/compression strikes (no continuous hiss!)
-    const pumpsGasSupplyOk =
-      (sim.valveTrains.pumps_gas.upBlockOpen &&
-        sim.valveTrains.pumps_gas.downBlockOpen &&
-        sim.pumpsGasCvOpening > 0.05) ||
-      sim.valveTrains.pumps_gas.bypassOpen;
+    // Reciprocating pumps: crisp silent-gap rhythmic suction/compression strikes scaled by incoming gas flow
+    const pgBlk = Math.min(
+      sim.manualValves.pumps_gas_train_bv1 ?? (sim.valveTrains.pumps_gas.upBlockOpen ? 1 : 0),
+      sim.manualValves.pumps_gas_train_bv2 ?? (sim.valveTrains.pumps_gas.downBlockOpen ? 1 : 0),
+    );
+    const pgByp =
+      sim.manualValves.pumps_gas_train_bypass ?? (sim.valveTrains.pumps_gas.bypassOpen ? 1 : 0);
+    const totalGasSrc =
+      sim.separators.sep_test.gasOutFlow * 0.28 +
+      sim.separators.sep_1.gasOutFlow * 0.45 +
+      sim.separators.sep_2.gasOutFlow * 0.35;
+    const gasAvail = Math.min(1, totalGasSrc / 0.25);
+    const gasDrive = (sim.pumpsGasCvOpening * pgBlk + pgByp * 0.9) * gasAvail;
+
     const exportOpen = (sim.manualValves.export_line_valve ?? 1) > 0.04;
     const activePumpCount =
-      (sim.pumpsRunning.a && (sim.manualValves.pump_a_suction_valve ?? 1) > 0.04 ? 1 : 0) +
-      (sim.pumpsRunning.b && (sim.manualValves.pump_b_suction_valve ?? 1) > 0.04 ? 1 : 0) +
-      (sim.pumpsRunning.c && (sim.manualValves.pump_c_suction_valve ?? 1) > 0.04 ? 1 : 0);
+      ((sim.manualValves.pump_a_suction_valve ?? 1) > 0.04 ? 1 : 0) +
+      ((sim.manualValves.pump_b_suction_valve ?? 1) > 0.04 ? 1 : 0) +
+      ((sim.manualValves.pump_c_suction_valve ?? 1) > 0.04 ? 1 : 0);
     const pumpsActive =
       activePumpCount > 0 &&
-      pumpsGasSupplyOk &&
+      gasDrive > 0.03 &&
       exportOpen &&
       sim.separators.sep_3.level > 2.2;
     if (pumpsActive) {
@@ -655,8 +700,8 @@ export class StationAudioEngine {
       }
       if (dPump < 38) {
         const proximity = Math.pow(1 - dPump / 38, 1.15);
-        // Full reciprocating stroke cadence (~2.1 to 3.4 cycles/sec -> 4.2 to 6.8 alternating beats/sec)
-        const cyclesPerSec = (1.9 + sim.pumpsGasCvOpening * 1.4) * (0.9 + activePumpCount * 0.08);
+        // Stroke cadence scales directly with gas supply (slow on low gas, faster as gas increases)
+        const cyclesPerSec = Math.max(0.35, Math.min(2.6, 0.35 + gasDrive * 1.45));
         const prevHalf = Math.floor(this.pumpCyclePhase * 2);
         this.pumpCyclePhase += dt * cyclesPerSec * sim.speed;
         const nextHalf = Math.floor(this.pumpCyclePhase * 2);
@@ -669,16 +714,21 @@ export class StationAudioEngine {
     // Keep continuous pump background noise muted so pumps never sound like separator hiss
     this.pumpGain?.gain.setTargetAtTime(0, now, 0.05);
 
-    // Flare combustion roar (at distant Z = -74 flare pad)
+    // Flare combustion roar dynamically scaled by flare gas load
     let flareVol = 0;
-    if (sim.highFlareLit || sim.lowFlareLit) {
+    const flareLoad = Math.max(
+      sim.highFlareLit ? sim.highFlareLoad : 0,
+      sim.lowFlareLit ? sim.lowFlareLoad : 0,
+    );
+    if (flareLoad > 0.01) {
       _targetVec.set(39.5, 11, -74);
       const dFlare = camPos.distanceTo(_targetVec);
-      if (dFlare < 38) {
-        flareVol = Math.pow(1 - dFlare / 38, 1.4) * 0.24;
+      if (dFlare < 46) {
+        flareVol = Math.pow(1 - dFlare / 46, 1.3) * (0.08 + flareLoad * 0.42);
       }
+      this.flareFilter?.frequency.setTargetAtTime(220 + flareLoad * 240, now, 0.15);
     }
-    this.flareGain?.gain.setTargetAtTime(flareVol, now, 0.16);
+    this.flareGain?.gain.setTargetAtTime(flareVol, now, 0.14);
 
     // Separators & gas flow hiss
     let flowVol = 0;

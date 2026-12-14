@@ -206,15 +206,16 @@ export function createDialTexture(
   currentVal: number,
   maxAniso: number,
   accentHex = '#dc2626',
+  drawNeedle = true,
 ): THREE.CanvasTexture {
   const [c, ctx] = makeCanvas(256, 256);
-  ctx.fillStyle = '#f8fafc';
+  ctx.fillStyle = '#ffffff';
   ctx.beginPath();
   ctx.arc(128, 128, 124, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.strokeStyle = '#334155';
-  ctx.lineWidth = 4;
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 5;
   ctx.stroke();
 
   const startAngle = Math.PI * 0.75;
@@ -224,10 +225,10 @@ export function createDialTexture(
     const t = i / 30;
     const a = startAngle + t * sweep;
     const isMajor = i % 5 === 0;
-    const rOut = 108;
-    const rIn = isMajor ? 90 : 98;
-    ctx.strokeStyle = i >= 24 ? accentHex : '#1e293b';
-    ctx.lineWidth = isMajor ? 3 : 1.5;
+    const rOut = 110;
+    const rIn = isMajor ? 88 : 98;
+    ctx.strokeStyle = i >= 24 ? accentHex : '#0f172a';
+    ctx.lineWidth = isMajor ? 4 : 2;
     ctx.beginPath();
     ctx.moveTo(128 + Math.cos(a) * rIn, 128 + Math.sin(a) * rIn);
     ctx.lineTo(128 + Math.cos(a) * rOut, 128 + Math.sin(a) * rOut);
@@ -236,31 +237,33 @@ export function createDialTexture(
     if (isMajor) {
       const val = Math.round(minVal + t * (maxVal - minVal));
       ctx.fillStyle = '#0f172a';
-      ctx.font = 'bold 16px "IBM Plex Mono", monospace';
+      ctx.font = 'bold 20px "IBM Plex Mono", monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(String(val), 128 + Math.cos(a) * 72, 128 + Math.sin(a) * 72);
+      ctx.fillText(String(val), 128 + Math.cos(a) * 68, 128 + Math.sin(a) * 68);
     }
   }
 
-  ctx.fillStyle = '#334155';
-  ctx.font = 'bold 14px "IBM Plex Mono", monospace';
-  ctx.textAlign = 'center';
-  ctx.fillText(title, 128, 86);
-  ctx.fillStyle = '#0f172a';
-  ctx.font = 'bold 15px "IBM Plex Mono", monospace';
-  ctx.fillText(unit, 128, 178);
-
-  const ratio = Math.max(0, Math.min(1, (currentVal - minVal) / (maxVal - minVal)));
-  const na = startAngle + ratio * sweep;
-  ctx.strokeStyle = '#dc2626';
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.moveTo(128 - Math.cos(na) * 18, 128 - Math.sin(na) * 18);
-  ctx.lineTo(128 + Math.cos(na) * 88, 128 + Math.sin(na) * 88);
-  ctx.stroke();
-
   ctx.fillStyle = '#1e293b';
+  ctx.font = 'bold 16px "IBM Plex Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(title, 128, 90);
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 17px "IBM Plex Mono", monospace';
+  ctx.fillText(unit, 128, 184);
+
+  if (drawNeedle) {
+    const ratio = Math.max(0, Math.min(1, (currentVal - minVal) / Math.max(0.0001, maxVal - minVal)));
+    const na = startAngle + ratio * sweep;
+    ctx.strokeStyle = '#dc2626';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(128 - Math.cos(na) * 18, 128 - Math.sin(na) * 18);
+    ctx.lineTo(128 + Math.cos(na) * 90, 128 + Math.sin(na) * 90);
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = '#0f172a';
   ctx.beginPath();
   ctx.arc(128, 128, 10, 0, Math.PI * 2);
   ctx.fill();
@@ -271,17 +274,44 @@ export function createDialTexture(
   return tex;
 }
 
+export function updatePDMeterFaceReadout(
+  ctx: CanvasRenderingContext2D,
+  totalM3: number,
+  rateM3: number,
+): void {
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(140, 166, 232, 46);
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(140, 166, 232, 46);
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 26px "IBM Plex Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(String(Math.floor(totalM3)).padStart(7, '0'), 256, 190);
+
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(164, 304, 184, 44);
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(164, 304, 184, 44);
+  ctx.fillStyle = '#fbbf24';
+  ctx.font = 'bold 24px "IBM Plex Mono", monospace';
+  ctx.fillText(rateM3.toFixed(1).padStart(6, '0'), 256, 327);
+}
+
 export function createPDMeterFaceTexture(
   totalM3: number,
   rateM3: number,
   maxAniso: number,
+  drawNeedle = false,
 ): THREE.CanvasTexture {
   const [c, ctx] = makeCanvas(512, 512);
-  ctx.fillStyle = '#eef2f6';
+  ctx.fillStyle = '#f8fafc';
   ctx.beginPath();
   ctx.arc(256, 256, 246, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = '#1e293b';
+  ctx.strokeStyle = '#0f172a';
   ctx.lineWidth = 8;
   ctx.stroke();
 
@@ -297,7 +327,7 @@ export function createPDMeterFaceTexture(
 
     if (major) {
       ctx.fillStyle = '#0f172a';
-      ctx.font = 'bold 24px "IBM Plex Mono", monospace';
+      ctx.font = 'bold 26px "IBM Plex Mono", monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(String(i), 256 + Math.cos(a) * 165, 256 + Math.sin(a) * 165);
@@ -305,33 +335,22 @@ export function createPDMeterFaceTexture(
   }
 
   ctx.fillStyle = '#0f172a';
-  ctx.font = 'bold 20px "IBM Plex Mono", monospace';
+  ctx.font = 'bold 21px "IBM Plex Mono", monospace';
   ctx.textAlign = 'center';
-  ctx.fillText('PD METER (PMS) · m³', 256, 138);
+  ctx.textBaseline = 'middle';
+  ctx.fillText('PD METER · m³/h', 256, 138);
 
-  ctx.fillStyle = '#111827';
-  ctx.fillRect(142, 168, 228, 44);
-  ctx.strokeStyle = '#64748b';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(142, 168, 228, 44);
-  ctx.fillStyle = '#f8fafc';
-  ctx.font = 'bold 24px "IBM Plex Mono", monospace';
-  ctx.fillText(String(Math.floor(totalM3)).padStart(7, '0'), 256, 198);
+  updatePDMeterFaceReadout(ctx, totalM3, rateM3);
 
-  ctx.fillStyle = '#111827';
-  ctx.fillRect(166, 304, 180, 42);
-  ctx.strokeRect(166, 304, 180, 42);
-  ctx.fillStyle = '#fbbf24';
-  ctx.font = 'bold 22px "IBM Plex Mono", monospace';
-  ctx.fillText(rateM3.toFixed(1).padStart(6, '0'), 256, 332);
-
-  const needleAngle = -Math.PI / 2 + ((rateM3 % 100) / 100) * Math.PI * 2;
-  ctx.strokeStyle = '#dc2626';
-  ctx.lineWidth = 6;
-  ctx.beginPath();
-  ctx.moveTo(256 - Math.cos(needleAngle) * 28, 256 - Math.sin(needleAngle) * 28);
-  ctx.lineTo(256 + Math.cos(needleAngle) * 195, 256 + Math.sin(needleAngle) * 195);
-  ctx.stroke();
+  if (drawNeedle) {
+    const needleAngle = -Math.PI / 2 + ((rateM3 % 100) / 100) * Math.PI * 2;
+    ctx.strokeStyle = '#dc2626';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(256 - Math.cos(needleAngle) * 28, 256 - Math.sin(needleAngle) * 28);
+    ctx.lineTo(256 + Math.cos(needleAngle) * 195, 256 + Math.sin(needleAngle) * 195);
+    ctx.stroke();
+  }
 
   ctx.fillStyle = '#0f172a';
   ctx.beginPath();
@@ -341,6 +360,7 @@ export function createPDMeterFaceTexture(
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;
+  tex.userData = { canvas: c, ctx };
   return tex;
 }
 

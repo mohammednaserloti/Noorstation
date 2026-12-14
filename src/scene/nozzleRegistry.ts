@@ -10,6 +10,8 @@ import {
   VerificationResult,
 } from './types';
 
+const PIPE_HIT_MATERIAL = new THREE.MeshBasicMaterial({ visible: false });
+
 function resolveOwnerNameAr(ownerId: string): string {
   const wellMatch = /^well_(\d+)_(test|s1)_valve$/.exec(ownerId);
   if (wellMatch) {
@@ -364,6 +366,18 @@ export class PipingGraphBuilder {
         if (!isSoftwareGl && seg.radius >= 0.05) mesh.castShadow = true;
         mesh.receiveShadow = true;
         pipeGroup.add(mesh);
+
+        if (seg.radius < 0.14) {
+          const hitR = Math.max(seg.radius * 2.1, 0.14);
+          const hitMesh = new THREE.Mesh(
+            new THREE.CylinderGeometry(hitR, hitR, segLen, 6),
+            PIPE_HIT_MATERIAL,
+          );
+          hitMesh.position.copy(mid);
+          hitMesh.quaternion.setFromUnitVectors(up, dir);
+          hitMesh.userData.skipHighlight = true;
+          pipeGroup.add(hitMesh);
+        }
 
         // Register sleeper / riser supports for realistic ground/elevated anchoring
         const isHorizontal = Math.abs(dir.y) < 0.1;

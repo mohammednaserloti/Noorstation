@@ -169,6 +169,9 @@ export interface CvControllerSettings {
   autoMode: boolean;     // true = AUTO loop, false = MANUAL opening
   manualOpening: number; // 0..1 when autoMode is false
   integralAcc: number;   // accumulated reset term
+  calZeroOffset?: number; // psi residual offset from Zero calibration (0 = calibrated)
+  calSpanScale?: number;  // calibrated span gain multiplier (1.0 = calibrated)
+  calResetTrim?: number;  // manual Reset trim used to cancel residual offset
 }
 
 export type WellRoute = 'prod' | 'test' | 'closed';
@@ -204,11 +207,16 @@ export interface SeparatorSimState {
   pressureSetpoint: number; // default 10, 10, 5, 0
   gaugeGlassOpen: boolean;
   floatIsolated: boolean;
+  floatTopValveOpen: boolean;
+  floatBottomValveOpen: boolean;
+  floatDrainOpen: boolean;
+  floatLevel: number; // 0 - 60 independent float chamber level
   drainOpen: boolean;
   psvSetPressure: number;
   psvOpen: boolean;
   carryOverActive: boolean;
   blowByActive: boolean;
+  emptyAlarmActive: boolean;
 }
 
 export type ActiveFaultScenario =
@@ -238,6 +246,7 @@ export interface SimulationState {
   wells: ManifoldWellState[];
   manualValves: Record<string, number>; // Continuous 0..1 opening for every manual gate valve
   cvControllers: Record<ControlValveId, CvControllerSettings>;
+  cvMotion: Record<ControlValveId, number>; // Opening rate d(opening)/dt for pneumatic vent audio
   instrumentAirOk: boolean;
   airHeaderValveOpen: boolean;
   powerOk: boolean;
@@ -251,6 +260,7 @@ export interface SimulationState {
   highFlareLit: boolean;
   lowFlareLit: boolean;
   pumpsRunning: { a: boolean; b: boolean; c: boolean };
+  pumpsTrippedByLowLevel: boolean;
   pumpsGasCvOpening: number;
   pumpsGasSignalPsi: number;
   testPdUpOpen: boolean;

@@ -28,9 +28,12 @@ import {
   getManualValveMeta,
 } from '../data/equipmentCatalog';
 import { CalibrationModuleId } from '../data/calibrationModules';
+import { GuidedCalibrationSession } from '../data/guidedCalibrationSteps';
 import {
+  fillSeparatorFloatWithGasoil,
   getPipeFlowRate,
   setManualValveOpening,
+  setSeparatorFloatValve,
   updateCvController,
 } from '../simulation/stationSimulation';
 import { EquipmentCutawaySVG } from './EquipmentCutawaySVG';
@@ -86,8 +89,15 @@ const FLUID_LABELS_AR: Record<FluidType, { label: string; dotClass: string }> = 
   pneumatic_signal: { label: 'إشارة هوائية (3–15 psi)', dotClass: 'bg-amber-300' },
 };
 
+const AnchorArrow: React.FC = () => (
+  <div
+    data-anchor-arrow="true"
+    className="pointer-events-none absolute -bottom-2 left-1/2 -translate-x-1/2 h-3.5 w-3.5 rotate-45 border-b border-r border-amber-500/80 bg-stone-900"
+  />
+);
+
 /* ============================================================================
- * 1. Pipe Path Popup
+ * 1. Pipe Path Popup (Compact Floating Callout + Expand Arrow)
  * ==========================================================================*/
 interface PipePathPopupProps {
   pipe: PipeSelectionInfo;
@@ -99,9 +109,9 @@ interface PipePathPopupProps {
 export const PipePathPopup: React.FC<PipePathPopupProps> = ({
   pipe,
   sim,
-  compactTopOffset = false,
   onClose,
 }) => {
+  const [expanded, setExpanded] = useState(false);
   const fluidMeta = FLUID_LABELS_AR[pipe.fluidType] ?? FLUID_LABELS_AR.oil;
   const flowRate = getPipeFlowRate(pipe.id, pipe.fluidType, sim);
   const isFlowing = flowRate > 0.04;
@@ -109,63 +119,78 @@ export const PipePathPopup: React.FC<PipePathPopupProps> = ({
   return (
     <aside
       aria-label="مسار الأنبوب"
-      className={`pointer-events-auto absolute right-2.5 left-2.5 sm:left-auto sm:w-[370px] z-20 rounded-2xl border border-amber-500/70 bg-stone-900/96 p-3.5 shadow-2xl ${
-        compactTopOffset ? 'top-[106px] md:top-[68px]' : 'top-16 sm:top-[68px]'
+      className={`pointer-events-auto relative flex flex-col rounded-2xl border border-amber-500/80 bg-stone-900/96 p-2.5 shadow-2xl ${
+        expanded ? 'w-[min(350px,calc(100vw-20px))]' : 'w-[242px]'
       }`}
     >
-      <div className="flex items-start justify-between gap-2">
+      <AnchorArrow />
+
+      <div className="flex items-start justify-between gap-1.5">
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <span className={`h-2.5 w-2.5 rounded-full shrink-0 ${fluidMeta.dotClass}`} />
-            <span className="text-[11px] font-bold text-amber-300">{fluidMeta.label}</span>
+          <div className="flex items-center gap-1.5">
+            <span className={`h-2 w-2 rounded-full shrink-0 ${fluidMeta.dotClass}`} />
+            <span className="text-[10px] font-bold text-amber-300 truncate">
+              {fluidMeta.label}
+            </span>
           </div>
-          <h2 className="mt-1 text-sm font-bold text-stone-50 leading-snug">
+          <h2 className="mt-0.5 text-xs font-bold text-stone-50 leading-snug truncate">
             {pipe.labelAr}
           </h2>
         </div>
 
-        <button
-          type="button"
-          onClick={onClose}
-          className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer"
-          aria-label="إغلاق"
-        >
-          <X className="h-4 w-4" />
-        </button>
-      </div>
-
-      <div className="mt-3 rounded-xl border border-stone-800 bg-stone-950/80 p-3 space-y-2 text-xs">
-        <div className="flex items-start gap-2">
-          <span className="shrink-0 rounded-md bg-stone-800 px-2 py-0.5 text-[11px] font-bold text-amber-300">
-            من
-          </span>
-          <span className="text-stone-100 font-semibold leading-relaxed">{pipe.fromAr}</span>
-        </div>
-        <div className="flex items-center justify-center text-stone-500">
-          <ArrowLeftRight className="h-3.5 w-3.5 text-amber-400" />
-        </div>
-        <div className="flex items-start gap-2">
-          <span className="shrink-0 rounded-md bg-emerald-950/80 border border-emerald-800/60 px-2 py-0.5 text-[11px] font-bold text-emerald-300">
-            إلى
-          </span>
-          <span className="text-stone-100 font-semibold leading-relaxed">{pipe.toAr}</span>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            aria-expanded={expanded}
+            title={expanded ? 'تصغير' : 'توسيع'}
+            className="flex h-7 w-7 items-center justify-center rounded-lg border border-amber-500/50 bg-amber-500/15 text-amber-300 hover:bg-amber-500/30 cursor-pointer"
+          >
+            {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer"
+            aria-label="إغلاق"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       </div>
 
-      <div className="mt-2.5 flex items-center justify-between rounded-xl border border-stone-800 bg-stone-950/60 px-3 py-2 text-xs">
-        <span className="text-stone-400">حالة الجريان الحالية</span>
-        <span
-          className={`font-bold ${isFlowing ? 'text-emerald-300' : 'text-stone-400'}`}
-        >
-          {isFlowing ? 'جريان نشط داخل الأنبوب' : 'متوقف / معزول حالياً'}
+      <div className="mt-1.5 flex items-center justify-between rounded-lg bg-stone-950/75 px-2 py-1 text-[11px]">
+        <span className="text-stone-400">الجريان</span>
+        <span className={`font-bold ${isFlowing ? 'text-emerald-300' : 'text-stone-400'}`}>
+          {isFlowing ? 'نشط' : 'متوقف'}
         </span>
       </div>
+
+      {expanded && (
+        <div className="mt-2 max-h-[48vh] overflow-y-auto space-y-2 rounded-xl border border-stone-800 bg-stone-950/80 p-2.5 text-xs">
+          <div className="flex items-start gap-2">
+            <span className="shrink-0 rounded-md bg-stone-800 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+              من
+            </span>
+            <span className="text-stone-100 font-semibold leading-relaxed">{pipe.fromAr}</span>
+          </div>
+          <div className="flex items-center justify-center text-stone-500">
+            <ArrowLeftRight className="h-3.5 w-3.5 text-amber-400" />
+          </div>
+          <div className="flex items-start gap-2">
+            <span className="shrink-0 rounded-md bg-emerald-950/80 border border-emerald-800/60 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+              إلى
+            </span>
+            <span className="text-stone-100 font-semibold leading-relaxed">{pipe.toAr}</span>
+          </div>
+        </div>
+      )}
     </aside>
   );
 };
 
 /* ============================================================================
- * 2. Manual Gate Valve Popup (Title + 0..100% Slider + Expand Arrow)
+ * 2. Manual Gate Valve Popup (Compact Callout + Slider + Expand Arrow)
  * ==========================================================================*/
 interface ManualValvePopupProps {
   valveId: string;
@@ -179,7 +204,6 @@ interface ManualValvePopupProps {
 export const ManualValvePopup: React.FC<ManualValvePopupProps> = ({
   valveId,
   sim,
-  compactTopOffset = false,
   onUpdateSim,
   onClose,
   onZoomTo,
@@ -194,80 +218,88 @@ export const ManualValvePopup: React.FC<ManualValvePopupProps> = ({
   return (
     <aside
       aria-label="تحكم بالصمام اليدوي"
-      className={`pointer-events-auto absolute right-2.5 left-2.5 sm:left-auto sm:w-[375px] z-20 flex flex-col overflow-hidden rounded-2xl border border-amber-500/70 bg-stone-900/96 shadow-2xl ${
-        compactTopOffset
-          ? 'top-[106px] md:top-[68px] max-h-[calc(100vh-13.5rem)]'
-          : 'top-16 sm:top-[68px] max-h-[calc(100vh-11.5rem)]'
+      className={`pointer-events-auto relative flex flex-col rounded-2xl border border-amber-500/80 bg-stone-900/96 p-2.5 shadow-2xl ${
+        expanded ? 'w-[min(355px,calc(100vw-20px))]' : 'w-[248px]'
       }`}
     >
-      {/* Header */}
-      <div className="flex items-start justify-between gap-2 px-3.5 pt-3 pb-2 border-b border-stone-800">
+      <AnchorArrow />
+
+      <div className="flex items-start justify-between gap-1.5 pb-1.5 border-b border-stone-800">
         <div className="min-w-0">
-          <h2 className="text-sm font-bold text-stone-50 leading-snug">
+          <h2 className="text-xs font-bold text-stone-50 leading-snug truncate">
             {meta.titleAr}
           </h2>
-          <div className="mt-0.5 text-[11px] font-mono-num text-amber-400">
+          <div className="text-[10px] font-mono-num text-amber-400 truncate">
             {meta.tagCode}
           </div>
         </div>
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
+            onClick={() => setExpanded((v) => !v)}
+            aria-expanded={expanded}
+            title={expanded ? 'تصغير' : 'توسيع'}
+            className="flex h-7 w-7 items-center justify-center rounded-lg border border-amber-500/50 bg-amber-500/15 text-amber-300 hover:bg-amber-500/30 cursor-pointer"
+          >
+            {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+          </button>
+          <button
+            type="button"
             onClick={() => onZoomTo(valveId)}
-            className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg border border-stone-700 bg-stone-800 text-amber-300 hover:bg-stone-700 cursor-pointer"
-            title="تقريب الكاميرا على الصمام"
+            className="flex h-7 w-7 items-center justify-center rounded-lg border border-stone-700 bg-stone-800 text-amber-300 hover:bg-stone-700 cursor-pointer"
+            title="تقريب الكاميرا"
             aria-label="تقريب الكاميرا"
           >
-            <Focus className="h-4 w-4" />
+            <Focus className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer"
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer"
             aria-label="إغلاق"
           >
-            <X className="h-4 w-4" />
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
 
-      {/* Opening Slider Body */}
-      <div className="p-3.5 space-y-2.5">
-        <div className="rounded-xl border border-stone-800 bg-stone-950/80 p-3 space-y-2">
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-stone-300 font-semibold">مقدار فتحة الصمام</span>
-            <span
-              className={`font-mono-num font-bold ${
-                meta.openingPct <= 4
-                  ? 'text-red-300'
-                  : meta.openingPct >= 96
-                    ? 'text-emerald-300'
-                    : 'text-amber-300'
-              }`}
-            >
-              {meta.openingPct <= 4
-                ? `مغلق (${meta.openingPct}%)`
+      {/* Compact slider always accessible */}
+      <div className="mt-2 space-y-1.5 rounded-xl border border-stone-800 bg-stone-950/80 p-2">
+        <div className="flex items-center justify-between text-[11px]">
+          <span className="text-stone-300 font-semibold">الفتحة</span>
+          <span
+            className={`font-mono-num font-bold ${
+              meta.openingPct <= 4
+                ? 'text-red-300'
                 : meta.openingPct >= 96
-                  ? `فتح كامل (${meta.openingPct}%)`
-                  : `${meta.openingPct}%`}
-            </span>
-          </div>
+                  ? 'text-emerald-300'
+                  : 'text-amber-300'
+            }`}
+          >
+            {meta.openingPct <= 4
+              ? `مغلق (${meta.openingPct}%)`
+              : meta.openingPct >= 96
+                ? `فتح كامل (${meta.openingPct}%)`
+                : `${meta.openingPct}%`}
+          </span>
+        </div>
 
-          <input
-            type="range"
-            min={0}
-            max={100}
-            step={2}
-            value={meta.openingPct}
-            onChange={(e) => setOpeningPct(Number(e.target.value))}
-            className="w-full accent-amber-500 cursor-pointer"
-          />
+        <input
+          type="range"
+          min={0}
+          max={100}
+          step={2}
+          value={meta.openingPct}
+          onChange={(e) => setOpeningPct(Number(e.target.value))}
+          className="w-full accent-amber-500 cursor-pointer"
+        />
 
-          <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+        {expanded && (
+          <div className="grid grid-cols-3 gap-1 pt-0.5 text-[10px]">
             <button
               type="button"
               onClick={() => setOpeningPct(0)}
-              className={`rounded-lg border py-1.5 font-bold cursor-pointer ${
+              className={`rounded-lg border py-1 font-bold cursor-pointer ${
                 meta.openingPct <= 4
                   ? 'border-red-500 bg-red-950/80 text-red-200'
                   : 'border-stone-700 bg-stone-800 text-stone-300 hover:bg-stone-700'
@@ -278,7 +310,7 @@ export const ManualValvePopup: React.FC<ManualValvePopupProps> = ({
             <button
               type="button"
               onClick={() => setOpeningPct(50)}
-              className={`rounded-lg border py-1.5 font-bold cursor-pointer ${
+              className={`rounded-lg border py-1 font-bold cursor-pointer ${
                 meta.openingPct > 4 && meta.openingPct < 96
                   ? 'border-amber-500 bg-amber-950/80 text-amber-200'
                   : 'border-stone-700 bg-stone-800 text-stone-300 hover:bg-stone-700'
@@ -289,58 +321,42 @@ export const ManualValvePopup: React.FC<ManualValvePopupProps> = ({
             <button
               type="button"
               onClick={() => setOpeningPct(100)}
-              className={`rounded-lg border py-1.5 font-bold cursor-pointer ${
+              className={`rounded-lg border py-1 font-bold cursor-pointer ${
                 meta.openingPct >= 96
                   ? 'border-emerald-500 bg-emerald-950/80 text-emerald-200'
                   : 'border-stone-700 bg-stone-800 text-stone-300 hover:bg-stone-700'
               }`}
             >
-              فتح كامل (100%)
+              فتح كامل
             </button>
-          </div>
-        </div>
-
-        {/* Small Expand Arrow for Valve Details & Location */}
-        <button
-          type="button"
-          onClick={() => setExpanded((e) => !e)}
-          aria-expanded={expanded}
-          className="flex w-full items-center justify-between rounded-xl border border-stone-800 bg-stone-950/60 px-3 py-2 text-xs font-semibold text-stone-300 hover:bg-stone-800/80 cursor-pointer"
-        >
-          <span>تفاصيل الصمام ووظيفته وموقعه</span>
-          {expanded ? (
-            <ChevronUp className="h-4 w-4 text-amber-400" />
-          ) : (
-            <ChevronDown className="h-4 w-4 text-amber-400" />
-          )}
-        </button>
-
-        {expanded && (
-          <div className="max-h-[42vh] overflow-y-auto space-y-2.5 rounded-xl border border-stone-800 bg-stone-950/75 p-3 text-xs">
-            <div>
-              <div className="flex items-center gap-1.5 font-bold text-amber-300 mb-1">
-                <Wrench className="h-3.5 w-3.5" />
-                <span>ماذا يفعل الصمام؟</span>
-              </div>
-              <p className="text-stone-200 leading-relaxed">{meta.whatItDoesAr}</p>
-            </div>
-            <div className="border-t border-stone-800 pt-2">
-              <div className="flex items-center gap-1.5 font-bold text-sky-300 mb-1">
-                <MapPin className="h-3.5 w-3.5" />
-                <span>الموقع في المحطة</span>
-              </div>
-              <p className="text-stone-200 leading-relaxed">{meta.locationAr}</p>
-            </div>
           </div>
         )}
       </div>
+
+      {expanded && (
+        <div className="mt-2 max-h-[38vh] overflow-y-auto space-y-2 rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 text-xs">
+          <div>
+            <div className="flex items-center gap-1 font-bold text-amber-300 mb-0.5">
+              <Wrench className="h-3.5 w-3.5" />
+              <span>ماذا يفعل الصمام؟</span>
+            </div>
+            <p className="text-stone-200 leading-relaxed">{meta.whatItDoesAr}</p>
+          </div>
+          <div className="border-t border-stone-800 pt-2">
+            <div className="flex items-center gap-1 font-bold text-sky-300 mb-0.5">
+              <MapPin className="h-3.5 w-3.5" />
+              <span>الموقع في المحطة</span>
+            </div>
+            <p className="text-stone-200 leading-relaxed">{meta.locationAr}</p>
+          </div>
+        </div>
+      )}
     </aside>
   );
 };
 
 /* ============================================================================
- * 3. Pneumatic Control Valve Popup (Name + 3 Icons: Details | Control | Cal)
- *    Strictly shows ONLY the clicked valve's details, tuning, and calibration!
+ * 3. Pneumatic Control Valve Popup (Compact Callout + Expand Arrow)
  * ==========================================================================*/
 interface ControlValvePopupProps {
   cvId: ControlValveId;
@@ -349,24 +365,39 @@ interface ControlValvePopupProps {
   onUpdateSim: (updater: (prev: SimulationState) => SimulationState) => void;
   onClose: () => void;
   onZoomTo: (id: string) => void;
+  onFocusCalibrationTarget?: (id: string) => void;
+  onStartGuidedCalibration?: (opts: { deviceId: string; moduleId: CalibrationModuleId }) => void;
+  pausedCalibration?: GuidedCalibrationSession | null;
+  onResumeGuidedCalibration?: () => void;
 }
 
 export const ControlValvePopup: React.FC<ControlValvePopupProps> = ({
   cvId,
   sim,
-  compactTopOffset = false,
   onUpdateSim,
   onClose,
   onZoomTo,
+  onFocusCalibrationTarget,
+  onStartGuidedCalibration,
+  pausedCalibration,
+  onResumeGuidedCalibration,
 }) => {
-  const [activeIcon, setActiveIcon] = useState<'none' | 'details' | 'control' | 'calibration'>('none');
+  const [expanded, setExpanded] = useState(false);
+  const [activeIcon, setActiveIcon] = useState<'details' | 'control' | 'calibration'>('control');
   const info = getEquipmentInfo(cvId, {
     flareLit: sim.highFlareLit || sim.lowFlareLit,
     sim,
   });
-  const ctrl = sim.cvControllers[cvId];
   const isGas = cvId.includes('_gas_train_cv');
-  const isPumpsGas = cvId === 'pumps_gas_cv';
+  const feedingControllerName = (() => {
+    if (cvId === 'test_oil_train_cv') return 'LC-2503 (عازلة الاختبار)';
+    if (cvId === 'sep1_oil_train_cv') return 'LC-2502 (S1)';
+    if (cvId === 'sep2_oil_train_cv') return 'LC-2503 (S2)';
+    if (cvId === 'sep_test_gas_train_cv') return 'PC-4150K (غاز Test)';
+    if (cvId === 'sep_1_gas_train_cv') return 'PC-4150K (غاز S1)';
+    if (cvId === 'sep_2_gas_train_cv') return 'PC-4150K (غاز S2)';
+    return 'Masoneilan 12813 (S3)';
+  })();
   const liveOpeningPct = (() => {
     if (cvId === 'test_oil_train_cv') return Math.round(sim.separators.sep_test.oilCvOpening * 100);
     if (cvId === 'sep1_oil_train_cv') return Math.round(sim.separators.sep_1.oilCvOpening * 100);
@@ -386,282 +417,179 @@ export const ControlValvePopup: React.FC<ControlValvePopupProps> = ({
     return sim.pumpsGasSignalPsi;
   })();
 
-  const toggleTab = (tab: 'details' | 'control' | 'calibration') => {
-    setActiveIcon((prev) => (prev === tab ? 'none' : tab));
-  };
-
-  const patchCtrl = (patch: Partial<typeof ctrl>) => {
-    onUpdateSim((prev) => updateCvController(prev, cvId, patch));
-  };
-
   return (
     <aside
       aria-label="صمام السيطرة الهوائي"
-      className={`pointer-events-auto absolute right-2.5 left-2.5 sm:left-auto sm:w-[400px] z-20 flex flex-col overflow-hidden rounded-2xl border border-amber-500/70 bg-stone-900/96 shadow-2xl ${
-        compactTopOffset
-          ? 'top-[106px] md:top-[68px] max-h-[calc(100vh-13.5rem)]'
-          : 'top-16 sm:top-[68px] max-h-[calc(100vh-11.5rem)]'
+      className={`pointer-events-auto relative flex flex-col rounded-2xl border border-amber-500/80 bg-stone-900/96 shadow-2xl ${
+        expanded ? 'w-[min(380px,calc(100vw-20px))]' : 'w-[248px]'
       }`}
     >
-      {/* Header: ONLY clicked valve name */}
-      <div className="flex items-start justify-between gap-2 px-3.5 pt-3 pb-2 border-b border-stone-800">
+      <AnchorArrow />
+
+      <div className="flex items-start justify-between gap-1.5 px-2.5 pt-2.5 pb-1.5 border-b border-stone-800">
         <div className="min-w-0">
-          <h2 className="text-sm font-bold text-stone-50 leading-snug">
+          <h2 className="text-xs font-bold text-stone-50 leading-snug truncate">
             {info.nameAr}
           </h2>
-          <div className="mt-0.5 text-[11px] font-mono-num text-amber-400">
+          <div className="text-[10px] font-mono-num text-amber-400 truncate">
             {info.tagCode}
           </div>
         </div>
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
+            onClick={() => setExpanded((v) => !v)}
+            aria-expanded={expanded}
+            title={expanded ? 'تصغير' : 'توسيع'}
+            className="flex h-7 w-7 items-center justify-center rounded-lg border border-amber-500/50 bg-amber-500/15 text-amber-300 hover:bg-amber-500/30 cursor-pointer"
+          >
+            {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+          </button>
+          <button
+            type="button"
             onClick={() => onZoomTo(cvId)}
-            className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg border border-stone-700 bg-stone-800 text-amber-300 hover:bg-stone-700 cursor-pointer"
-            title="تقريب الكاميرا على الصمام"
+            className="flex h-7 w-7 items-center justify-center rounded-lg border border-stone-700 bg-stone-800 text-amber-300 hover:bg-stone-700 cursor-pointer"
+            title="تقريب الكاميرا"
             aria-label="تقريب الكاميرا"
           >
-            <Focus className="h-4 w-4" />
+            <Focus className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer"
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer"
             aria-label="إغلاق"
           >
-            <X className="h-4 w-4" />
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
 
-      {/* 3 Icons Directly Under Name: Details | Control (Setpoint/PB/Reset) | Calibration */}
-      <div className="grid grid-cols-3 gap-1.5 border-b border-stone-800 bg-stone-950/65 px-3 py-2">
-        <button
-          type="button"
-          onClick={() => toggleTab('details')}
-          className={`flex min-h-[42px] flex-col items-center justify-center gap-1 rounded-xl border py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
-            activeIcon === 'details'
-              ? 'border-amber-400 bg-amber-500 text-stone-950'
-              : 'border-stone-700 bg-stone-800/80 text-stone-200 hover:bg-stone-700'
-          }`}
-        >
-          <Info className="h-4 w-4" />
-          <span>التفاصيل</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => toggleTab('control')}
-          className={`flex min-h-[42px] flex-col items-center justify-center gap-1 rounded-xl border py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
-            activeIcon === 'control'
-              ? 'border-amber-400 bg-amber-500 text-stone-950'
-              : 'border-stone-700 bg-stone-800/80 text-stone-200 hover:bg-stone-700'
-          }`}
-        >
-          <Gauge className="h-4 w-4" />
-          <span>التحكم</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => toggleTab('calibration')}
-          className={`flex min-h-[42px] flex-col items-center justify-center gap-1 rounded-xl border py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
-            activeIcon === 'calibration'
-              ? 'border-amber-400 bg-amber-500 text-stone-950'
-              : 'border-stone-700 bg-stone-800/80 text-stone-200 hover:bg-stone-700'
-          }`}
-        >
-          <Sliders className="h-4 w-4" />
-          <span>المعايرة</span>
-        </button>
+      {/* Compact live metrics strip */}
+      <div className="grid grid-cols-2 gap-1.5 px-2.5 py-1.5 font-mono-num text-[11px]">
+        <div className="flex items-center justify-between rounded-lg bg-stone-950/75 px-2 py-1">
+          <span className="text-stone-400">الفتحة</span>
+          <span className="font-bold text-emerald-300">{liveOpeningPct}%</span>
+        </div>
+        <div className="flex items-center justify-between rounded-lg bg-stone-950/75 px-2 py-1">
+          <span className="text-stone-400">الدخل</span>
+          <span className="font-bold text-amber-300">{liveSignalPsi.toFixed(1)} psi</span>
+        </div>
       </div>
 
-      {/* Body for the Selected Icon Only */}
-      {activeIcon !== 'none' && (
-        <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
-          {activeIcon === 'details' && (
-            <>
-              <div className="flex items-center justify-between rounded-xl border border-stone-800 bg-stone-950/75 px-3 py-2 text-xs">
-                <span className="text-stone-400">الحالة الحية</span>
-                <span className="font-bold text-emerald-300">{info.statusLabel}</span>
-              </div>
+      {expanded && (
+        <>
+          <div className="grid grid-cols-3 gap-1.5 border-y border-stone-800 bg-stone-950/65 px-2.5 py-2">
+            <button
+              type="button"
+              onClick={() => setActiveIcon('details')}
+              className={`flex min-h-[36px] items-center justify-center gap-1 rounded-xl border py-1 text-[11px] font-bold cursor-pointer ${
+                activeIcon === 'details'
+                  ? 'border-amber-400 bg-amber-500 text-stone-950'
+                  : 'border-stone-700 bg-stone-800/80 text-stone-200 hover:bg-stone-700'
+              }`}
+            >
+              <Info className="h-3.5 w-3.5" />
+              <span>التفاصيل</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveIcon('control')}
+              className={`flex min-h-[36px] items-center justify-center gap-1 rounded-xl border py-1 text-[11px] font-bold cursor-pointer ${
+                activeIcon === 'control'
+                  ? 'border-amber-400 bg-amber-500 text-stone-950'
+                  : 'border-stone-700 bg-stone-800/80 text-stone-200 hover:bg-stone-700'
+              }`}
+            >
+              <Gauge className="h-3.5 w-3.5" />
+              <span>الحالة</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveIcon('calibration')}
+              className={`flex min-h-[36px] items-center justify-center gap-1 rounded-xl border py-1 text-[11px] font-bold cursor-pointer ${
+                activeIcon === 'calibration'
+                  ? 'border-amber-400 bg-amber-500 text-stone-950'
+                  : 'border-stone-700 bg-stone-800/80 text-stone-200 hover:bg-stone-700'
+              }`}
+            >
+              <Sliders className="h-3.5 w-3.5" />
+              <span>المعايرة</span>
+            </button>
+          </div>
 
-              <div>
-                <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-amber-300">
-                  <Wrench className="h-3.5 w-3.5" />
-                  <span>وظيفة هذا الصمام</span>
+          <div className="max-h-[48vh] overflow-y-auto p-3 space-y-2.5">
+            {activeIcon === 'details' && (
+              <>
+                <div className="flex items-center justify-between rounded-xl border border-stone-800 bg-stone-950/75 px-3 py-2 text-xs">
+                  <span className="text-stone-400">الحالة الحية</span>
+                  <span className="font-bold text-emerald-300">{info.statusLabel}</span>
                 </div>
                 <p className="text-xs text-stone-200 leading-relaxed">{info.functionAr}</p>
-              </div>
-
-              <div>
                 <EquipmentCutawaySVG type="control_valve" tagCode={info.tagCode} />
-                <p className="mt-2 text-xs text-stone-300 leading-relaxed">{info.howItWorksAr}</p>
-              </div>
+                <p className="text-xs text-stone-300 leading-relaxed">{info.howItWorksAr}</p>
+              </>
+            )}
 
-              <dl className="space-y-1.5 border-t border-stone-800 pt-2.5 text-xs">
-                {info.specs.map((sp, i) => (
-                  <div
-                    key={i}
-                    className="flex items-center justify-between gap-2 rounded-lg bg-stone-950/70 px-2.5 py-1.5"
-                  >
-                    <dt className="text-stone-400 shrink-0">{sp.label}</dt>
-                    <dd className="font-mono-num text-stone-100 text-left">{sp.value}</dd>
-                  </div>
-                ))}
-              </dl>
-            </>
-          )}
-
-          {activeIcon === 'control' && (
-            <div className="space-y-2.5 text-xs">
-              <div className="grid grid-cols-2 gap-1.5 font-mono-num">
-                <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 text-center">
-                  <div className="text-[10px] text-stone-400">فتحة الصمام الحية</div>
-                  <div className="mt-0.5 text-sm font-bold text-emerald-300">
-                    {liveOpeningPct}%
-                  </div>
-                </div>
-                <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 text-center">
-                  <div className="text-[10px] text-stone-400">إشارة الهواء</div>
-                  <div className="mt-0.5 text-sm font-bold text-amber-300">
-                    {liveSignalPsi.toFixed(1)} psi
-                  </div>
-                </div>
-              </div>
-
-              {/* Auto / Manual Mode */}
-              <div className="flex items-center justify-between rounded-xl border border-stone-800 bg-stone-950/75 p-2.5">
-                <div>
-                  <div className="font-bold text-stone-100">نمط تشغيل الصمام</div>
-                  <div className="text-[11px] text-stone-400">
-                    {ctrl.autoMode
-                      ? 'تلقائي حسب نقطة الضبط (Setpoint)'
-                      : 'تحكم يدوي مباشر بنسبة الفتح'}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    patchCtrl({
-                      autoMode: !ctrl.autoMode,
-                      manualOpening: liveOpeningPct / 100,
-                    })
-                  }
-                  className={`rounded-lg px-3 py-1.5 text-xs font-bold cursor-pointer ${
-                    ctrl.autoMode
-                      ? 'bg-emerald-600 text-stone-950'
-                      : 'bg-amber-500 text-stone-950'
-                  }`}
-                >
-                  {ctrl.autoMode ? 'تلقائي' : 'يدوي'}
-                </button>
-              </div>
-
-              {!ctrl.autoMode && (
-                <div className="rounded-xl border border-amber-700/60 bg-amber-950/25 p-3 space-y-1.5">
+            {activeIcon === 'control' && (
+              <div className="space-y-2 text-xs">
+                <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 space-y-1.5">
                   <div className="flex justify-between">
-                    <span className="font-bold text-amber-200">فتحة الصمام اليدوية</span>
-                    <span className="font-mono-num font-bold text-amber-300">
-                      {Math.round(ctrl.manualOpening * 100)}%
+                    <span className="text-stone-400">نوع الأمان (Fail-Safe)</span>
+                    <span className="font-bold text-amber-300">
+                      {isGas ? 'Air To Close (ATC)' : 'Air To Open (ATO)'}
                     </span>
                   </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    step={2}
-                    value={Math.round(ctrl.manualOpening * 100)}
-                    onChange={(e) => patchCtrl({ manualOpening: Number(e.target.value) / 100 })}
-                    className="w-full accent-amber-500 cursor-pointer"
-                  />
+                  <div className="flex justify-between">
+                    <span className="text-stone-400">هواء التغذية (3582)</span>
+                    <span
+                      className={`font-bold ${
+                        sim.instrumentAirOk && sim.airHeaderValveOpen && sim.airTankBar > 1.4
+                          ? 'text-emerald-300'
+                          : 'text-red-300'
+                      }`}
+                    >
+                      {sim.instrumentAirOk && sim.airHeaderValveOpen && sim.airTankBar > 1.4
+                        ? '20 psi متصل'
+                        : 'مقطوع!'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-stone-400">المسيطر المغذي</span>
+                    <span className="font-bold text-sky-300">{feedingControllerName}</span>
+                  </div>
                 </div>
-              )}
-
-              {/* Setpoint + Proportional Band + Reset */}
-              <div className="rounded-xl border border-stone-800 bg-stone-950/80 p-3 space-y-3">
-                <div>
-                  <div className="flex justify-between mb-1">
-                    <span className="font-semibold text-stone-200">
-                      نقطة الضبط (Set Point)
-                    </span>
-                    <span className="font-mono-num font-bold text-amber-300">
-                      {isGas
-                        ? `${ctrl.setpoint.toFixed(1)} kg/cm²`
-                        : `${ctrl.setpoint.toFixed(0)} / 60`}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={isGas ? 1 : 5}
-                    max={isGas ? 14 : isPumpsGas ? 50 : 55}
-                    step={isGas ? 0.5 : 1}
-                    value={ctrl.setpoint}
-                    onChange={(e) => patchCtrl({ setpoint: Number(e.target.value) })}
-                    className="w-full accent-amber-500 cursor-pointer"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex justify-between mb-1">
-                    <span className="font-semibold text-stone-200">
-                      نطاق التناسب (Proportional Band)
-                    </span>
-                    <span className="font-mono-num font-bold text-sky-300">
-                      {ctrl.pbPct.toFixed(0)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={10}
-                    max={200}
-                    step={5}
-                    value={ctrl.pbPct}
-                    onChange={(e) => patchCtrl({ pbPct: Number(e.target.value) })}
-                    className="w-full accent-sky-400 cursor-pointer"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex justify-between mb-1">
-                    <span className="font-semibold text-stone-200">
-                      الإرجاع التكاملي (Reset)
-                    </span>
-                    <span className="font-mono-num font-bold text-emerald-300">
-                      {ctrl.resetRate.toFixed(1)} / min
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={4}
-                    step={0.1}
-                    value={ctrl.resetRate}
-                    onChange={(e) => patchCtrl({ resetRate: Number(e.target.value) })}
-                    className="w-full accent-emerald-400 cursor-pointer"
-                  />
+                <div className="rounded-xl border border-sky-800/60 bg-sky-950/30 p-2.5 text-[11px] text-sky-200 leading-relaxed">
+                  يتبع إشارة 3–15 psi القادمة من {feedingControllerName}. لتغيير الضبط ادخل على المسيطر، أو استخدم صمامات العزل والـ Bypass اليدوية.
                 </div>
               </div>
-            </div>
-          )}
+            )}
 
-          {activeIcon === 'calibration' && (
-            <CalibrationPanel
-              key={cvId}
-              initialModuleId="positioner_3582"
-              singleModuleOnly={true}
-              deviceHeaderAr={info.nameAr}
-              contextNoteAr={`معايرة خاصة بهذا الصمام فقط (${info.tagCode}) — ضبط تطابق إشارة 3–15 psi مع حركة الساق عبر Fisher 3582 Positioner.`}
-            />
-          )}
-        </div>
+            {activeIcon === 'calibration' && (
+              <CalibrationPanel
+                key={cvId}
+                initialModuleId="positioner_3582"
+                singleModuleOnly={true}
+                deviceHeaderAr={info.nameAr}
+                contextNoteAr={`معايرة البوزشنر Fisher 3582 الخاصة بهذا الصمام فقط (${info.tagCode}).`}
+                deviceId={cvId}
+                sim={sim}
+                onUpdateSim={onUpdateSim}
+                onFocusTarget={onFocusCalibrationTarget}
+                onStartGuidedCalibration={onStartGuidedCalibration}
+                pausedCalibration={pausedCalibration}
+                onResumeGuidedCalibration={onResumeGuidedCalibration}
+              />
+            )}
+          </div>
+        </>
       )}
     </aside>
   );
 };
 
 /* ============================================================================
- * 4. Separator Popup (Name + 2 Icons: Details | Transparency)
+ * 4. Separator Popup (Compact Callout + Expand Arrow)
  * ==========================================================================*/
 interface SeparatorPopupProps {
   sepId: SeparatorId;
@@ -678,13 +606,12 @@ export const SeparatorPopup: React.FC<SeparatorPopupProps> = ({
   sepId,
   sim,
   isTransparent,
-  compactTopOffset = false,
   onToggleTransparency,
   onUpdateSim,
   onClose,
   onZoomTo,
 }) => {
-  const [showDetails, setShowDetails] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const info = getEquipmentInfo(sepId, {
     flareLit: sim.highFlareLit || sim.lowFlareLit,
     sim,
@@ -703,167 +630,147 @@ export const SeparatorPopup: React.FC<SeparatorPopupProps> = ({
   return (
     <aside
       aria-label="بطاقة العازلة"
-      className={`pointer-events-auto absolute right-2.5 left-2.5 sm:left-auto sm:w-[400px] z-20 flex flex-col overflow-hidden rounded-2xl border border-amber-500/70 bg-stone-900/96 shadow-2xl ${
-        compactTopOffset
-          ? 'top-[106px] md:top-[68px] max-h-[calc(100vh-13.5rem)]'
-          : 'top-16 sm:top-[68px] max-h-[calc(100vh-11.5rem)]'
+      className={`pointer-events-auto relative flex flex-col rounded-2xl border border-amber-500/80 bg-stone-900/96 shadow-2xl ${
+        expanded ? 'w-[min(380px,calc(100vw-20px))]' : 'w-[248px]'
       }`}
     >
-      {/* Header: ONLY Separator Name */}
-      <div className="flex items-start justify-between gap-2 px-3.5 pt-3 pb-2 border-b border-stone-800">
+      <AnchorArrow />
+
+      <div className="flex items-start justify-between gap-1.5 px-2.5 pt-2.5 pb-1.5 border-b border-stone-800">
         <div className="min-w-0">
-          <h2 className="text-sm font-bold text-stone-50 leading-snug">
+          <h2 className="text-xs font-bold text-stone-50 leading-snug truncate">
             {info.nameAr}
           </h2>
-          <div className="mt-0.5 text-[11px] font-mono-num text-amber-400">
+          <div className="text-[10px] font-mono-num text-amber-400 truncate">
             {info.tagCode}
           </div>
         </div>
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
+            onClick={() => setExpanded((v) => !v)}
+            aria-expanded={expanded}
+            title={expanded ? 'تصغير' : 'توسيع'}
+            className="flex h-7 w-7 items-center justify-center rounded-lg border border-amber-500/50 bg-amber-500/15 text-amber-300 hover:bg-amber-500/30 cursor-pointer"
+          >
+            {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+          </button>
+          <button
+            type="button"
             onClick={() => onZoomTo(sepId)}
-            className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg border border-stone-700 bg-stone-800 text-amber-300 hover:bg-stone-700 cursor-pointer"
-            title="تقريب الكاميرا على العازلة"
+            className="flex h-7 w-7 items-center justify-center rounded-lg border border-stone-700 bg-stone-800 text-amber-300 hover:bg-stone-700 cursor-pointer"
+            title="تقريب الكاميرا"
             aria-label="تقريب الكاميرا"
           >
-            <Focus className="h-4 w-4" />
+            <Focus className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer"
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer"
             aria-label="إغلاق"
           >
-            <X className="h-4 w-4" />
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
 
-      {/* 2 Icons Directly Under Name: Details | Transparency */}
-      <div className="grid grid-cols-2 gap-2 border-b border-stone-800 bg-stone-950/65 px-3 py-2">
-        <button
-          type="button"
-          onClick={() => setShowDetails((v) => !v)}
-          className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border py-1.5 text-xs font-bold transition-colors cursor-pointer ${
-            showDetails
-              ? 'border-amber-400 bg-amber-500 text-stone-950'
-              : 'border-stone-700 bg-stone-800/80 text-stone-200 hover:bg-stone-700'
-          }`}
-        >
-          <Info className="h-4 w-4" />
-          <span>تفاصيل العازلة</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onToggleTransparency(sepId)}
-          className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border py-1.5 text-xs font-bold transition-colors cursor-pointer ${
-            isTransparent
-              ? 'border-emerald-400 bg-emerald-600 text-stone-950'
-              : 'border-stone-700 bg-stone-800/80 text-stone-200 hover:bg-stone-700'
-          }`}
-        >
-          {isTransparent ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
-          <span>{isTransparent ? 'إلغاء الشفافية' : 'شفافية العازلة'}</span>
-        </button>
+      {/* Compact live metrics */}
+      <div className="grid grid-cols-2 gap-1.5 px-2.5 py-1.5 font-mono-num text-[11px]">
+        <div className="flex items-center justify-between rounded-lg bg-stone-950/75 px-2 py-1">
+          <span className="text-stone-400">المستوى</span>
+          <span className="font-bold text-amber-300">{s.level.toFixed(1)}/60</span>
+        </div>
+        <div className="flex items-center justify-between rounded-lg bg-stone-950/75 px-2 py-1">
+          <span className="text-stone-400">الضغط</span>
+          <span className="font-bold text-sky-300">{s.pressure.toFixed(1)}</span>
+        </div>
       </div>
 
-      {/* Expanded Separator Details */}
-      {showDetails && (
-        <div className="flex-1 overflow-y-auto p-3.5 space-y-3 text-xs">
-          <div className="grid grid-cols-3 gap-1.5 text-center font-mono-num">
-            <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2">
-              <div className="text-[10px] text-stone-400">المستوى</div>
-              <div className="mt-0.5 text-sm font-bold text-amber-300">
-                {s.level.toFixed(1)}/60
-              </div>
-            </div>
-            <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2">
-              <div className="text-[10px] text-stone-400">الضغط</div>
-              <div className="mt-0.5 text-sm font-bold text-sky-300">
-                {s.pressure.toFixed(1)}
-              </div>
-            </div>
-            <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2">
-              <div className="text-[10px] text-stone-400">الحرارة</div>
-              <div className="mt-0.5 text-sm font-bold text-emerald-300">
-                {s.temp.toFixed(0)}°C
-              </div>
-            </div>
+      {expanded && (
+        <>
+          <div className="px-2.5 pb-2">
+            <button
+              type="button"
+              onClick={() => onToggleTransparency(sepId)}
+              className={`flex w-full min-h-[36px] items-center justify-center gap-1.5 rounded-xl border py-1 text-xs font-bold cursor-pointer ${
+                isTransparent
+                  ? 'border-emerald-400 bg-emerald-600 text-stone-950'
+                  : 'border-stone-700 bg-stone-800/80 text-stone-200 hover:bg-stone-700'
+              }`}
+            >
+              {isTransparent ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
+              <span>{isTransparent ? 'إلغاء الشفافية' : 'شفافية العازلة'}</span>
+            </button>
           </div>
 
-          <div className="flex items-center gap-2 rounded-xl border border-stone-800 bg-stone-950/70 px-3 py-2">
-            <Activity className="h-4 w-4 shrink-0 text-amber-400" />
-            <span className="text-stone-200">{info.statusLabel}</span>
-          </div>
+          <div className="max-h-[48vh] overflow-y-auto border-t border-stone-800 p-3 space-y-2.5 text-xs">
+            <div className="flex items-center gap-2 rounded-xl border border-stone-800 bg-stone-950/70 px-3 py-2">
+              <Activity className="h-4 w-4 shrink-0 text-amber-400" />
+              <span className="text-stone-200">{info.statusLabel}</span>
+            </div>
 
-          <div>
-            <div className="mb-1 font-bold text-amber-300">الوظيفة الهندسية</div>
             <p className="text-stone-200 leading-relaxed">{info.functionAr}</p>
-          </div>
-
-          <div>
             <EquipmentCutawaySVG type="separator" tagCode={info.tagCode} />
-            <p className="mt-2 text-stone-300 leading-relaxed">{info.howItWorksAr}</p>
-          </div>
+            <p className="text-stone-300 leading-relaxed">{info.howItWorksAr}</p>
 
-          {sepId === 'sep_test' && (
+            {sepId === 'sep_test' && (
+              <div className="flex items-center justify-between rounded-xl border border-stone-800 bg-stone-950/75 p-2.5">
+                <span className="font-bold text-stone-100">حالة عازلة الاختبار</span>
+                <button
+                  type="button"
+                  onClick={() => onUpdateSim((p) => ({ ...p, testActive: !p.testActive }))}
+                  className="flex items-center gap-1.5 rounded-lg border border-stone-700 bg-stone-800 px-3 py-1.5 font-bold text-amber-300 hover:bg-stone-700 cursor-pointer"
+                >
+                  {sim.testActive ? (
+                    <ToggleRight className="h-4 w-4 text-emerald-400" />
+                  ) : (
+                    <ToggleLeft className="h-4 w-4 text-stone-400" />
+                  )}
+                  <span>{sim.testActive ? 'في الخدمة' : 'معزولة'}</span>
+                </button>
+              </div>
+            )}
+
             <div className="flex items-center justify-between rounded-xl border border-stone-800 bg-stone-950/75 p-2.5">
-              <span className="font-bold text-stone-100">حالة عازلة الاختبار</span>
+              <span className="font-bold text-stone-100">صمام التصريف السفلي (Drain)</span>
               <button
                 type="button"
-                onClick={() => onUpdateSim((p) => ({ ...p, testActive: !p.testActive }))}
-                className="flex items-center gap-1.5 rounded-lg border border-stone-700 bg-stone-800 px-3 py-1.5 font-bold text-amber-300 hover:bg-stone-700 cursor-pointer"
+                onClick={() =>
+                  onUpdateSim((p) =>
+                    setManualValveOpening(p, `${sepId}_drain_valve`, s.drainOpen ? 0 : 1),
+                  )
+                }
+                className="flex items-center gap-1.5 rounded-lg border border-stone-700 bg-stone-800 px-3 py-1.5 font-bold text-stone-200 hover:bg-stone-700 cursor-pointer"
               >
-                {sim.testActive ? (
+                {s.drainOpen ? (
                   <ToggleRight className="h-4 w-4 text-emerald-400" />
                 ) : (
                   <ToggleLeft className="h-4 w-4 text-stone-400" />
                 )}
-                <span>{sim.testActive ? 'في الخدمة' : 'معزولة'}</span>
+                <span>{s.drainOpen ? 'مفتوح' : 'مغلق'}</span>
               </button>
             </div>
-          )}
 
-          <div className="flex items-center justify-between rounded-xl border border-stone-800 bg-stone-950/75 p-2.5">
-            <span className="font-bold text-stone-100">صمام التصريف السفلي (Drain)</span>
-            <button
-              type="button"
-              onClick={() =>
-                onUpdateSim((p) =>
-                  setManualValveOpening(p, `${sepId}_drain_valve`, s.drainOpen ? 0 : 1),
-                )
-              }
-              className="flex items-center gap-1.5 rounded-lg border border-stone-700 bg-stone-800 px-3 py-1.5 font-bold text-stone-200 hover:bg-stone-700 cursor-pointer"
-            >
-              {s.drainOpen ? (
-                <ToggleRight className="h-4 w-4 text-emerald-400" />
-              ) : (
-                <ToggleLeft className="h-4 w-4 text-stone-400" />
-              )}
-              <span>{s.drainOpen ? 'مفتوح' : 'مغلق'}</span>
-            </button>
+            <div className="flex items-center justify-between rounded-xl border border-stone-800 bg-stone-950/75 p-2.5">
+              <span className="font-bold text-stone-100">مبين المستوى الزجاجي</span>
+              <button
+                type="button"
+                onClick={() => updateSep({ gaugeGlassOpen: !s.gaugeGlassOpen })}
+                className="flex items-center gap-1.5 rounded-lg border border-stone-700 bg-stone-800 px-3 py-1.5 font-bold text-stone-200 hover:bg-stone-700 cursor-pointer"
+              >
+                <span>{s.gaugeGlassOpen ? 'مفتوح' : 'معزول'}</span>
+              </button>
+            </div>
           </div>
-
-          <div className="flex items-center justify-between rounded-xl border border-stone-800 bg-stone-950/75 p-2.5">
-            <span className="font-bold text-stone-100">مبين المستوى الزجاجي</span>
-            <button
-              type="button"
-              onClick={() => updateSep({ gaugeGlassOpen: !s.gaugeGlassOpen })}
-              className="flex items-center gap-1.5 rounded-lg border border-stone-700 bg-stone-800 px-3 py-1.5 font-bold text-stone-200 hover:bg-stone-700 cursor-pointer"
-            >
-              <span>{s.gaugeGlassOpen ? 'مفتوح' : 'معزول'}</span>
-            </button>
-          </div>
-        </div>
+        </>
       )}
     </aside>
   );
 };
 
 /* ============================================================================
- * 5. Pneumatic Controller Popup (Name + 3 Collapsed Icons: Details | Control | Calibration)
+ * 5. Pneumatic Controller Popup (Compact Callout + Expand Arrow)
  * ==========================================================================*/
 interface ControllerMeta {
   cvId: ControlValveId;
@@ -876,7 +783,7 @@ interface ControllerMeta {
 const CONTROLLER_META_MAP: Record<string, ControllerMeta> = {
   lc_test_2503: {
     cvId: 'test_oil_train_cv',
-    calModuleId: 'wet_cal_2502',
+    calModuleId: 'level_2503',
     sepKey: 'sep_test',
     isGas: false,
     isPumpsGas: false,
@@ -890,7 +797,7 @@ const CONTROLLER_META_MAP: Record<string, ControllerMeta> = {
   },
   lc_sep2_2503: {
     cvId: 'sep2_oil_train_cv',
-    calModuleId: 'wet_cal_2502',
+    calModuleId: 'level_2503',
     sepKey: 'sep_2',
     isGas: false,
     isPumpsGas: false,
@@ -932,17 +839,25 @@ interface ControllerPopupProps {
   onUpdateSim: (updater: (prev: SimulationState) => SimulationState) => void;
   onClose: () => void;
   onZoomTo: (id: string) => void;
+  onFocusCalibrationTarget?: (id: string) => void;
+  onStartGuidedCalibration?: (opts: { deviceId: string; moduleId: CalibrationModuleId }) => void;
+  pausedCalibration?: GuidedCalibrationSession | null;
+  onResumeGuidedCalibration?: () => void;
 }
 
 export const ControllerPopup: React.FC<ControllerPopupProps> = ({
   controllerId,
   sim,
-  compactTopOffset = false,
   onUpdateSim,
   onClose,
   onZoomTo,
+  onFocusCalibrationTarget,
+  onStartGuidedCalibration,
+  pausedCalibration,
+  onResumeGuidedCalibration,
 }) => {
-  const [activeIcon, setActiveIcon] = useState<'none' | 'details' | 'control' | 'calibration'>('none');
+  const [expanded, setExpanded] = useState(false);
+  const [activeIcon, setActiveIcon] = useState<'details' | 'control' | 'calibration'>('control');
   const info = getEquipmentInfo(controllerId, {
     flareLit: sim.highFlareLit || sim.lowFlareLit,
     sim,
@@ -963,10 +878,6 @@ export const ControllerPopup: React.FC<ControllerPopupProps> = ({
       ? sep.gasSignalPsi
       : sep.levelSignalPsi;
 
-  const toggleTab = (tab: 'details' | 'control' | 'calibration') => {
-    setActiveIcon((prev) => (prev === tab ? 'none' : tab));
-  };
-
   const patchCtrl = (patch: Partial<typeof ctrl>) => {
     onUpdateSim((prev) => updateCvController(prev, meta.cvId, patch));
   };
@@ -974,319 +885,293 @@ export const ControllerPopup: React.FC<ControllerPopupProps> = ({
   return (
     <aside
       aria-label="مسيطر السيطرة الهوائي"
-      className={`pointer-events-auto absolute right-2.5 left-2.5 sm:left-auto sm:w-[400px] z-20 flex flex-col overflow-hidden rounded-2xl border border-amber-500/70 bg-stone-900/96 shadow-2xl ${
-        compactTopOffset
-          ? 'top-[106px] md:top-[68px] max-h-[calc(100vh-13.5rem)]'
-          : 'top-16 sm:top-[68px] max-h-[calc(100vh-11.5rem)]'
+      className={`pointer-events-auto relative flex flex-col rounded-2xl border border-amber-500/80 bg-stone-900/96 shadow-2xl ${
+        expanded ? 'w-[min(385px,calc(100vw-20px))]' : 'w-[248px]'
       }`}
     >
-      {/* Header: Compact Name + Tag + Focus + Close */}
-      <div className="flex items-start justify-between gap-2 px-3.5 pt-3 pb-2 border-b border-stone-800">
+      <AnchorArrow />
+
+      <div className="flex items-start justify-between gap-1.5 px-2.5 pt-2.5 pb-1.5 border-b border-stone-800">
         <div className="min-w-0">
-          <h2 className="text-sm font-bold text-stone-50 leading-snug">
+          <h2 className="text-xs font-bold text-stone-50 leading-snug truncate">
             {info.nameAr}
           </h2>
-          <div className="mt-0.5 text-[11px] font-mono-num text-amber-400">
+          <div className="text-[10px] font-mono-num text-amber-400 truncate">
             {info.tagCode}
           </div>
         </div>
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
+            onClick={() => setExpanded((v) => !v)}
+            aria-expanded={expanded}
+            title={expanded ? 'تصغير' : 'توسيع'}
+            className="flex h-7 w-7 items-center justify-center rounded-lg border border-amber-500/50 bg-amber-500/15 text-amber-300 hover:bg-amber-500/30 cursor-pointer"
+          >
+            {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+          </button>
+          <button
+            type="button"
             onClick={() => onZoomTo(controllerId)}
-            className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg border border-stone-700 bg-stone-800 text-amber-300 hover:bg-stone-700 cursor-pointer"
-            title="تقريب الكاميرا على المسيطر"
+            className="flex h-7 w-7 items-center justify-center rounded-lg border border-stone-700 bg-stone-800 text-amber-300 hover:bg-stone-700 cursor-pointer"
+            title="تقريب الكاميرا"
             aria-label="تقريب الكاميرا"
           >
-            <Focus className="h-4 w-4" />
+            <Focus className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer"
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer"
             aria-label="إغلاق"
           >
-            <X className="h-4 w-4" />
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
 
-      {/* 3 Collapsed Icons Directly Under Name */}
-      <div className="grid grid-cols-3 gap-1.5 border-b border-stone-800 bg-stone-950/65 px-3 py-2">
-        <button
-          type="button"
-          onClick={() => toggleTab('details')}
-          className={`flex min-h-[42px] flex-col items-center justify-center gap-1 rounded-xl border py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
-            activeIcon === 'details'
-              ? 'border-amber-400 bg-amber-500 text-stone-950'
-              : 'border-stone-700 bg-stone-800/80 text-stone-200 hover:bg-stone-700'
-          }`}
-        >
-          <Info className="h-4 w-4" />
-          <span>التفاصيل</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => toggleTab('control')}
-          className={`flex min-h-[42px] flex-col items-center justify-center gap-1 rounded-xl border py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
-            activeIcon === 'control'
-              ? 'border-amber-400 bg-amber-500 text-stone-950'
-              : 'border-stone-700 bg-stone-800/80 text-stone-200 hover:bg-stone-700'
-          }`}
-        >
-          <Gauge className="h-4 w-4" />
-          <span>التحكم</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => toggleTab('calibration')}
-          className={`flex min-h-[42px] flex-col items-center justify-center gap-1 rounded-xl border py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
-            activeIcon === 'calibration'
-              ? 'border-amber-400 bg-amber-500 text-stone-950'
-              : 'border-stone-700 bg-stone-800/80 text-stone-200 hover:bg-stone-700'
-          }`}
-        >
-          <Sliders className="h-4 w-4" />
-          <span>المعايرة</span>
-        </button>
+      {/* Compact live readout */}
+      <div className="grid grid-cols-2 gap-1.5 px-2.5 py-1.5 font-mono-num text-[11px]">
+        <div className="flex items-center justify-between rounded-lg bg-stone-950/75 px-2 py-1">
+          <span className="text-stone-400">{meta.isGas ? 'الضغط' : 'المستوى'}</span>
+          <span className="font-bold text-sky-300">
+            {meta.isGas ? sep.pressure.toFixed(1) : `${sep.level.toFixed(1)}/60`}
+          </span>
+        </div>
+        <div className="flex items-center justify-between rounded-lg bg-stone-950/75 px-2 py-1">
+          <span className="text-stone-400">الخرج</span>
+          <span className="font-bold text-amber-300">{liveSignalPsi.toFixed(1)} psi</span>
+        </div>
       </div>
 
-      {/* Expanded Section for Selected Icon Only */}
-      {activeIcon !== 'none' && (
-        <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
-          {activeIcon === 'details' && (
-            <>
-              <div className="flex items-center justify-between rounded-xl border border-stone-800 bg-stone-950/75 px-3 py-2 text-xs">
-                <span className="text-stone-400">الحالة الحية</span>
-                <span className="font-bold text-emerald-300">{info.statusLabel}</span>
-              </div>
+      {expanded && (
+        <>
+          <div className="grid grid-cols-3 gap-1.5 border-y border-stone-800 bg-stone-950/65 px-2.5 py-2">
+            <button
+              type="button"
+              onClick={() => setActiveIcon('details')}
+              className={`flex min-h-[36px] items-center justify-center gap-1 rounded-xl border py-1 text-[11px] font-bold cursor-pointer ${
+                activeIcon === 'details'
+                  ? 'border-amber-400 bg-amber-500 text-stone-950'
+                  : 'border-stone-700 bg-stone-800/80 text-stone-200 hover:bg-stone-700'
+              }`}
+            >
+              <Info className="h-3.5 w-3.5" />
+              <span>التفاصيل</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveIcon('control')}
+              className={`flex min-h-[36px] items-center justify-center gap-1 rounded-xl border py-1 text-[11px] font-bold cursor-pointer ${
+                activeIcon === 'control'
+                  ? 'border-amber-400 bg-amber-500 text-stone-950'
+                  : 'border-stone-700 bg-stone-800/80 text-stone-200 hover:bg-stone-700'
+              }`}
+            >
+              <Gauge className="h-3.5 w-3.5" />
+              <span>التحكم</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveIcon('calibration')}
+              className={`flex min-h-[36px] items-center justify-center gap-1 rounded-xl border py-1 text-[11px] font-bold cursor-pointer ${
+                activeIcon === 'calibration'
+                  ? 'border-amber-400 bg-amber-500 text-stone-950'
+                  : 'border-stone-700 bg-stone-800/80 text-stone-200 hover:bg-stone-700'
+              }`}
+            >
+              <Sliders className="h-3.5 w-3.5" />
+              <span>المعايرة</span>
+            </button>
+          </div>
 
-              <div>
-                <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-amber-300">
-                  <Wrench className="h-3.5 w-3.5" />
-                  <span>وظيفة هذا المسيطر</span>
+          <div className="max-h-[48vh] overflow-y-auto p-3 space-y-2.5">
+            {activeIcon === 'details' && (
+              <>
+                <div className="flex items-center justify-between rounded-xl border border-stone-800 bg-stone-950/75 px-3 py-2 text-xs">
+                  <span className="text-stone-400">الحالة الحية</span>
+                  <span className="font-bold text-emerald-300">{info.statusLabel}</span>
                 </div>
                 <p className="text-xs text-stone-200 leading-relaxed">{info.functionAr}</p>
-              </div>
-
-              <div>
                 <EquipmentCutawaySVG type={info.cutawayType} tagCode={info.tagCode} />
-                <p className="mt-2 text-xs text-stone-300 leading-relaxed">{info.howItWorksAr}</p>
-              </div>
+                <p className="text-xs text-stone-300 leading-relaxed">{info.howItWorksAr}</p>
+              </>
+            )}
 
-              <dl className="space-y-1.5 border-t border-stone-800 pt-2.5 text-xs">
-                {info.specs.map((sp, i) => (
-                  <div
-                    key={i}
-                    className="flex items-center justify-between gap-2 rounded-lg bg-stone-950/70 px-2.5 py-1.5"
-                  >
-                    <dt className="text-stone-400 shrink-0">{sp.label}</dt>
-                    <dd className="font-mono-num text-stone-100 text-left">{sp.value}</dd>
+            {activeIcon === 'control' && (
+              <div className="space-y-2.5 text-xs">
+                {!meta.isGas && (
+                  <div className="flex items-center justify-between rounded-xl border border-stone-800 bg-stone-950/75 p-2.5">
+                    <div>
+                      <div className="font-bold text-stone-100">ارتباط غرفة الطوافة</div>
+                      <div className="text-[11px] text-stone-400">
+                        {sep.floatIsolated
+                          ? `معزولة — ${sep.floatLevel.toFixed(1)}/60`
+                          : `متصلة — ${sep.floatLevel.toFixed(1)}/60`}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateSim((p) => {
+                          const isolateNext = !(
+                            !p.separators[meta.sepKey].floatTopValveOpen &&
+                            !p.separators[meta.sepKey].floatBottomValveOpen
+                          );
+                          const step1 = setSeparatorFloatValve(p, meta.sepKey, 'top', !isolateNext);
+                          return setSeparatorFloatValve(step1, meta.sepKey, 'bottom', !isolateNext);
+                        })
+                      }
+                      className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold cursor-pointer ${
+                        sep.floatIsolated
+                          ? 'bg-red-600 text-stone-50'
+                          : 'bg-stone-800 border border-stone-700 text-emerald-300'
+                      }`}
+                    >
+                      {sep.floatIsolated ? (
+                        <ToggleLeft className="h-4 w-4" />
+                      ) : (
+                        <ToggleRight className="h-4 w-4" />
+                      )}
+                      <span>{sep.floatIsolated ? 'معزول' : 'متصل'}</span>
+                    </button>
                   </div>
-                ))}
-              </dl>
-            </>
-          )}
+                )}
 
-          {activeIcon === 'control' && (
-            <div className="space-y-2.5 text-xs">
-              <div className="grid grid-cols-3 gap-1.5 font-mono-num">
-                <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2 text-center">
-                  <div className="text-[10px] text-stone-400">
-                    {meta.isGas ? 'الضغط الحي' : 'المستوى الحي'}
-                  </div>
-                  <div className="mt-0.5 text-xs font-bold text-sky-300">
-                    {meta.isGas ? `${sep.pressure.toFixed(1)}` : `${sep.level.toFixed(1)}/60`}
-                  </div>
-                </div>
-                <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2 text-center">
-                  <div className="text-[10px] text-stone-400">إشارة الخرج</div>
-                  <div className="mt-0.5 text-xs font-bold text-amber-300">
-                    {liveSignalPsi.toFixed(1)} psi
-                  </div>
-                </div>
-                <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2 text-center">
-                  <div className="text-[10px] text-stone-400">فتحة الصمام</div>
-                  <div className="mt-0.5 text-xs font-bold text-emerald-300">
-                    {liveOpeningPct}%
-                  </div>
-                </div>
-              </div>
-
-              {!meta.isGas && (
                 <div className="flex items-center justify-between rounded-xl border border-stone-800 bg-stone-950/75 p-2.5">
                   <div>
-                    <div className="font-bold text-stone-100">عزل الطوافة (Float)</div>
+                    <div className="font-bold text-stone-100">نمط عمل الحلقة</div>
                     <div className="text-[11px] text-stone-400">
-                      {sep.floatIsolated
-                        ? 'الطوافة معزولة — لا يستجيب لتغير المستوى'
-                        : 'في الخدمة — متصل بالعازلة'}
+                      {ctrl.autoMode ? 'تلقائي (Set Point)' : 'تحكم يدوي مباشر'}
                     </div>
                   </div>
                   <button
                     type="button"
                     onClick={() =>
-                      onUpdateSim((p) => ({
-                        ...p,
-                        separators: {
-                          ...p.separators,
-                          [meta.sepKey]: {
-                            ...p.separators[meta.sepKey],
-                            floatIsolated: !p.separators[meta.sepKey].floatIsolated,
-                          },
-                        },
-                      }))
+                      patchCtrl({
+                        autoMode: !ctrl.autoMode,
+                        manualOpening: liveOpeningPct / 100,
+                      })
                     }
-                    className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold cursor-pointer ${
-                      sep.floatIsolated
-                        ? 'bg-red-600 text-stone-50'
-                        : 'bg-stone-800 border border-stone-700 text-emerald-300'
+                    className={`rounded-lg px-3 py-1.5 text-xs font-bold cursor-pointer ${
+                      ctrl.autoMode
+                        ? 'bg-emerald-600 text-stone-950'
+                        : 'bg-amber-500 text-stone-950'
                     }`}
                   >
-                    {sep.floatIsolated ? (
-                      <ToggleLeft className="h-4 w-4" />
-                    ) : (
-                      <ToggleRight className="h-4 w-4" />
-                    )}
-                    <span>{sep.floatIsolated ? 'معزول' : 'متصل'}</span>
+                    {ctrl.autoMode ? 'تلقائي' : 'يدوي'}
                   </button>
                 </div>
-              )}
 
-              {/* Auto / Manual Loop Mode */}
-              <div className="flex items-center justify-between rounded-xl border border-stone-800 bg-stone-950/75 p-2.5">
-                <div>
-                  <div className="font-bold text-stone-100">نمط عمل الحلقة</div>
-                  <div className="text-[11px] text-stone-400">
-                    {ctrl.autoMode
-                      ? 'تلقائي حسب نقطة الضبط (Setpoint)'
-                      : 'تحكم يدوي مباشر بالصمام التابع'}
+                {!ctrl.autoMode && (
+                  <div className="rounded-xl border border-amber-700/60 bg-amber-950/25 p-2.5 space-y-1.5">
+                    <div className="flex justify-between">
+                      <span className="font-bold text-amber-200">فتحة الصمام اليدوية</span>
+                      <span className="font-mono-num font-bold text-amber-300">
+                        {Math.round(ctrl.manualOpening * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={2}
+                      value={Math.round(ctrl.manualOpening * 100)}
+                      onChange={(e) => patchCtrl({ manualOpening: Number(e.target.value) / 100 })}
+                      className="w-full accent-amber-500 cursor-pointer"
+                    />
                   </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    patchCtrl({
-                      autoMode: !ctrl.autoMode,
-                      manualOpening: liveOpeningPct / 100,
-                    })
-                  }
-                  className={`rounded-lg px-3 py-1.5 text-xs font-bold cursor-pointer ${
-                    ctrl.autoMode
-                      ? 'bg-emerald-600 text-stone-950'
-                      : 'bg-amber-500 text-stone-950'
-                  }`}
-                >
-                  {ctrl.autoMode ? 'تلقائي' : 'يدوي'}
-                </button>
-              </div>
+                )}
 
-              {!ctrl.autoMode && (
-                <div className="rounded-xl border border-amber-700/60 bg-amber-950/25 p-3 space-y-1.5">
-                  <div className="flex justify-between">
-                    <span className="font-bold text-amber-200">فتحة الصمام اليدوية</span>
-                    <span className="font-mono-num font-bold text-amber-300">
-                      {Math.round(ctrl.manualOpening * 100)}%
-                    </span>
+                <div className="rounded-xl border border-stone-800 bg-stone-950/80 p-2.5 space-y-2.5">
+                  <div>
+                    <div className="flex justify-between mb-1">
+                      <span className="font-semibold text-stone-200">نقطة الضبط (Set Point)</span>
+                      <span className="font-mono-num font-bold text-amber-300">
+                        {meta.isGas
+                          ? `${ctrl.setpoint.toFixed(1)} kg/cm²`
+                          : `${ctrl.setpoint.toFixed(0)} / 60`}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={meta.isGas ? 1 : 5}
+                      max={meta.isGas ? 14 : meta.isPumpsGas ? 50 : 55}
+                      step={meta.isGas ? 0.5 : 1}
+                      value={ctrl.setpoint}
+                      onChange={(e) => patchCtrl({ setpoint: Number(e.target.value) })}
+                      className="w-full accent-amber-500 cursor-pointer"
+                    />
                   </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    step={2}
-                    value={Math.round(ctrl.manualOpening * 100)}
-                    onChange={(e) => patchCtrl({ manualOpening: Number(e.target.value) / 100 })}
-                    className="w-full accent-amber-500 cursor-pointer"
-                  />
-                </div>
-              )}
 
-              {/* Setpoint + Proportional Band + Reset */}
-              <div className="rounded-xl border border-stone-800 bg-stone-950/80 p-3 space-y-3">
-                <div>
-                  <div className="flex justify-between mb-1">
-                    <span className="font-semibold text-stone-200">
-                      نقطة الضبط (Set Point)
-                    </span>
-                    <span className="font-mono-num font-bold text-amber-300">
-                      {meta.isGas
-                        ? `${ctrl.setpoint.toFixed(1)} kg/cm²`
-                        : `${ctrl.setpoint.toFixed(0)} / 60`}
-                    </span>
+                  <div>
+                    <div className="flex justify-between mb-1">
+                      <span className="font-semibold text-stone-200">نطاق التناسب (PB)</span>
+                      <span className="font-mono-num font-bold text-sky-300">
+                        {ctrl.pbPct.toFixed(0)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={10}
+                      max={200}
+                      step={5}
+                      value={ctrl.pbPct}
+                      onChange={(e) => patchCtrl({ pbPct: Number(e.target.value) })}
+                      className="w-full accent-sky-400 cursor-pointer"
+                    />
                   </div>
-                  <input
-                    type="range"
-                    min={meta.isGas ? 1 : 5}
-                    max={meta.isGas ? 14 : meta.isPumpsGas ? 50 : 55}
-                    step={meta.isGas ? 0.5 : 1}
-                    value={ctrl.setpoint}
-                    onChange={(e) => patchCtrl({ setpoint: Number(e.target.value) })}
-                    className="w-full accent-amber-500 cursor-pointer"
-                  />
-                </div>
 
-                <div>
-                  <div className="flex justify-between mb-1">
-                    <span className="font-semibold text-stone-200">
-                      نطاق التناسب (Proportional Band)
-                    </span>
-                    <span className="font-mono-num font-bold text-sky-300">
-                      {ctrl.pbPct.toFixed(0)}%
-                    </span>
+                  <div>
+                    <div className="flex justify-between mb-1">
+                      <span className="font-semibold text-stone-200">الإرجاع التكاملي (Reset)</span>
+                      <span className="font-mono-num font-bold text-emerald-300">
+                        {ctrl.resetRate.toFixed(1)} / min
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={4}
+                      step={0.1}
+                      value={ctrl.resetRate}
+                      onChange={(e) => patchCtrl({ resetRate: Number(e.target.value) })}
+                      className="w-full accent-emerald-400 cursor-pointer"
+                    />
                   </div>
-                  <input
-                    type="range"
-                    min={10}
-                    max={200}
-                    step={5}
-                    value={ctrl.pbPct}
-                    onChange={(e) => patchCtrl({ pbPct: Number(e.target.value) })}
-                    className="w-full accent-sky-400 cursor-pointer"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex justify-between mb-1">
-                    <span className="font-semibold text-stone-200">
-                      الإرجاع التكاملي (Reset)
-                    </span>
-                    <span className="font-mono-num font-bold text-emerald-300">
-                      {ctrl.resetRate.toFixed(1)} / min
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={4}
-                    step={0.1}
-                    value={ctrl.resetRate}
-                    onChange={(e) => patchCtrl({ resetRate: Number(e.target.value) })}
-                    className="w-full accent-emerald-400 cursor-pointer"
-                  />
                 </div>
               </div>
-            </div>
-          )}
+            )}
 
-          {activeIcon === 'calibration' && (
-            <CalibrationPanel
-              key={controllerId}
-              initialModuleId={meta.calModuleId}
-              singleModuleOnly={true}
-              deviceHeaderAr={info.nameAr}
-              contextNoteAr={`معايرة خاصة بهذا المسيطر فقط (${info.tagCode}) — ضبط الصفر (3 psi) والمدى (15 psi) وفق إجراء المحطة.`}
-            />
-          )}
-        </div>
+            {activeIcon === 'calibration' && (
+              <CalibrationPanel
+                key={controllerId}
+                initialModuleId={meta.calModuleId}
+                singleModuleOnly={true}
+                deviceHeaderAr={info.nameAr}
+                contextNoteAr={
+                  meta.isGas
+                    ? `معايرة خاصة بمسيطر الغاز (${info.tagCode}) باستخدام مصدر ضغط جاف 0–1000 psi.`
+                    : `معايرة خاصة بهذا المسيطر فقط (${info.tagCode}) — ضبط الصفر (3 psi) والمدى (15 psi).`
+                }
+                deviceId={controllerId}
+                sim={sim}
+                onUpdateSim={onUpdateSim}
+                onFocusTarget={onFocusCalibrationTarget}
+                onStartGuidedCalibration={onStartGuidedCalibration}
+                pausedCalibration={pausedCalibration}
+                onResumeGuidedCalibration={onResumeGuidedCalibration}
+              />
+            )}
+          </div>
+        </>
       )}
     </aside>
   );
 };
 
 /* ============================================================================
- * 6. Float Chamber & Level Gauge Glass Compact Popup
+ * 6. Float Chamber & Level Gauge Glass Compact Popup (+ Expand Arrow)
  * ==========================================================================*/
 interface FloatAndGaugePopupProps {
   equipmentId: string;
@@ -1295,17 +1180,25 @@ interface FloatAndGaugePopupProps {
   onUpdateSim: (updater: (prev: SimulationState) => SimulationState) => void;
   onClose: () => void;
   onZoomTo: (id: string) => void;
+  onFocusCalibrationTarget?: (id: string) => void;
+  onStartGuidedCalibration?: (opts: { deviceId: string; moduleId: CalibrationModuleId }) => void;
+  pausedCalibration?: GuidedCalibrationSession | null;
+  onResumeGuidedCalibration?: () => void;
 }
 
 export const FloatAndGaugePopup: React.FC<FloatAndGaugePopupProps> = ({
   equipmentId,
   sim,
-  compactTopOffset = false,
   onUpdateSim,
   onClose,
   onZoomTo,
+  onFocusCalibrationTarget,
+  onStartGuidedCalibration,
+  pausedCalibration,
+  onResumeGuidedCalibration,
 }) => {
-  const [activeIcon, setActiveIcon] = useState<'none' | 'details' | 'control' | 'calibration'>('none');
+  const [expanded, setExpanded] = useState(false);
+  const [activeIcon, setActiveIcon] = useState<'details' | 'control' | 'calibration'>('control');
   const isFloat = equipmentId.endsWith('_float');
   const sepKey = equipmentId.replace(isFloat ? '_float' : '_gauge_glass', '') as SeparatorId;
   const sep = sim.separators[sepKey] ?? sim.separators.sep_1;
@@ -1313,10 +1206,6 @@ export const FloatAndGaugePopup: React.FC<FloatAndGaugePopupProps> = ({
     flareLit: sim.highFlareLit || sim.lowFlareLit,
     sim,
   });
-
-  const toggleTab = (tab: 'details' | 'control' | 'calibration') => {
-    setActiveIcon((prev) => (prev === tab ? 'none' : tab));
-  };
 
   const updateSep = (patch: Partial<typeof sep>) =>
     onUpdateSim((p) => ({
@@ -1328,242 +1217,272 @@ export const FloatAndGaugePopup: React.FC<FloatAndGaugePopupProps> = ({
     }));
 
   const calModuleId: CalibrationModuleId =
-    sepKey === 'sep_3' ? 'masoneilan_12813' : 'wet_cal_2502';
+    sepKey === 'sep_3'
+      ? 'masoneilan_12813'
+      : sepKey === 'sep_1'
+        ? 'wet_cal_2502'
+        : 'level_2503';
 
   return (
     <aside
       aria-label={isFloat ? 'غرفة الطوافة' : 'مبين المستوى الزجاجي'}
-      className={`pointer-events-auto absolute right-2.5 left-2.5 sm:left-auto sm:w-[400px] z-20 flex flex-col overflow-hidden rounded-2xl border border-amber-500/70 bg-stone-900/96 shadow-2xl ${
-        compactTopOffset
-          ? 'top-[106px] md:top-[68px] max-h-[calc(100vh-13.5rem)]'
-          : 'top-16 sm:top-[68px] max-h-[calc(100vh-11.5rem)]'
+      className={`pointer-events-auto relative flex flex-col rounded-2xl border border-amber-500/80 bg-stone-900/96 shadow-2xl ${
+        expanded ? 'w-[min(385px,calc(100vw-20px))]' : 'w-[248px]'
       }`}
     >
-      {/* Compact Header */}
-      <div className="flex items-start justify-between gap-2 px-3.5 pt-3 pb-2 border-b border-stone-800">
+      <AnchorArrow />
+
+      <div className="flex items-start justify-between gap-1.5 px-2.5 pt-2.5 pb-1.5 border-b border-stone-800">
         <div className="min-w-0">
-          <h2 className="text-sm font-bold text-stone-50 leading-snug">
+          <h2 className="text-xs font-bold text-stone-50 leading-snug truncate">
             {info.nameAr}
           </h2>
-          <div className="mt-0.5 text-[11px] font-mono-num text-amber-400">
+          <div className="text-[10px] font-mono-num text-amber-400 truncate">
             {info.tagCode}
           </div>
         </div>
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
+            onClick={() => setExpanded((v) => !v)}
+            aria-expanded={expanded}
+            title={expanded ? 'تصغير' : 'توسيع'}
+            className="flex h-7 w-7 items-center justify-center rounded-lg border border-amber-500/50 bg-amber-500/15 text-amber-300 hover:bg-amber-500/30 cursor-pointer"
+          >
+            {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+          </button>
+          <button
+            type="button"
             onClick={() => onZoomTo(equipmentId)}
-            className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg border border-stone-700 bg-stone-800 text-amber-300 hover:bg-stone-700 cursor-pointer"
+            className="flex h-7 w-7 items-center justify-center rounded-lg border border-stone-700 bg-stone-800 text-amber-300 hover:bg-stone-700 cursor-pointer"
             title="تقريب الكاميرا"
             aria-label="تقريب الكاميرا"
           >
-            <Focus className="h-4 w-4" />
+            <Focus className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer"
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer"
             aria-label="إغلاق"
           >
-            <X className="h-4 w-4" />
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
 
-      {/* Collapsed Icons Row */}
-      <div
-        className={`grid gap-1.5 border-b border-stone-800 bg-stone-950/65 px-3 py-2 ${
-          isFloat ? 'grid-cols-3' : 'grid-cols-2'
-        }`}
-      >
-        <button
-          type="button"
-          onClick={() => toggleTab('details')}
-          className={`flex min-h-[42px] flex-col items-center justify-center gap-1 rounded-xl border py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
-            activeIcon === 'details'
-              ? 'border-amber-400 bg-amber-500 text-stone-950'
-              : 'border-stone-700 bg-stone-800/80 text-stone-200 hover:bg-stone-700'
-          }`}
-        >
-          <Info className="h-4 w-4" />
-          <span>التفاصيل</span>
-        </button>
+      {/* Compact readout */}
+      <div className="px-2.5 py-1.5 font-mono-num text-[11px]">
+        <div className="flex items-center justify-between rounded-lg bg-stone-950/75 px-2 py-1">
+          <span className="text-stone-400">{isFloat ? 'مستوى الطوافة' : 'المستوى'}</span>
+          <span className="font-bold text-amber-300">
+            {(isFloat ? sep.floatLevel : sep.level).toFixed(1)} / 60
+          </span>
+        </div>
+      </div>
 
-        <button
-          type="button"
-          onClick={() => toggleTab('control')}
-          className={`flex min-h-[42px] flex-col items-center justify-center gap-1 rounded-xl border py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
-            activeIcon === 'control'
-              ? 'border-amber-400 bg-amber-500 text-stone-950'
-              : 'border-stone-700 bg-stone-800/80 text-stone-200 hover:bg-stone-700'
-          }`}
-        >
-          <Gauge className="h-4 w-4" />
-          <span>{isFloat ? 'العزل والتحكم' : 'القراءة والعزل'}</span>
-        </button>
-
-        {isFloat && (
-          <button
-            type="button"
-            onClick={() => toggleTab('calibration')}
-            className={`flex min-h-[42px] flex-col items-center justify-center gap-1 rounded-xl border py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
-              activeIcon === 'calibration'
-                ? 'border-amber-400 bg-amber-500 text-stone-950'
-                : 'border-stone-700 bg-stone-800/80 text-stone-200 hover:bg-stone-700'
+      {expanded && (
+        <>
+          <div
+            className={`grid gap-1.5 border-y border-stone-800 bg-stone-950/65 px-2.5 py-2 ${
+              isFloat ? 'grid-cols-3' : 'grid-cols-2'
             }`}
           >
-            <Sliders className="h-4 w-4" />
-            <span>المعايرة</span>
-          </button>
-        )}
-      </div>
+            <button
+              type="button"
+              onClick={() => setActiveIcon('details')}
+              className={`flex min-h-[36px] items-center justify-center gap-1 rounded-xl border py-1 text-[11px] font-bold cursor-pointer ${
+                activeIcon === 'details'
+                  ? 'border-amber-400 bg-amber-500 text-stone-950'
+                  : 'border-stone-700 bg-stone-800/80 text-stone-200 hover:bg-stone-700'
+              }`}
+            >
+              <Info className="h-3.5 w-3.5" />
+              <span>التفاصيل</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveIcon('control')}
+              className={`flex min-h-[36px] items-center justify-center gap-1 rounded-xl border py-1 text-[11px] font-bold cursor-pointer ${
+                activeIcon === 'control'
+                  ? 'border-amber-400 bg-amber-500 text-stone-950'
+                  : 'border-stone-700 bg-stone-800/80 text-stone-200 hover:bg-stone-700'
+              }`}
+            >
+              <Gauge className="h-3.5 w-3.5" />
+              <span>{isFloat ? 'الصمامات' : 'العزل'}</span>
+            </button>
+            {isFloat && (
+              <button
+                type="button"
+                onClick={() => setActiveIcon('calibration')}
+                className={`flex min-h-[36px] items-center justify-center gap-1 rounded-xl border py-1 text-[11px] font-bold cursor-pointer ${
+                  activeIcon === 'calibration'
+                    ? 'border-amber-400 bg-amber-500 text-stone-950'
+                    : 'border-stone-700 bg-stone-800/80 text-stone-200 hover:bg-stone-700'
+                }`}
+              >
+                <Sliders className="h-3.5 w-3.5" />
+                <span>المعايرة</span>
+              </button>
+            )}
+          </div>
 
-      {/* Expanded Section for Selected Icon Only */}
-      {activeIcon !== 'none' && (
-        <div className="flex-1 overflow-y-auto p-3.5 space-y-3 text-xs">
-          {activeIcon === 'details' && (
-            <>
-              <div className="flex items-center justify-between rounded-xl border border-stone-800 bg-stone-950/75 px-3 py-2">
-                <span className="text-stone-400">الحالة الحية</span>
-                <span className="font-bold text-emerald-300">{info.statusLabel}</span>
-              </div>
-
-              <div>
-                <div className="mb-1 flex items-center gap-1.5 font-semibold text-amber-300">
-                  <Wrench className="h-3.5 w-3.5" />
-                  <span>الوظيفة الهندسية</span>
+          <div className="max-h-[48vh] overflow-y-auto p-3 space-y-2.5 text-xs">
+            {activeIcon === 'details' && (
+              <>
+                <div className="flex items-center justify-between rounded-xl border border-stone-800 bg-stone-950/75 px-3 py-2">
+                  <span className="text-stone-400">الحالة الحية</span>
+                  <span className="font-bold text-emerald-300">{info.statusLabel}</span>
                 </div>
                 <p className="text-stone-200 leading-relaxed">{info.functionAr}</p>
-              </div>
-
-              <div>
                 <EquipmentCutawaySVG type={info.cutawayType} tagCode={info.tagCode} />
-                <p className="mt-2 text-stone-300 leading-relaxed">{info.howItWorksAr}</p>
-              </div>
+                <p className="text-stone-300 leading-relaxed">{info.howItWorksAr}</p>
+              </>
+            )}
 
-              <dl className="space-y-1.5 border-t border-stone-800 pt-2.5">
-                {info.specs.map((sp, i) => (
-                  <div
-                    key={i}
-                    className="flex items-center justify-between gap-2 rounded-lg bg-stone-950/70 px-2.5 py-1.5"
-                  >
-                    <dt className="text-stone-400 shrink-0">{sp.label}</dt>
-                    <dd className="font-mono-num text-stone-100 text-left">{sp.value}</dd>
-                  </div>
-                ))}
-              </dl>
-            </>
-          )}
+            {activeIcon === 'control' && (
+              <div className="space-y-2.5">
+                {isFloat ? (
+                  <>
+                    <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-stone-100">صمام عزل الطوافة العلوي</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateSim((p) =>
+                              setSeparatorFloatValve(p, sepKey, 'top', !sep.floatTopValveOpen),
+                            )
+                          }
+                          className={`flex items-center gap-1 rounded-lg px-2.5 py-1 font-bold cursor-pointer ${
+                            sep.floatTopValveOpen
+                              ? 'border border-stone-700 bg-stone-800 text-emerald-300'
+                              : 'bg-red-600 text-stone-50'
+                          }`}
+                        >
+                          <span>{sep.floatTopValveOpen ? 'مفتوح' : 'مغلق'}</span>
+                        </button>
+                      </div>
 
-          {activeIcon === 'control' && (
-            <div className="space-y-2.5">
-              <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-3">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-stone-400">قراءة المستوى الحالية</span>
-                  <span className="font-mono-num text-sm font-bold text-red-400">
-                    {sep.level.toFixed(1)} / 60
-                  </span>
-                </div>
-                <div className="h-2.5 w-full overflow-hidden rounded-full bg-stone-800">
-                  <div
-                    className="h-full rounded-full bg-red-500 transition-all"
-                    style={{ width: `${Math.min(100, Math.max(4, (sep.level / 60) * 100))}%` }}
-                  />
-                </div>
-              </div>
+                      <div className="flex items-center justify-between border-t border-stone-800 pt-2">
+                        <span className="font-bold text-stone-100">صمام عزل الطوافة السفلي</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateSim((p) =>
+                              setSeparatorFloatValve(p, sepKey, 'bottom', !sep.floatBottomValveOpen),
+                            )
+                          }
+                          className={`flex items-center gap-1 rounded-lg px-2.5 py-1 font-bold cursor-pointer ${
+                            sep.floatBottomValveOpen
+                              ? 'border border-stone-700 bg-stone-800 text-emerald-300'
+                              : 'bg-red-600 text-stone-50'
+                          }`}
+                        >
+                          <span>{sep.floatBottomValveOpen ? 'مفتوح' : 'مغلق'}</span>
+                        </button>
+                      </div>
 
-              {isFloat ? (
-                <div className="flex items-center justify-between rounded-xl border border-stone-800 bg-stone-950/75 p-2.5">
-                  <div>
-                    <div className="font-bold text-stone-100">عزل الطوافة (قبل/بعد)</div>
-                    <div className="text-[11px] text-stone-400">
-                      {sep.floatIsolated
-                        ? 'معزولة بالصمامين اليدويين — جاهزة للتفريغ والمعايرة'
-                        : 'في الخدمة — تستشعر مستوى النفط'}
+                      <div className="flex items-center justify-between border-t border-stone-800 pt-2">
+                        <span className="font-bold text-stone-100">تصريف الطوافة (Drain)</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateSim((p) =>
+                              setSeparatorFloatValve(p, sepKey, 'drain', !sep.floatDrainOpen),
+                            )
+                          }
+                          className={`flex items-center gap-1 rounded-lg px-2.5 py-1 font-bold cursor-pointer ${
+                            sep.floatDrainOpen
+                              ? 'bg-amber-500 text-stone-950'
+                              : 'border border-stone-700 bg-stone-800 text-stone-200'
+                          }`}
+                        >
+                          <span>{sep.floatDrainOpen ? 'مفتوح' : 'مغلق'}</span>
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => updateSep({ floatIsolated: !sep.floatIsolated })}
-                    className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-bold cursor-pointer ${
-                      sep.floatIsolated
-                        ? 'bg-red-600 text-stone-50'
-                        : 'border border-stone-700 bg-stone-800 text-emerald-300'
-                    }`}
-                  >
-                    {sep.floatIsolated ? (
-                      <ToggleLeft className="h-4 w-4" />
-                    ) : (
-                      <ToggleRight className="h-4 w-4" />
+
+                    {!sep.floatTopValveOpen && !sep.floatBottomValveOpen && (
+                      <div className="rounded-xl border border-amber-700/70 bg-amber-950/30 p-2.5 space-y-1.5">
+                        <div className="font-bold text-amber-200">تعبئة الطوافة بالگاز</div>
+                        <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+                          {[0, 50, 100].map((pct) => (
+                            <button
+                              key={pct}
+                              type="button"
+                              onClick={() =>
+                                onUpdateSim((p) =>
+                                  fillSeparatorFloatWithGasoil(p, sepKey, (pct / 100) * 60),
+                                )
+                              }
+                              className="rounded-lg border border-amber-600/70 bg-stone-900 py-1 font-bold text-amber-200 hover:bg-amber-900/50 cursor-pointer"
+                            >
+                              {pct}% گـاز
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                     )}
-                    <span>{sep.floatIsolated ? 'معزولة' : 'متصلة'}</span>
-                  </button>
-                </div>
-              ) : (
-                <div className="flex items-center justify-between rounded-xl border border-stone-800 bg-stone-950/75 p-2.5">
-                  <div>
-                    <div className="font-bold text-stone-100">صماما عزل المبين الزجاجي</div>
-                    <div className="text-[11px] text-stone-400">
-                      {sep.gaugeGlassOpen
-                        ? 'مفتوحان — القراءة مطابقة لمستوى العازلة'
-                        : 'معزولان للصيانة أو التنظيف'}
+                  </>
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between rounded-xl border border-stone-800 bg-stone-950/75 p-2.5">
+                      <span className="font-bold text-stone-100">صماما عزل المبين الزجاجي</span>
+                      <button
+                        type="button"
+                        onClick={() => updateSep({ gaugeGlassOpen: !sep.gaugeGlassOpen })}
+                        className={`flex items-center gap-1 rounded-lg px-2.5 py-1 font-bold cursor-pointer ${
+                          sep.gaugeGlassOpen
+                            ? 'border border-stone-700 bg-stone-800 text-emerald-300'
+                            : 'bg-red-600 text-stone-50'
+                        }`}
+                      >
+                        <span>{sep.gaugeGlassOpen ? 'مفتوح' : 'معزول'}</span>
+                      </button>
                     </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => updateSep({ gaugeGlassOpen: !sep.gaugeGlassOpen })}
-                    className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-bold cursor-pointer ${
-                      sep.gaugeGlassOpen
-                        ? 'border border-stone-700 bg-stone-800 text-emerald-300'
-                        : 'bg-red-600 text-stone-50'
-                    }`}
-                  >
-                    {sep.gaugeGlassOpen ? (
-                      <ToggleRight className="h-4 w-4" />
-                    ) : (
-                      <ToggleLeft className="h-4 w-4" />
-                    )}
-                    <span>{sep.gaugeGlassOpen ? 'مفتوح' : 'معزول'}</span>
-                  </button>
-                </div>
-              )}
-
-              <div className="flex items-center justify-between rounded-xl border border-stone-800 bg-stone-950/75 p-2.5">
-                <div>
-                  <div className="font-bold text-stone-100">صمام التصريف السفلي (Drain)</div>
-                  <div className="text-[11px] text-stone-400">
-                    يُفتح لتفريغ السائل قبل المعايرة أو للتنظيف
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUpdateSim((p) =>
-                      setManualValveOpening(p, `${sepKey}_drain_valve`, sep.drainOpen ? 0 : 1),
-                    )
-                  }
-                  className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-bold cursor-pointer ${
-                    sep.drainOpen
-                      ? 'bg-amber-500 text-stone-950'
-                      : 'border border-stone-700 bg-stone-800 text-stone-200'
-                  }`}
-                >
-                  <span>{sep.drainOpen ? 'مفتوح' : 'مغلق'}</span>
-                </button>
+                    <div className="flex items-center justify-between rounded-xl border border-stone-800 bg-stone-950/75 p-2.5">
+                      <span className="font-bold text-stone-100">صمام التصريف السفلي (Drain)</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateSim((p) =>
+                            setManualValveOpening(p, `${sepKey}_drain_valve`, sep.drainOpen ? 0 : 1),
+                          )
+                        }
+                        className={`flex items-center gap-1 rounded-lg px-2.5 py-1 font-bold cursor-pointer ${
+                          sep.drainOpen
+                            ? 'bg-amber-500 text-stone-950'
+                            : 'border border-stone-700 bg-stone-800 text-stone-200'
+                        }`}
+                      >
+                        <span>{sep.drainOpen ? 'مفتوح' : 'مغلق'}</span>
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
-            </div>
-          )}
+            )}
 
-          {activeIcon === 'calibration' && isFloat && (
-            <CalibrationPanel
-              key={equipmentId}
-              initialModuleId={calModuleId}
-              singleModuleOnly={true}
-              deviceHeaderAr={info.nameAr}
-              contextNoteAr={`معايرة الطوافة بالگاز (${info.tagCode}) عبر عزل الصمامين، تفريغ الـ Drain، وضبط 3–15 psi.`}
-            />
-          )}
-        </div>
+            {activeIcon === 'calibration' && isFloat && (
+              <CalibrationPanel
+                key={equipmentId}
+                initialModuleId={calModuleId}
+                singleModuleOnly={true}
+                deviceHeaderAr={info.nameAr}
+                contextNoteAr={`معايرة الطوافة بالگاز (${info.tagCode}) عبر عزل الصمامين، تفريغ الـ Drain، وضبط 3–15 psi.`}
+                deviceId={equipmentId}
+                sim={sim}
+                onUpdateSim={onUpdateSim}
+                onFocusTarget={onFocusCalibrationTarget}
+                onStartGuidedCalibration={onStartGuidedCalibration}
+                pausedCalibration={pausedCalibration}
+                onResumeGuidedCalibration={onResumeGuidedCalibration}
+              />
+            )}
+          </div>
+        </>
       )}
     </aside>
   );

@@ -1,11 +1,29 @@
 import * as THREE from 'three';
 import { getPipeFlowRate } from '../simulation/stationSimulation';
+import { updatePDMeterFaceReadout } from './materials';
 import { FluidType, PipePathRecord, SeparatorId, SimulationState } from './types';
 
 export interface PumpPistonRef {
   id: 'a' | 'b' | 'c';
   pistonRod: THREE.Mesh;
   baseX: number;
+}
+
+export interface LiveGaugeRef {
+  key: string;
+  needlePivot: THREE.Group;
+  minVal: number;
+  maxVal: number;
+}
+
+export interface LivePdMeterRef {
+  id: 'test_pd_meter' | 'export_metering_pd';
+  faceMat: THREE.MeshStandardMaterial;
+  needlePivot: THREE.Group;
+  maxAniso: number;
+  lastTotal: number;
+  lastRate: number;
+  lastUpdateElapsed: number;
 }
 
 export interface BubbleSeed {
@@ -24,6 +42,9 @@ export interface DynamicStationHandles {
       liqMat: THREE.MeshStandardMaterial;
       lgH: number;
       lgBaseY: number;
+      floatLiqCol?: THREE.Mesh;
+      floatH?: number;
+      floatBaseY?: number;
       shellMat: THREE.MeshStandardMaterial;
       internalsGroup: THREE.Group;
       internalOil: THREE.Mesh;
@@ -64,11 +85,14 @@ export interface DynamicStationHandles {
       stemBaseY: number;
     }
   >;
+  gauges: LiveGaugeRef[];
+  pdMeters: LivePdMeterRef[];
   pumps: PumpPistonRef[];
   sumpLiquid?: THREE.Mesh;
   sumpBaseY: number;
   texsteamBody?: THREE.Mesh;
   dieselGroup?: THREE.Group;
+  genExhaustOrigins?: Partial<Record<'a' | 'b', { x: number; y: number; z: number }>>;
   pipePaths: PipePathRecord[];
 }
 
@@ -102,6 +126,12 @@ export class StationFlowVisualizer {
   private pumpPhases = { a: 0, b: 1.5, c: 3.1 };
   private dieselPuffs: THREE.Points | null = null;
   private dieselPuffPos: Float32Array | null = null;
+  private dieselExhaustOrigin = { x: -48.5, y: 2.4, z: 13.95 };
+  private genSmokeSystems: {
+    id: 'a' | 'b';
+    points: THREE.Points;
+    origin: { x: number; y: number; z: number };
+  }[] = [];
   private lastCarrySignature = '';
 
   // Fault visual pools (Carry Over black oil slugs in gas/flare pipes & Gas Blow-by bubbles in oil pipe)
@@ -218,12 +248,18 @@ export class StationFlowVisualizer {
     }
 
     if (handles.dieselGroup) {
+      const origin = handles.dieselGroup.userData?.dieselExhaustPos as
+        | { x: number; y: number; z: number }
+        | undefined;
+      if (origin) {
+        this.dieselExhaustOrigin = origin;
+      }
       const puffCount = 18;
       this.dieselPuffPos = new Float32Array(puffCount * 3);
       for (let i = 0; i < puffCount; i++) {
-        this.dieselPuffPos[i * 3] = -51.6 + (Math.random() - 0.5) * 0.25;
-        this.dieselPuffPos[i * 3 + 1] = 2.85 + Math.random() * 2.4;
-        this.dieselPuffPos[i * 3 + 2] = 15.2 + (Math.random() - 0.5) * 0.25;
+        this.dieselPuffPos[i * 3] = this.dieselExhaustOrigin.x + (Math.random() - 0.5) * 0.25;
+        this.dieselPuffPos[i * 3 + 1] = this.dieselExhaustOrigin.y + Math.random() * 2.4;
+        this.dieselPuffPos[i * 3 + 2] = this.dieselExhaustOrigin.z + (Math.random() - 0.5) * 0.25;
       }
       const puffGeo = new THREE.BufferGeometry();
       puffGeo.setAttribute('position', new THREE.BufferAttribute(this.dieselPuffPos, 3));
@@ -237,6 +273,33 @@ export class StationFlowVisualizer {
       this.dieselPuffs = new THREE.Points(puffGeo, puffMat);
       this.dieselPuffs.visible = false;
       parent.add(this.dieselPuffs);
+    }
+
+    if (handles.genExhaustOrigins) {
+      (['a', 'b'] as const).forEach((genId) => {
+        const origin = handles.genExhaustOrigins?.[genId];
+        if (!origin) return;
+        const puffCount = 22;
+        const posArr = new Float32Array(puffCount * 3);
+        for (let i = 0; i < puffCount; i++) {
+          posArr[i * 3] = origin.x + (Math.random() - 0.5) * 0.22;
+          posArr[i * 3 + 1] = origin.y + Math.random() * 2.8;
+          posArr[i * 3 + 2] = origin.z + (Math.random() - 0.5) * 0.22;
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+        const mat = new THREE.PointsMaterial({
+          color: 0x6b7280,
+          size: 0.34,
+          transparent: true,
+          opacity: 0.62,
+          depthWrite: false,
+        });
+        const points = new THREE.Points(geo, mat);
+        points.visible = false;
+        parent.add(points);
+        this.genSmokeSystems.push({ id: genId, points, origin });
+      });
     }
   }
 
@@ -268,7 +331,12 @@ export class StationFlowVisualizer {
     }
   }
 
-  public update(sim: SimulationState, elapsed: number, delta: number): void {
+  public update(
+    sim: SimulationState,
+    elapsed: number,
+    delta: number,
+    skipCanvasUpdates = false,
+  ): void {
     const dt = sim.running ? delta * sim.speed : 0;
 
     const paths = this.handles.pipePaths;
@@ -405,6 +473,13 @@ export class StationFlowVisualizer {
       dyn.liqMat.emissive.setHex(0xef4444);
       dyn.liqMat.emissiveIntensity = 0.95;
 
+      if (dyn.floatLiqCol && dyn.floatH !== undefined && dyn.floatBaseY !== undefined) {
+        const fRatio = Math.max(0.015, Math.min(0.98, st.floatLevel / 60));
+        dyn.floatLiqCol.scale.y = fRatio;
+        dyn.floatLiqCol.position.y = dyn.floatBaseY + (dyn.floatH * fRatio) * 0.5;
+        dyn.floatLiqCol.visible = st.floatLevel > 0.3;
+      }
+
       if (dyn.internalOil) {
         const oilRatio = Math.max(0.05, Math.min(0.96, st.level / 60));
         const oilH = dyn.internalOilMaxH * oilRatio;
@@ -478,19 +553,26 @@ export class StationFlowVisualizer {
       cvRef.pointer.position.y = cvRef.stemBaseY + travel;
     }
 
-    // Reciprocating Pumps A/B/C piston rods
-    const pumpsGasDriveOpen =
-      (sim.valveTrains.pumps_gas.upBlockOpen &&
-        sim.valveTrains.pumps_gas.downBlockOpen &&
-        sim.pumpsGasCvOpening > 0.05) ||
-      sim.valveTrains.pumps_gas.bypassOpen;
+    // Reciprocating Pumps A/B/C piston rods — speed & activity strictly driven by gas flow
+    const pgBlk = Math.min(
+      sim.manualValves.pumps_gas_train_bv1 ?? (sim.valveTrains.pumps_gas.upBlockOpen ? 1 : 0),
+      sim.manualValves.pumps_gas_train_bv2 ?? (sim.valveTrains.pumps_gas.downBlockOpen ? 1 : 0),
+    );
+    const pgByp =
+      sim.manualValves.pumps_gas_train_bypass ?? (sim.valveTrains.pumps_gas.bypassOpen ? 1 : 0);
+    const totalGasSrc =
+      sim.separators.sep_test.gasOutFlow * 0.28 +
+      sim.separators.sep_1.gasOutFlow * 0.45 +
+      sim.separators.sep_2.gasOutFlow * 0.35;
+    const gasAvail = Math.min(1, totalGasSrc / 0.25);
+    const rawGasDrive = sim.pumpsGasCvOpening * pgBlk + pgByp * 0.9;
+    const effectiveGasDrive = rawGasDrive * gasAvail;
+
     for (const p of this.handles.pumps) {
-      const active =
-        sim.pumpsRunning[p.id] &&
-        pumpsGasDriveOpen &&
-        sim.separators.sep_3.level > 2.2;
+      const suctionOpen = (sim.manualValves[`pump_${p.id}_suction_valve`] ?? 1) > 0.04;
+      const active = effectiveGasDrive > 0.03 && suctionOpen;
       if (active && dt > 0) {
-        this.pumpPhases[p.id] += dt * (4.5 + sim.pumpsGasCvOpening * 6.5);
+        this.pumpPhases[p.id] += dt * (1.8 + Math.min(1.6, effectiveGasDrive) * 11.5);
       }
       const stroke = active ? Math.sin(this.pumpPhases[p.id]) * 0.14 : 0;
       p.pistonRod.position.x = p.baseX + stroke;
@@ -507,6 +589,64 @@ export class StationFlowVisualizer {
       this.handles.texsteamBody.position.y = 0.6;
     }
 
+    // Live Pressure/Temperature/Controller Gauges (rotating 3D needles)
+    const airSupplyBarPsi = sim.instrumentAirOk && sim.airHeaderValveOpen ? Math.min(22, sim.airTankBar * 3.4) : 0;
+    const gaugeValues: Record<string, number> = {
+      sep_test_pi: sim.separators.sep_test.pressure,
+      sep_1_pi: sim.separators.sep_1.pressure,
+      sep_2_pi: sim.separators.sep_2.pressure,
+      sep_3_pi: sim.separators.sep_3.pressure,
+      sep_test_ti: sim.separators.sep_test.temp,
+      sep_1_ti: sim.separators.sep_1.temp,
+      sep_2_ti: sim.separators.sep_2.temp,
+      sep_3_ti: sim.separators.sep_3.temp,
+      air_tank_pi: sim.airTankBar,
+      lc_test_2503_sup: airSupplyBarPsi,
+      lc_test_2503_out: sim.separators.sep_test.levelSignalPsi,
+      lc_sep1_2502_sup: airSupplyBarPsi,
+      lc_sep1_2502_out: sim.separators.sep_1.levelSignalPsi,
+      lc_sep2_2503_sup: airSupplyBarPsi,
+      lc_sep2_2503_out: sim.separators.sep_2.levelSignalPsi,
+      lc_sep3_12813_sup: airSupplyBarPsi,
+      lc_sep3_12813_out: sim.pumpsGasSignalPsi,
+      pc_test_4150k_sup: airSupplyBarPsi,
+      pc_test_4150k_out: sim.separators.sep_test.gasSignalPsi,
+      pc_sep1_4150k_sup: airSupplyBarPsi,
+      pc_sep1_4150k_out: sim.separators.sep_1.gasSignalPsi,
+      pc_sep2_4150k_sup: airSupplyBarPsi,
+      pc_sep2_4150k_out: sim.separators.sep_2.gasSignalPsi,
+    };
+    for (const gRef of this.handles.gauges) {
+      const val = gaugeValues[gRef.key];
+      if (val === undefined) continue;
+      const ratio = Math.max(0, Math.min(1, (val - gRef.minVal) / Math.max(0.0001, gRef.maxVal - gRef.minVal)));
+      // Canvas startAngle = 0.75*PI (bottom-left), sweep = 1.5*PI clockwise -> 3D Z rotation (CCW positive)
+      gRef.needlePivot.rotation.z = -(0.75 * Math.PI + ratio * 1.5 * Math.PI);
+    }
+
+    // Live PD Meters (rotating sweep needle + live digital total/rate readout)
+    for (const pdRef of this.handles.pdMeters) {
+      const total = pdRef.id === 'test_pd_meter' ? sim.testPdTotalM3 : sim.exportTotalM3;
+      const rate = pdRef.id === 'test_pd_meter' ? sim.testPdRateM3h : sim.exportRateM3h;
+      const sweepRatio = ((total % 100) / 100);
+      pdRef.needlePivot.rotation.z = -sweepRatio * Math.PI * 2;
+      if (
+        !skipCanvasUpdates &&
+        elapsed - pdRef.lastUpdateElapsed >= 1.25 &&
+        (Math.abs(total - pdRef.lastTotal) >= 0.05 || Math.abs(rate - pdRef.lastRate) >= 0.1)
+      ) {
+        pdRef.lastTotal = total;
+        pdRef.lastRate = rate;
+        pdRef.lastUpdateElapsed = elapsed;
+        const tex = pdRef.faceMat.map;
+        const ctx = tex?.userData?.ctx as CanvasRenderingContext2D | undefined;
+        if (tex && ctx) {
+          updatePDMeterFaceReadout(ctx, total, rate);
+          tex.needsUpdate = true;
+        }
+      }
+    }
+
     // Diesel compressor exhaust puffs when running
     if (this.dieselPuffs && this.dieselPuffPos) {
       this.dieselPuffs.visible = sim.dieselRunning;
@@ -514,10 +654,32 @@ export class StationFlowVisualizer {
         const attr = this.dieselPuffs.geometry.attributes.position as THREE.BufferAttribute;
         for (let i = 0; i < attr.count; i++) {
           let y = attr.getY(i) + dt * 1.4;
-          if (y > 5.4) {
-            y = 2.85;
-            attr.setX(i, -51.6 + (Math.random() - 0.5) * 0.25);
-            attr.setZ(i, 15.2 + (Math.random() - 0.5) * 0.25);
+          if (y > this.dieselExhaustOrigin.y + 2.5) {
+            y = this.dieselExhaustOrigin.y;
+            attr.setX(i, this.dieselExhaustOrigin.x + (Math.random() - 0.5) * 0.25);
+            attr.setZ(i, this.dieselExhaustOrigin.z + (Math.random() - 0.5) * 0.25);
+          }
+          attr.setY(i, y);
+        }
+        attr.needsUpdate = true;
+      }
+    }
+
+    // Running electrical generator exhaust smoke (gen_a / gen_b)
+    for (const genSmoke of this.genSmokeSystems) {
+      const running = sim.generatorsRunning[genSmoke.id];
+      genSmoke.points.visible = running;
+      if (running && dt > 0) {
+        const attr = genSmoke.points.geometry.attributes.position as THREE.BufferAttribute;
+        for (let i = 0; i < attr.count; i++) {
+          let y = attr.getY(i) + dt * 1.55;
+          const hNorm = (y - genSmoke.origin.y) / 2.9;
+          if (y > genSmoke.origin.y + 2.9) {
+            y = genSmoke.origin.y;
+            attr.setX(i, genSmoke.origin.x + (Math.random() - 0.5) * 0.22);
+            attr.setZ(i, genSmoke.origin.z + (Math.random() - 0.5) * 0.22);
+          } else {
+            attr.setX(i, attr.getX(i) + dt * (0.14 + hNorm * 0.12));
           }
           attr.setY(i, y);
         }

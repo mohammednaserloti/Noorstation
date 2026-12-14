@@ -3,6 +3,8 @@ import {
   Activity,
   AlertCircle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Eye,
   Flame,
   Focus,
@@ -19,8 +21,12 @@ import {
   SeparatorId,
   SimulationState,
 } from '../scene/types';
-import { setManualValveOpening } from '../simulation/stationSimulation';
+import {
+  setManualValveOpening,
+  setSeparatorFloatValve,
+} from '../simulation/stationSimulation';
 import { CalibrationModuleId } from '../data/calibrationModules';
+import { GuidedCalibrationSession } from '../data/guidedCalibrationSteps';
 import { EquipmentCutawaySVG } from './EquipmentCutawaySVG';
 import { CalibrationPanel } from './CalibrationPanel';
 
@@ -31,6 +37,10 @@ interface EquipmentInspectorProps {
   onUpdateSim: (updater: (prev: SimulationState) => SimulationState) => void;
   onClose: () => void;
   onZoomTo: (equipmentId: string) => void;
+  onFocusCalibrationTarget?: (equipmentId: string) => void;
+  onStartGuidedCalibration?: (opts: { deviceId: string; moduleId: CalibrationModuleId }) => void;
+  pausedCalibration?: GuidedCalibrationSession | null;
+  onResumeGuidedCalibration?: () => void;
 }
 
 type InspectorTab = 'none' | 'info' | 'control' | 'calibration';
@@ -49,13 +59,19 @@ function resolveDefaultCalibrationModule(id: string): {
   if (id.startsWith('pc_')) {
     return {
       moduleId: 'pressure_4150k',
-      note: 'معايرة مسيطر الضغط Fisher 4150K المرتبط بصمام الغاز Air To Close (3–15 psi).',
+      note: 'معايرة مسيطر الضغط Fisher 4160/4150K المرتبط بصمام الغاز Air To Close باستخدام مصدر ضغط جاف 0–1000 psi.',
     };
   }
   if (id.includes('_cv')) {
     return {
       moduleId: 'positioner_3582',
       note: 'معايرة متموضع الصمام Fisher 3582 Positioner لضمان تطابق فتحة الساق مع إشارة 3–15 psi.',
+    };
+  }
+  if (id.includes('2503') || id.startsWith('sep_test') || id.startsWith('sep_2')) {
+    return {
+      moduleId: 'level_2503',
+      note: 'معايرة مسيطر المستوى بالگاز Fisher 2500/2503 عبر عزل الطوافة، تفريغ النفط من الـ Drain، وضبط الصفر والمدى.',
     };
   }
   return {
@@ -76,6 +92,7 @@ function resolveValveTrainKey(rawId: string): ValveTrainKey | null {
 }
 
 function resolveSeparatorId(rawId: string): SeparatorId | null {
+  if (rawId.endsWith('_psv')) return null;
   if (rawId.startsWith('sep_test') || rawId.includes('test_2503') || rawId.includes('pc_test')) {
     return 'sep_test';
   }
@@ -96,6 +113,7 @@ function equipmentHasControls(
   trainKey: ValveTrainKey | null,
   sepKey: SeparatorId | null,
 ): boolean {
+  if (id.endsWith('_psv')) return true;
   if (trainKey || sepKey) return true;
   if (id === 'manifold' || id.startsWith('manifold_') || id.startsWith('well_')) return true;
   if (id.startsWith('test_pd_')) return true;
@@ -128,15 +146,19 @@ function equipmentHasControls(
 export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
   info,
   sim,
-  compactTopOffset = false,
   onUpdateSim,
   onClose,
   onZoomTo,
+  onFocusCalibrationTarget,
+  onStartGuidedCalibration,
+  pausedCalibration,
+  onResumeGuidedCalibration,
 }) => {
-  const [tab, setTab] = useState<InspectorTab>('none');
+  const [expanded, setExpanded] = useState(false);
+  const [tab, setTab] = useState<InspectorTab>('info');
 
   const toggleTab = (next: Exclude<InspectorTab, 'none'>) => {
-    setTab((prev) => (prev === next ? 'none' : next));
+    setTab(next);
   };
 
   const statusIcon =
@@ -203,6 +225,61 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
 
   const renderControls = () => {
     const id = info.id;
+
+    // 0. Safety Relief Valves (PSV): ONLY set pressure control!
+    if (id.endsWith('_psv')) {
+      const psvSepKey = id.replace('_psv', '') as SeparatorId;
+      const sep = sim.separators[psvSepKey] ?? sim.separators.sep_1;
+      const isLow = psvSepKey === 'sep_3';
+      return (
+        <div className="space-y-2.5 text-xs">
+          <div className="grid grid-cols-2 gap-2 font-mono-num">
+            <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 text-center">
+              <div className="text-[10px] text-stone-400">ضغط العازلة الحالي</div>
+              <div className="mt-0.5 text-sm font-bold text-sky-300">
+                {sep.pressure.toFixed(1)} kg/cm²
+              </div>
+            </div>
+            <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 text-center">
+              <div className="text-[10px] text-stone-400">حالة الـ PSV</div>
+              <div className={`mt-0.5 text-sm font-bold ${sep.psvOpen ? 'text-red-400' : 'text-emerald-300'}`}>
+                {sep.psvOpen ? 'مفتوح ينفّس!' : 'مغلق'}
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-stone-800 bg-stone-950/80 p-3 space-y-2">
+            <div className="flex justify-between">
+              <span className="font-bold text-stone-100">قيمة ضغط ضبط الأمان (Set Pressure)</span>
+              <span className="font-mono-num font-bold text-amber-300">
+                {sep.psvSetPressure.toFixed(1)} kg/cm²
+              </span>
+            </div>
+            <input
+              type="range"
+              min={isLow ? 0.5 : 4}
+              max={isLow ? 6 : 18}
+              step={0.5}
+              value={sep.psvSetPressure}
+              onChange={(e) => {
+                const nextP = Number(e.target.value);
+                onUpdateSim((p) => ({
+                  ...p,
+                  separators: {
+                    ...p.separators,
+                    [psvSepKey]: { ...p.separators[psvSepKey], psvSetPressure: nextP },
+                  },
+                }));
+              }}
+              className="w-full accent-amber-500 cursor-pointer"
+            />
+            <p className="text-[11px] text-stone-400">
+              عندما يتجاوز ضغط العازلة هذه القيمة يفتح صمام الأمان تلقائياً لتصريف الغاز نحو {isLow ? 'Low Flare' : 'High Flare'}.
+            </p>
+          </div>
+        </div>
+      );
+    }
 
     // 1A. Individual Well (show ONLY that well's 2 valves: Test & S1)
     if (id.startsWith('well_')) {
@@ -571,7 +648,12 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
             'صماما عزل الطوافة (Float Isolation Valves)',
             'يُغلقان قبل وأسفل الطوافة عند المعايرة بالگاز أو الصيانة',
             !s.floatIsolated,
-            () => updateSep({ floatIsolated: !s.floatIsolated }),
+            () =>
+              onUpdateSim((p) => {
+                const openNext = s.floatIsolated;
+                const s1 = setSeparatorFloatValve(p, sepKey, 'top', openNext);
+                return setSeparatorFloatValve(s1, sepKey, 'bottom', openNext);
+              }),
             'بالخدمة (مفتوح)',
             'معزولة',
           )}
@@ -744,47 +826,56 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
       );
     }
 
-    // 6. Individual Reciprocating Pumps & Export Metering (strictly per-equipment)
+    // 6. Individual Reciprocating Pumps (Strictly Gas-Driven — NO manual on/off)
     if (id === 'pump_a' || id === 'pump_b' || id === 'pump_c') {
       const key = id === 'pump_a' ? 'a' : id === 'pump_b' ? 'b' : 'c';
       const label = key.toUpperCase();
-      const running = sim.pumpsRunning[key];
       const suctionOpen = (sim.manualValves[`pump_${key}_suction_valve`] ?? 1) > 0.04;
-      const gasOk =
-        (sim.valveTrains.pumps_gas.upBlockOpen &&
-          sim.valveTrains.pumps_gas.downBlockOpen &&
-          sim.pumpsGasCvOpening > 0.05) ||
-        sim.valveTrains.pumps_gas.bypassOpen;
-      const pumpingNow = running && suctionOpen && gasOk && sim.separators.sep_3.level > 2.2;
+      const vt = sim.valveTrains.pumps_gas;
+      const totalGasSrc =
+        sim.separators.sep_test.gasOutFlow * 0.28 +
+        sim.separators.sep_1.gasOutFlow * 0.45 +
+        sim.separators.sep_2.gasOutFlow * 0.35;
+      const gasAvail = Math.min(1, totalGasSrc / 0.25);
+      const rawGasDrive =
+        (vt.upBlockOpen && vt.downBlockOpen ? sim.pumpsGasCvOpening : 0) +
+        (vt.bypassOpen ? 0.9 : 0);
+      const effectiveGasDrive = rawGasDrive * gasAvail;
+      const gasRunning = effectiveGasDrive > 0.03;
+      const pumpingNow = gasRunning && suctionOpen && sim.separators.sep_3.level > 2.2;
+      const strokesPerMin = gasRunning
+        ? Math.round(Math.max(21, Math.min(156, (0.35 + effectiveGasDrive * 1.45) * 60)))
+        : 0;
 
       return (
-        <div className="space-y-2.5">
-          <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 text-xs space-y-1.5">
+        <div className="space-y-2.5 text-xs">
+          <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 space-y-1.5 font-mono-num">
             <div className="flex justify-between">
-              <span className="text-stone-400">حالة المضخة {label}</span>
-              <span className={`font-bold ${pumpingNow ? 'text-emerald-300' : 'text-amber-300'}`}>
-                {!running
-                  ? 'متوقفة'
+              <span className="text-stone-400 font-sans">حالة المضخة {label}</span>
+              <span className={`font-bold font-sans ${pumpingNow ? 'text-emerald-300' : gasRunning ? 'text-amber-300' : 'text-red-300'}`}>
+                {!gasRunning
+                  ? 'متوقفة (انقطاع الغاز)'
                   : !suctionOpen
-                    ? 'متوقفة (صمام السحب مغلق)'
-                    : !gasOk
-                      ? 'متوقفة (لا يوجد غاز تشغيل)'
-                      : 'تعمل وتضخ للتصدير'}
+                    ? 'تعمل بالغاز (صمام السحب مغلق)'
+                    : 'تعمل بالغاز وتضخ للتصدير'}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-stone-400 font-sans">نسبة الغاز المشغّل</span>
+              <span className="font-bold text-amber-300">
+                {Math.round(effectiveGasDrive * 100)}%
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-stone-400 font-sans">سرعة الضربات</span>
+              <span className="font-bold text-sky-300">
+                {strokesPerMin} ضربة/دقيقة
               </span>
             </div>
           </div>
-          {renderToggleRow(
-            `تشغيل / إيقاف المضخة الترددية ${label}`,
-            key === 'b'
-              ? 'مضخة دفع احتياطية للتصدير (تعمل بالغاز من السكربر)'
-              : 'مضخة دفع نفط التصدير (تعمل بالغاز من السكربر)',
-            running,
-            () =>
-              onUpdateSim((p) => ({
-                ...p,
-                pumpsRunning: { ...p.pumpsRunning, [key]: !p.pumpsRunning[key] },
-              })),
-          )}
+          <div className="rounded-xl border border-sky-800/60 bg-sky-950/30 p-2.5 text-[11px] text-sky-200 leading-relaxed">
+            هذه المضخة لا تحتوي على زر تشغيل أو إطفاء يدوي؛ تعمل وتنطفئ تلقائياً حسب توفر الغاز من السكربر وتزداد سرعتها كلما زادت كمية الغاز الداخلة.
+          </div>
         </div>
       );
     }
@@ -972,9 +1063,10 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
     }
 
     if (id === 'air_tank') {
+      const hasSupply = sim.instrumentAirOk && sim.airHeaderValveOpen && sim.airTankBar > 1.4;
       return (
-        <div className="space-y-2.5">
-          <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 text-xs font-mono-num flex justify-between">
+        <div className="space-y-2.5 text-xs">
+          <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 font-mono-num flex justify-between">
             <span className="text-stone-400">ضغط خزان الهواء العمودي</span>
             <span
               className={`font-bold ${
@@ -984,30 +1076,15 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
               {sim.airTankBar.toFixed(1)} bar
             </span>
           </div>
-
-          {renderToggleRow(
-            'صمام خط تغذية هواء السيطرة (Air Header Valve)',
-            'الصمام الرئيسي الخارج من خزان الهواء إلى مسيطرات المحطة',
-            sim.airHeaderValveOpen && sim.instrumentAirOk,
-            () =>
-              onUpdateSim((p) =>
-                setManualValveOpening(p, 'air_header_valve', p.airHeaderValveOpen ? 0 : 1),
-              ),
-            'مفتوح',
-            'مغلق',
-          )}
-
-          {renderToggleRow(
-            'صمام Drain أسفل خزان الهواء',
-            'تفريغ الرطوبة المتكثفة من الخزان العمودي (يُغلق بعد التصريف)',
-            sim.airTankDrainOpen,
-            () =>
-              onUpdateSim((p) =>
-                setManualValveOpening(p, 'air_tank_drain_valve', p.airTankDrainOpen ? 0 : 1),
-              ),
-            'مفتوح',
-            'مغلق',
-          )}
+          <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 flex justify-between">
+            <span className="text-stone-400">شبكة هواء الأجهزة</span>
+            <span className={`font-bold ${hasSupply ? 'text-emerald-300' : 'text-red-300'}`}>
+              {hasSupply ? 'هواء 20 psi متصل' : 'مقطوع عن الأجهزة!'}
+            </span>
+          </div>
+          <div className="rounded-xl border border-sky-800/60 bg-sky-950/30 p-2.5 text-[11px] text-sky-200 leading-relaxed">
+            يمكنك فتح أو غلق صمام التصريف السفلي (Drain) وصمام تغذية هواء الأجهزة مباشرةً بالنقر عليهما بجانب الخزان في المشهد ثلاثي الأبعاد.
+          </div>
         </div>
       );
     }
@@ -1029,168 +1106,197 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
   return (
     <aside
       aria-label="تفاصيل المعدة المختارة"
-      className={`pointer-events-auto absolute right-2.5 left-2.5 sm:left-auto sm:w-[390px] z-20 flex flex-col overflow-hidden rounded-2xl border border-amber-500/70 bg-stone-900/96 shadow-2xl ${
-        compactTopOffset
-          ? 'top-[106px] md:top-[68px] max-h-[calc(100vh-13.5rem)] md:max-h-[calc(100vh-11.5rem)]'
-          : 'top-16 sm:top-[68px] max-h-[calc(100vh-11.5rem)]'
+      className={`pointer-events-auto relative flex flex-col rounded-2xl border border-amber-500/80 bg-stone-900/96 shadow-2xl ${
+        expanded ? 'w-[min(380px,calc(100vw-20px))]' : 'w-[248px]'
       }`}
     >
+      {/* Anchor Pointer Arrow */}
+      <div
+        data-anchor-arrow="true"
+        className="pointer-events-none absolute -bottom-2 left-1/2 -translate-x-1/2 h-3.5 w-3.5 rotate-45 border-b border-r border-amber-500/80 bg-stone-900"
+      />
+
       {/* Compact Header */}
-      <div className="flex items-start justify-between gap-2 border-b border-stone-800 px-3.5 pt-3 pb-2">
+      <div className="flex items-start justify-between gap-1.5 border-b border-stone-800 px-2.5 pt-2.5 pb-1.5">
         <div className="min-w-0">
-          <h2 className="text-sm font-bold text-stone-50 leading-snug truncate">
+          <h2 className="text-xs font-bold text-stone-50 leading-snug truncate">
             {info.nameAr}
           </h2>
-          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-stone-400 font-mono-num">
-            <span>{info.nameEn}</span>
-            <span aria-hidden="true">·</span>
-            <span className="text-amber-400">{info.tagCode}</span>
+          <div className="text-[10px] text-amber-400 font-mono-num truncate">
+            {info.tagCode}
           </div>
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
+            onClick={() => {
+              setExpanded((prev) => {
+                const next = !prev;
+                if (next && tab === 'none') {
+                  setTab(hasControls ? 'control' : 'info');
+                }
+                return next;
+              });
+            }}
+            aria-expanded={expanded}
+            title={expanded ? 'تصغير' : 'توسيع'}
+            className="flex h-7 w-7 items-center justify-center rounded-lg border border-amber-500/50 bg-amber-500/15 text-amber-300 hover:bg-amber-500/30 cursor-pointer"
+          >
+            {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+          </button>
+          <button
+            type="button"
             onClick={() => onZoomTo(info.id)}
-            className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg border border-stone-700 bg-stone-800 text-amber-300 hover:bg-stone-700 cursor-pointer"
+            className="flex h-7 w-7 items-center justify-center rounded-lg border border-stone-700 bg-stone-800 text-amber-300 hover:bg-stone-700 cursor-pointer"
             title="تقريب الكاميرا على هذه المعدة"
             aria-label="تقريب الكاميرا"
           >
-            <Focus className="h-4 w-4" />
+            <Focus className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer"
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer"
             aria-label="إغلاق النافذة"
           >
-            <X className="h-4 w-4" />
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
 
-      {/* Collapsed Compact Action Icons */}
-      <div
-        className={`grid gap-1.5 border-b border-stone-800 bg-stone-950/65 px-3 py-2 ${buttonColsClass}`}
-      >
-        <button
-          type="button"
-          onClick={() => toggleTab('info')}
-          className={`flex min-h-[42px] flex-col items-center justify-center gap-1 rounded-xl border py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
-            tab === 'info'
-              ? 'border-amber-400 bg-amber-500 text-stone-950'
-              : 'border-stone-700 bg-stone-800/80 text-stone-200 hover:bg-stone-700'
-          }`}
+      {/* Compact Live Status Pill */}
+      <div className="px-2.5 py-1.5">
+        <div
+          className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-medium ${statusToneClasses}`}
         >
-          <Info className="h-4 w-4" />
-          <span>التفاصيل</span>
-        </button>
-
-        {hasControls && (
-          <button
-            type="button"
-            onClick={() => toggleTab('control')}
-            className={`flex min-h-[42px] flex-col items-center justify-center gap-1 rounded-xl border py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
-              tab === 'control'
-                ? 'border-amber-400 bg-amber-500 text-stone-950'
-                : 'border-stone-700 bg-stone-800/80 text-stone-200 hover:bg-stone-700'
-            }`}
-          >
-            {info.category === 'flare' ? (
-              <Flame className="h-4 w-4" />
-            ) : (
-              <Wrench className="h-4 w-4" />
-            )}
-            <span>التشغيل والتحكم</span>
-          </button>
-        )}
-
-        {hasCalibration && (
-          <button
-            type="button"
-            onClick={() => toggleTab('calibration')}
-            className={`flex min-h-[42px] flex-col items-center justify-center gap-1 rounded-xl border py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
-              tab === 'calibration'
-                ? 'border-amber-400 bg-amber-500 text-stone-950'
-                : 'border-stone-700 bg-stone-800/80 text-stone-200 hover:bg-stone-700'
-            }`}
-          >
-            <Sliders className="h-4 w-4" />
-            <span>المعايرة</span>
-          </button>
-        )}
+          {statusIcon}
+          <span className="truncate">{info.statusLabel}</span>
+        </div>
       </div>
 
-      {/* Expandable Body (Collapsed by default) */}
-      {tab !== 'none' && (
-        <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
-          {tab === 'info' && (
-            <>
-              <div>
-                <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-stone-400">
-                  <Activity className="h-3.5 w-3.5 text-amber-400" />
-                  <span>الحالة الحالية</span>
-                </div>
-                <div
-                  className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium ${statusToneClasses}`}
-                >
-                  {statusIcon}
-                  <span>{info.statusLabel}</span>
-                </div>
-              </div>
+      {expanded && (
+        <>
+          <div
+            className={`grid gap-1.5 border-y border-stone-800 bg-stone-950/65 px-2.5 py-2 ${buttonColsClass}`}
+          >
+            <button
+              type="button"
+              onClick={() => toggleTab('info')}
+              className={`flex min-h-[36px] items-center justify-center gap-1 rounded-xl border py-1 text-[11px] font-bold cursor-pointer ${
+                tab === 'info'
+                  ? 'border-amber-400 bg-amber-500 text-stone-950'
+                  : 'border-stone-700 bg-stone-800/80 text-stone-200 hover:bg-stone-700'
+              }`}
+            >
+              <Info className="h-3.5 w-3.5" />
+              <span>التفاصيل</span>
+            </button>
 
-              <div>
-                <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-stone-400">
-                  <Wrench className="h-3.5 w-3.5 text-amber-400" />
-                  <span>الوظيفة الهندسية</span>
+            {hasControls && (
+              <button
+                type="button"
+                onClick={() => toggleTab('control')}
+                className={`flex min-h-[36px] items-center justify-center gap-1 rounded-xl border py-1 text-[11px] font-bold cursor-pointer ${
+                  tab === 'control'
+                    ? 'border-amber-400 bg-amber-500 text-stone-950'
+                    : 'border-stone-700 bg-stone-800/80 text-stone-200 hover:bg-stone-700'
+                }`}
+              >
+                {info.category === 'flare' ? (
+                  <Flame className="h-3.5 w-3.5" />
+                ) : (
+                  <Wrench className="h-3.5 w-3.5" />
+                )}
+                <span>التشغيل والتحكم</span>
+              </button>
+            )}
+
+            {hasCalibration && (
+              <button
+                type="button"
+                onClick={() => toggleTab('calibration')}
+                className={`flex min-h-[36px] items-center justify-center gap-1 rounded-xl border py-1 text-[11px] font-bold cursor-pointer ${
+                  tab === 'calibration'
+                    ? 'border-amber-400 bg-amber-500 text-stone-950'
+                    : 'border-stone-700 bg-stone-800/80 text-stone-200 hover:bg-stone-700'
+                }`}
+              >
+                <Sliders className="h-3.5 w-3.5" />
+                <span>المعايرة</span>
+              </button>
+            )}
+          </div>
+
+          <div className="max-h-[48vh] overflow-y-auto p-3 space-y-2.5">
+            {tab === 'info' && (
+              <>
+                <div>
+                  <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-stone-400">
+                    <Activity className="h-3.5 w-3.5 text-amber-400" />
+                    <span>الحالة الحالية</span>
+                  </div>
+                  <div
+                    className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium ${statusToneClasses}`}
+                  >
+                    {statusIcon}
+                    <span>{info.statusLabel}</span>
+                  </div>
                 </div>
-                <p className="text-xs sm:text-sm text-stone-200 leading-relaxed">
-                  {info.functionAr}
-                </p>
-              </div>
 
-              <div>
-                <div className="mb-1.5 text-xs font-semibold text-stone-400">
-                  طريقة العمل (مقطع متحرك)
+                <div>
+                  <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-stone-400">
+                    <Wrench className="h-3.5 w-3.5 text-amber-400" />
+                    <span>الوظيفة الهندسية</span>
+                  </div>
+                  <p className="text-xs text-stone-200 leading-relaxed">{info.functionAr}</p>
                 </div>
-                <EquipmentCutawaySVG type={info.cutawayType} tagCode={info.tagCode} />
-                <p className="mt-2 text-xs text-stone-300 leading-relaxed">
-                  {info.howItWorksAr}
-                </p>
-              </div>
 
-              {info.specs.length > 0 && (
-                <div className="border-t border-stone-800 pt-3">
-                  <dl className="grid grid-cols-1 gap-1.5 text-xs">
-                    {info.specs.map((sp, idx) => (
-                      <div
-                        key={idx}
-                        className="flex items-center justify-between gap-2 rounded-lg bg-stone-950/70 px-2.5 py-1.5"
-                      >
-                        <dt className="text-stone-400">{sp.label}</dt>
-                        <dd className="font-mono-num font-medium text-stone-100 text-left">
-                          {sp.value}
-                        </dd>
-                      </div>
-                    ))}
-                  </dl>
+                <div>
+                  <EquipmentCutawaySVG type={info.cutawayType} tagCode={info.tagCode} />
+                  <p className="mt-2 text-xs text-stone-300 leading-relaxed">{info.howItWorksAr}</p>
                 </div>
-              )}
-            </>
-          )}
 
-          {tab === 'control' && renderControls()}
+                {info.specs.length > 0 && (
+                  <div className="border-t border-stone-800 pt-2.5">
+                    <dl className="grid grid-cols-1 gap-1.5 text-xs">
+                      {info.specs.map((sp, idx) => (
+                        <div
+                          key={idx}
+                          className="flex items-center justify-between gap-2 rounded-lg bg-stone-950/70 px-2.5 py-1.5"
+                        >
+                          <dt className="text-stone-400">{sp.label}</dt>
+                          <dd className="font-mono-num font-medium text-stone-100 text-left">
+                            {sp.value}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </div>
+                )}
+              </>
+            )}
 
-          {tab === 'calibration' && (
-            <CalibrationPanel
-              key={`${info.id}_${calDefaults.moduleId}`}
-              initialModuleId={calDefaults.moduleId}
-              singleModuleOnly={true}
-              deviceHeaderAr={info.nameAr}
-              contextNoteAr={calDefaults.note}
-            />
-          )}
-        </div>
+            {tab === 'control' && renderControls()}
+
+            {tab === 'calibration' && (
+              <CalibrationPanel
+                key={`${info.id}_${calDefaults.moduleId}`}
+                initialModuleId={calDefaults.moduleId}
+                singleModuleOnly={true}
+                deviceHeaderAr={info.nameAr}
+                contextNoteAr={calDefaults.note}
+                deviceId={info.id}
+                sim={sim}
+                onUpdateSim={onUpdateSim}
+                onFocusTarget={onFocusCalibrationTarget}
+                onStartGuidedCalibration={onStartGuidedCalibration}
+                pausedCalibration={pausedCalibration}
+                onResumeGuidedCalibration={onResumeGuidedCalibration}
+              />
+            )}
+          </div>
+        </>
       )}
     </aside>
   );

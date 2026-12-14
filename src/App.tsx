@@ -35,6 +35,7 @@ const APP_ICON_URL = './assets/aistudio/icon_05b049dc.jpg';
 const INTRO_VIDEO_URL = './assets/aistudio/video__17__d5d7d8fc.mp4';
 const APP_UPDATE_VERSION = '2026.12.2';
 const UPDATE_NOTICE_STORAGE_KEY = 'noor_simu_seen_update_version';
+const CALIBRATION_PAUSE_STORAGE_KEY = 'noor_simu_paused_calibration_v1';
 import {
   CAMERA_PRESETS,
   CameraButtonAction,
@@ -49,8 +50,8 @@ import {
   SimulationState,
 } from './scene/types';
 import {
-  createInitialSimulationState,
   injectFaultScenario,
+  loadSimulationState,
 } from './simulation/stationSimulation';
 import { getEquipmentInfo } from './data/equipmentCatalog';
 import { EquipmentInspector } from './components/EquipmentInspector';
@@ -70,6 +71,12 @@ import {
 import { DepartmentMenusBar } from './components/DepartmentMenusBar';
 import { FaultSimulationModal } from './components/FaultSimulationModal';
 import { TroubleshootingModal } from './components/TroubleshootingModal';
+import { CalibrationModuleId } from './data/calibrationModules';
+import {
+  buildGuidedCalibrationSteps,
+  GuidedCalibrationSession,
+} from './data/guidedCalibrationSteps';
+import { GuidedCalibrationOverlay } from './components/GuidedCalibrationOverlay';
 
 type SplashDialog = 'none' | 'about_station' | 'about_designer';
 
@@ -86,13 +93,38 @@ export default function App() {
   const [selectionEnabled, setSelectionEnabled] = useState(true);
   const [showFaultPicker, setShowFaultPicker] = useState(false);
   const [showTroubleshooting, setShowTroubleshooting] = useState(false);
+  const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [taskNotice, setTaskNotice] = useState<string | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
   const [simState, setSimState] = useState<SimulationState>(() =>
-    createInitialSimulationState(),
+    loadSimulationState(),
   );
+  const mainOverlayRef = useRef<HTMLDivElement | null>(null);
+  const calOverlayRef = useRef<HTMLDivElement | null>(null);
   const [selectedEquipmentId, setSelectedEquipmentId] = useState<string | null>(null);
   const [selectedPipe, setSelectedPipe] = useState<PipeSelectionInfo | null>(null);
+  const [guidedCalibration, setGuidedCalibration] =
+    useState<GuidedCalibrationSession | null>(null);
+  const [pausedCalibration, setPausedCalibration] = useState<GuidedCalibrationSession | null>(
+    () => {
+      try {
+        const raw = window.localStorage.getItem(CALIBRATION_PAUSE_STORAGE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw) as GuidedCalibrationSession;
+        if (parsed && typeof parsed.deviceId === 'string' && typeof parsed.stepIdx === 'number') {
+          return {
+            ...parsed,
+            resetTrim: typeof parsed.resetTrim === 'number' ? parsed.resetTrim : -0.2,
+          };
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    },
+  );
+  const guidedCalibrationRef = useRef<GuidedCalibrationSession | null>(null);
+  guidedCalibrationRef.current = guidedCalibration;
   const [transparentSeps, setTransparentSeps] = useState<Record<SeparatorId, boolean>>({
     sep_test: false,
     sep_1: false,
@@ -191,6 +223,11 @@ export default function App() {
 
     const engine = new StationSceneEngine(el, {
       onSelectEquipment: (id) => {
+        if (id && guidedCalibrationRef.current) {
+          setPausedCalibration(guidedCalibrationRef.current);
+          setGuidedCalibration(null);
+          engineRef.current?.setCalibrationAnchorId(null);
+        }
         setSelectedEquipmentId(id);
         if (id) {
           setSelectedPipe(null);
@@ -199,6 +236,11 @@ export default function App() {
         }
       },
       onSelectPipe: (pipe) => {
+        if (pipe && guidedCalibrationRef.current) {
+          setPausedCalibration(guidedCalibrationRef.current);
+          setGuidedCalibration(null);
+          engineRef.current?.setCalibrationAnchorId(null);
+        }
         setSelectedPipe(pipe);
         if (pipe) {
           setSelectedEquipmentId(null);
@@ -221,6 +263,36 @@ export default function App() {
   useEffect(() => {
     engineRef.current?.setRenderPaused(showIntroVideo);
   }, [showIntroVideo]);
+
+  useEffect(() => {
+    engineRef.current?.bindFloatingOverlayRefs(
+      mainOverlayRef.current,
+      calOverlayRef.current,
+    );
+  }, [
+    readyToInitEngine,
+    entered,
+    selectedEquipmentId,
+    selectedPipe,
+    guidedCalibration,
+    showFaultPicker,
+    showTroubleshooting,
+  ]);
+
+  useEffect(() => {
+    try {
+      if (pausedCalibration) {
+        window.localStorage.setItem(
+          CALIBRATION_PAUSE_STORAGE_KEY,
+          JSON.stringify(pausedCalibration),
+        );
+      } else {
+        window.localStorage.removeItem(CALIBRATION_PAUSE_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [pausedCalibration]);
 
   const handleToggleCameraMode = () => {
     const next: CameraMode = cameraMode === 'orbit' ? 'buttons' : 'orbit';
@@ -263,8 +335,13 @@ export default function App() {
   const handleReturnHome = () => {
     setShowFaultPicker(false);
     setShowTroubleshooting(false);
+    if (guidedCalibration) {
+      setPausedCalibration(guidedCalibration);
+    }
+    setGuidedCalibration(null);
     setSelectedEquipmentId(null);
     setSelectedPipe(null);
+    engineRef.current?.setCalibrationAnchorId(null);
     engineRef.current?.highlightEquipment(null);
     engineRef.current?.setEntered(false);
     setSplashDialog('none');
@@ -275,6 +352,65 @@ export default function App() {
     setSelectedEquipmentId(null);
     setSelectedPipe(null);
     engineRef.current?.highlightEquipment(null);
+  };
+
+  const handleStartGuidedCalibration = ({
+    deviceId,
+    moduleId,
+  }: {
+    deviceId: string;
+    moduleId: CalibrationModuleId;
+  }) => {
+    const steps = buildGuidedCalibrationSteps(moduleId, deviceId);
+    const firstStep = steps[0];
+    setPausedCalibration(null);
+    setSelectedEquipmentId(null);
+    setSelectedPipe(null);
+    setShowFaultPicker(false);
+    setShowTroubleshooting(false);
+    setGuidedCalibration({
+      deviceId,
+      moduleId,
+      stepIdx: 0,
+      inputPct: firstStep?.suggestedInputPct ?? 0,
+      zeroShift: moduleId === 'positioner_3582' ? 1.2 : -1.2,
+      spanScale: 0.84,
+      resetTrim: -0.2,
+      supplyPsi: 20,
+      feedback: null,
+    });
+    if (firstStep) {
+      engineRef.current?.focusCalibrationTarget(firstStep.target3dId);
+      engineRef.current?.setCalibrationAnchorId(firstStep.target3dId);
+    }
+  };
+
+  const handlePauseGuidedCalibration = () => {
+    if (!guidedCalibration) return;
+    setPausedCalibration(guidedCalibration);
+    setGuidedCalibration(null);
+    engineRef.current?.setCalibrationAnchorId(null);
+    engineRef.current?.highlightEquipment(null);
+    handleNotifyTask('تم حفظ تقدم المعايرة — يمكنك إكمالها في أي وقت.');
+  };
+
+  const handleResumeGuidedCalibration = () => {
+    if (!pausedCalibration) return;
+    const steps = buildGuidedCalibrationSteps(
+      pausedCalibration.moduleId,
+      pausedCalibration.deviceId,
+    );
+    const step = steps[pausedCalibration.stepIdx] ?? steps[0];
+    setSelectedEquipmentId(null);
+    setSelectedPipe(null);
+    setShowFaultPicker(false);
+    setShowTroubleshooting(false);
+    setGuidedCalibration(pausedCalibration);
+    setPausedCalibration(null);
+    if (step) {
+      engineRef.current?.focusCalibrationTarget(step.target3dId);
+      engineRef.current?.setCalibrationAnchorId(step.target3dId);
+    }
   };
 
   const handleToggleSeparatorTransparency = (sepId: SeparatorId) => {
@@ -289,6 +425,11 @@ export default function App() {
   };
 
   const handleFocusAndInspect = (equipmentId: string) => {
+    if (guidedCalibration) {
+      setPausedCalibration(guidedCalibration);
+    }
+    setGuidedCalibration(null);
+    engineRef.current?.setCalibrationAnchorId(null);
     engineRef.current?.highlightEquipment(equipmentId);
     engineRef.current?.zoomToEquipment(equipmentId);
     setSelectedPipe(null);
@@ -314,8 +455,10 @@ export default function App() {
   const handleLaunchFault = (scenario: Exclude<ActiveFaultScenario, 'none'>) => {
     setShowFaultPicker(false);
     setShowTroubleshooting(false);
+    setGuidedCalibration(null);
     setSelectedEquipmentId(null);
     setSelectedPipe(null);
+    engineRef.current?.setCalibrationAnchorId(null);
     if (!selectionEnabled) {
       setSelectionEnabled(true);
       engineRef.current?.setSelectionEnabled(true);
@@ -327,7 +470,34 @@ export default function App() {
 
   const handleStopFaultSimulation = () => {
     engineRef.current?.resetSimulation();
+    setTransparentSeps({
+      sep_test: false,
+      sep_1: false,
+      sep_2: false,
+      sep_3: false,
+    });
+    setGuidedCalibration(null);
+    engineRef.current?.setCalibrationAnchorId(null);
     setShowFaultPicker(false);
+  };
+
+  const handleConfirmResetStation = () => {
+    engineRef.current?.resetSimulation();
+    setTransparentSeps({
+      sep_test: false,
+      sep_1: false,
+      sep_2: false,
+      sep_3: false,
+    });
+    setGuidedCalibration(null);
+    setPausedCalibration(null);
+    engineRef.current?.setCalibrationAnchorId(null);
+    setSelectedEquipmentId(null);
+    setSelectedPipe(null);
+    setShowFaultPicker(false);
+    setShowTroubleshooting(false);
+    setShowResetConfirm(false);
+    handleNotifyTask('تمت إعادة المحطة إلى الإعدادات الأولية.');
   };
 
   const handleNotifyTask = (msg: string) => {
@@ -350,9 +520,16 @@ export default function App() {
       (sid) => simState.separators[sid].carryOverActive,
     ) ?? null;
 
+  const liveEmptySep =
+    (['sep_test', 'sep_1', 'sep_2', 'sep_3'] as SeparatorId[]).find(
+      (sid) => simState.separators[sid].emptyAlarmActive,
+    ) ?? null;
+
   const hasTopAlertBanner =
     (simState.activeFault !== 'none' && !simState.faultResolvedReport) ||
-    Boolean(liveCarrySep);
+    Boolean(liveCarrySep) ||
+    Boolean(liveEmptySep) ||
+    simState.pumpsTrippedByLowLevel;
 
   const bindHoldButton = (action: CameraButtonAction) => ({
     onPointerDown: (e: React.PointerEvent) => {
@@ -721,6 +898,7 @@ export default function App() {
                 onFocusEquipment={handleFocusAndInspect}
                 onGoToPreset={handlePresetClick}
                 onNotifyTask={handleNotifyTask}
+                onRequestResetStation={() => setShowResetConfirm(true)}
               />
 
               {/* Toggle Element Click Selection (for easy touch navigation) */}
@@ -755,11 +933,16 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
+                  if (guidedCalibration) {
+                    setPausedCalibration(guidedCalibration);
+                    setGuidedCalibration(null);
+                    engineRef.current?.setCalibrationAnchorId(null);
+                  }
                   setShowFaultPicker((v) => !v);
                   setShowTroubleshooting(false);
                 }}
                 className={`flex min-h-[40px] items-center gap-1.5 rounded-xl border px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                  simState.activeFault !== 'none' || Boolean(liveCarrySep)
+                  hasTopAlertBanner
                     ? 'border-red-500 bg-red-950/92 text-red-200 hover:bg-red-900'
                     : showFaultPicker
                       ? 'border-amber-500 bg-amber-950/92 text-amber-200'
@@ -769,9 +952,7 @@ export default function App() {
               >
                 <AlertTriangle
                   className={`h-4 w-4 ${
-                    simState.activeFault !== 'none' || Boolean(liveCarrySep)
-                      ? 'text-red-400'
-                      : 'text-amber-400'
+                    hasTopAlertBanner ? 'text-red-400' : 'text-amber-400'
                   }`}
                 />
                 <span className="hidden sm:inline">المحاكاة والأعطال</span>
@@ -781,6 +962,11 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
+                  if (guidedCalibration) {
+                    setPausedCalibration(guidedCalibration);
+                    setGuidedCalibration(null);
+                    engineRef.current?.setCalibrationAnchorId(null);
+                  }
                   setShowTroubleshooting((v) => !v);
                   setShowFaultPicker(false);
                 }}
@@ -814,6 +1000,18 @@ export default function App() {
                 )}
                 <span className="hidden md:inline">{nightMode ? 'نهاري' : 'ليلي'}</span>
               </button>
+
+              {/* Return to Initial Station Settings */}
+              <button
+                type="button"
+                onClick={() => setShowResetConfirm(true)}
+                className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-stone-700 bg-stone-900/92 px-2.5 py-1.5 text-xs sm:text-sm font-semibold text-stone-200 hover:border-amber-500/70 hover:bg-stone-800 hover:text-amber-300 transition-colors whitespace-nowrap cursor-pointer"
+                title="العودة إلى الإعدادات الأولية للمحطة"
+                aria-label="العودة إلى الإعدادات الأولية للمحطة"
+              >
+                <RotateCcw className="h-4 w-4 text-amber-400" />
+                <span className="hidden lg:inline">الإعدادات الأولية</span>
+              </button>
             </div>
           </header>
 
@@ -824,83 +1022,181 @@ export default function App() {
             </div>
           )}
 
-          {/* Specialized Popups (Pipes / Manual Valves / Pneumatic CVs / Controllers / Separators) & Equipment Inspector */}
-          {!showFaultPicker && !showTroubleshooting && (
-            <>
-              {selectedPipe ? (
-                <PipePathPopup
-                  key={selectedPipe.id}
-                  pipe={selectedPipe}
-                  sim={simState}
-                  compactTopOffset={hasTopAlertBanner}
-                  onClose={handleCloseInspector}
-                />
-              ) : isSeparatorId(selectedEquipmentId) ? (
-                <SeparatorPopup
-                  key={selectedEquipmentId}
-                  sepId={selectedEquipmentId}
-                  sim={simState}
-                  isTransparent={transparentSeps[selectedEquipmentId]}
-                  compactTopOffset={hasTopAlertBanner}
-                  onToggleTransparency={handleToggleSeparatorTransparency}
-                  onUpdateSim={(updater) => engineRef.current?.updateSimulation(updater)}
-                  onClose={handleCloseInspector}
-                  onZoomTo={handleZoomToEquipment}
-                />
-              ) : isControlValveId(selectedEquipmentId) ? (
-                <ControlValvePopup
-                  key={selectedEquipmentId}
-                  cvId={selectedEquipmentId}
-                  sim={simState}
-                  compactTopOffset={hasTopAlertBanner}
-                  onUpdateSim={(updater) => engineRef.current?.updateSimulation(updater)}
-                  onClose={handleCloseInspector}
-                  onZoomTo={handleZoomToEquipment}
-                />
-              ) : isControllerId(selectedEquipmentId) && selectedEquipmentId ? (
-                <ControllerPopup
-                  key={selectedEquipmentId}
-                  controllerId={selectedEquipmentId}
-                  sim={simState}
-                  compactTopOffset={hasTopAlertBanner}
-                  onUpdateSim={(updater) => engineRef.current?.updateSimulation(updater)}
-                  onClose={handleCloseInspector}
-                  onZoomTo={handleZoomToEquipment}
-                />
-              ) : isFloatOrGaugeId(selectedEquipmentId) && selectedEquipmentId ? (
-                <FloatAndGaugePopup
-                  key={selectedEquipmentId}
-                  equipmentId={selectedEquipmentId}
-                  sim={simState}
-                  compactTopOffset={hasTopAlertBanner}
-                  onUpdateSim={(updater) => engineRef.current?.updateSimulation(updater)}
-                  onClose={handleCloseInspector}
-                  onZoomTo={handleZoomToEquipment}
-                />
-              ) : isManualValveId(selectedEquipmentId) && selectedEquipmentId ? (
-                <ManualValvePopup
-                  key={selectedEquipmentId}
-                  valveId={selectedEquipmentId}
-                  sim={simState}
-                  compactTopOffset={hasTopAlertBanner}
-                  onUpdateSim={(updater) => engineRef.current?.updateSimulation(updater)}
-                  onClose={handleCloseInspector}
-                  onZoomTo={handleZoomToEquipment}
-                />
-              ) : (
-                selectedInfo && (
-                  <EquipmentInspector
-                    key={selectedInfo.id}
-                    info={selectedInfo}
+          {/* Resume Paused Calibration Floating Pill */}
+          {!showFaultPicker &&
+            !showTroubleshooting &&
+            !guidedCalibration &&
+            pausedCalibration && (() => {
+              const pausedSteps = buildGuidedCalibrationSteps(
+                pausedCalibration.moduleId,
+                pausedCalibration.deviceId,
+              );
+              const curStep =
+                pausedSteps[pausedCalibration.stepIdx] ?? pausedSteps[0];
+              return (
+                <div className="pointer-events-auto fixed top-14 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 rounded-xl border border-emerald-500/80 bg-stone-900/95 px-2.5 py-1.5 text-xs shadow-xl">
+                  <button
+                    type="button"
+                    onClick={handleResumeGuidedCalibration}
+                    className="flex items-center gap-1.5 rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-bold text-stone-950 hover:bg-emerald-400 cursor-pointer whitespace-nowrap"
+                  >
+                    <span>
+                      إكمال المعايرة ({pausedCalibration.stepIdx + 1}/{pausedSteps.length})
+                    </span>
+                  </button>
+                  <span className="hidden sm:inline text-[11px] text-amber-200 truncate max-w-[180px]">
+                    {curStep?.titleAr}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPausedCalibration(null)}
+                    className="rounded-md p-1 text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer"
+                    title="إلغاء المعايرة المحفوظة"
+                    aria-label="إلغاء المعايرة المحفوظة"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              );
+            })()}
+
+          {/* Anchored Floating Popups Near Tapped 3D Elements */}
+          {!showFaultPicker &&
+            !showTroubleshooting &&
+            !guidedCalibration &&
+            (selectedPipe || selectedEquipmentId) && (
+              <div
+                ref={mainOverlayRef}
+                style={{ top: 0, left: 0 }}
+                className="pointer-events-none fixed z-20"
+              >
+                {selectedPipe ? (
+                  <PipePathPopup
+                    key={selectedPipe.id}
+                    pipe={selectedPipe}
+                    sim={simState}
+                    compactTopOffset={hasTopAlertBanner}
+                    onClose={handleCloseInspector}
+                  />
+                ) : isSeparatorId(selectedEquipmentId) ? (
+                  <SeparatorPopup
+                    key={selectedEquipmentId}
+                    sepId={selectedEquipmentId}
+                    sim={simState}
+                    isTransparent={transparentSeps[selectedEquipmentId]}
+                    compactTopOffset={hasTopAlertBanner}
+                    onToggleTransparency={handleToggleSeparatorTransparency}
+                    onUpdateSim={(updater) => engineRef.current?.updateSimulation(updater)}
+                    onClose={handleCloseInspector}
+                    onZoomTo={handleZoomToEquipment}
+                  />
+                ) : isControlValveId(selectedEquipmentId) ? (
+                  <ControlValvePopup
+                    key={selectedEquipmentId}
+                    cvId={selectedEquipmentId}
+                    sim={simState}
+                    compactTopOffset={hasTopAlertBanner}
+                    onUpdateSim={(updater) => engineRef.current?.updateSimulation(updater)}
+                    onClose={handleCloseInspector}
+                    onZoomTo={handleZoomToEquipment}
+                    onFocusCalibrationTarget={(eqId) =>
+                      engineRef.current?.focusCalibrationTarget(eqId)
+                    }
+                    onStartGuidedCalibration={handleStartGuidedCalibration}
+                    pausedCalibration={pausedCalibration}
+                    onResumeGuidedCalibration={handleResumeGuidedCalibration}
+                  />
+                ) : isControllerId(selectedEquipmentId) && selectedEquipmentId ? (
+                  <ControllerPopup
+                    key={selectedEquipmentId}
+                    controllerId={selectedEquipmentId}
+                    sim={simState}
+                    compactTopOffset={hasTopAlertBanner}
+                    onUpdateSim={(updater) => engineRef.current?.updateSimulation(updater)}
+                    onClose={handleCloseInspector}
+                    onZoomTo={handleZoomToEquipment}
+                    onFocusCalibrationTarget={(eqId) =>
+                      engineRef.current?.focusCalibrationTarget(eqId)
+                    }
+                    onStartGuidedCalibration={handleStartGuidedCalibration}
+                    pausedCalibration={pausedCalibration}
+                    onResumeGuidedCalibration={handleResumeGuidedCalibration}
+                  />
+                ) : isFloatOrGaugeId(selectedEquipmentId) && selectedEquipmentId ? (
+                  <FloatAndGaugePopup
+                    key={selectedEquipmentId}
+                    equipmentId={selectedEquipmentId}
+                    sim={simState}
+                    compactTopOffset={hasTopAlertBanner}
+                    onUpdateSim={(updater) => engineRef.current?.updateSimulation(updater)}
+                    onClose={handleCloseInspector}
+                    onZoomTo={handleZoomToEquipment}
+                    onFocusCalibrationTarget={(eqId) =>
+                      engineRef.current?.focusCalibrationTarget(eqId)
+                    }
+                    onStartGuidedCalibration={handleStartGuidedCalibration}
+                    pausedCalibration={pausedCalibration}
+                    onResumeGuidedCalibration={handleResumeGuidedCalibration}
+                  />
+                ) : isManualValveId(selectedEquipmentId) && selectedEquipmentId ? (
+                  <ManualValvePopup
+                    key={selectedEquipmentId}
+                    valveId={selectedEquipmentId}
                     sim={simState}
                     compactTopOffset={hasTopAlertBanner}
                     onUpdateSim={(updater) => engineRef.current?.updateSimulation(updater)}
                     onClose={handleCloseInspector}
                     onZoomTo={handleZoomToEquipment}
                   />
-                )
-              )}
-            </>
+                ) : (
+                  selectedInfo && (
+                    <EquipmentInspector
+                      key={selectedInfo.id}
+                      info={selectedInfo}
+                      sim={simState}
+                      compactTopOffset={hasTopAlertBanner}
+                      onUpdateSim={(updater) => engineRef.current?.updateSimulation(updater)}
+                      onClose={handleCloseInspector}
+                      onZoomTo={handleZoomToEquipment}
+                      onFocusCalibrationTarget={(eqId) =>
+                        engineRef.current?.focusCalibrationTarget(eqId)
+                      }
+                      onStartGuidedCalibration={handleStartGuidedCalibration}
+                      pausedCalibration={pausedCalibration}
+                      onResumeGuidedCalibration={handleResumeGuidedCalibration}
+                    />
+                  )
+                )}
+              </div>
+            )}
+
+          {/* Small Floating Guided Calibration Step Overlay */}
+          {!showFaultPicker && !showTroubleshooting && guidedCalibration && (
+            <GuidedCalibrationOverlay
+              overlayRef={calOverlayRef}
+              session={guidedCalibration}
+              sim={simState}
+              onChangeSession={setGuidedCalibration}
+              onUpdateSim={(updater) => engineRef.current?.updateSimulation(updater)}
+              onFocusTarget={(targetId) => {
+                engineRef.current?.focusCalibrationTarget(targetId);
+                engineRef.current?.setCalibrationAnchorId(targetId);
+              }}
+              onPause={handlePauseGuidedCalibration}
+              onComplete={() => {
+                setGuidedCalibration(null);
+                setPausedCalibration(null);
+                engineRef.current?.setCalibrationAnchorId(null);
+                engineRef.current?.highlightEquipment(null);
+                handleNotifyTask('تمت المعايرة الميدانية الكاملة بنجاح!');
+              }}
+              onCancel={() => {
+                setGuidedCalibration(null);
+                setPausedCalibration(null);
+                engineRef.current?.setCalibrationAnchorId(null);
+                engineRef.current?.highlightEquipment(null);
+              }}
+            />
           )}
 
           {/* Fault Simulation Modal / Floating Stop Bar / Resolution Report */}
@@ -921,6 +1217,49 @@ export default function App() {
               onClose={() => setShowTroubleshooting(false)}
               onShowLocation={handleShowTroubleshootingLocation}
             />
+          )}
+
+          {/* Confirm Reset to Initial Station Settings Modal */}
+          {showResetConfirm && (
+            <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-stone-950/75 backdrop-blur-sm p-4">
+              <div className="w-full max-w-sm rounded-2xl border border-stone-700/85 bg-stone-900/98 p-5 shadow-2xl space-y-4 text-right">
+                <div className="flex items-center justify-between gap-2 border-b border-stone-800 pb-3">
+                  <div className="flex items-center gap-2 text-amber-300 font-bold text-sm sm:text-base">
+                    <RotateCcw className="h-4 w-4 shrink-0" />
+                    <span>العودة إلى الإعدادات الأولية</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowResetConfirm(false)}
+                    className="rounded-lg p-1 text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer"
+                    aria-label="إغلاق"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <p className="text-xs sm:text-sm text-stone-300 leading-relaxed">
+                  هل تريد إرجاع المحطة بالكامل إلى إعداداتها الأولية؟ سيتم إعادة ضبط جميع الصمامات، المسيطرات، المعايرات، الضاغطات، المولدات، والمضخات إلى الوضع القياسي.
+                </p>
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowResetConfirm(false)}
+                    className="min-h-[40px] rounded-xl border border-stone-700 bg-stone-800 px-4 py-2 text-xs sm:text-sm font-semibold text-stone-200 hover:bg-stone-700 cursor-pointer transition-colors"
+                  >
+                    إلغاء
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleConfirmResetStation}
+                    className="min-h-[40px] rounded-xl bg-amber-500 px-4 py-2 text-xs sm:text-sm font-bold text-stone-950 hover:bg-amber-400 cursor-pointer transition-colors"
+                  >
+                    إعادة الإعدادات الأولية
+                  </button>
+                </div>
+              </div>
+            </div>
           )}
 
           {/* On-Screen Directional 360 Camera Buttons Pad */}

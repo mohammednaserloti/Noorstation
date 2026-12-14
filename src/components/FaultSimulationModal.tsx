@@ -200,7 +200,63 @@ export const FaultSimulationModal: React.FC<FaultSimulationModalProps> = ({
     );
   }
 
-  // 2B. Spontaneous Carry Over Alert (when manual valve closure triggers Carry Over on any separator)
+  // 2B. Spontaneous Carry Over Alert (dynamically diagnoses actual cause: closed valve vs air loss vs float isolated vs pump capacity)
+  const diagnoseCarryOverReason = (sepId: SeparatorId): string => {
+    const s = sim.separators[sepId];
+    const airLost = !sim.instrumentAirOk || !sim.airHeaderValveOpen || sim.airTankBar <= 1.4;
+    if (s.floatIsolated) {
+      return 'صماما عزل غرفة الطوافة مغلقان مما منع مسيطر المستوى من التحسس؛ أعد فتح صمامي الطوافة.';
+    }
+    if (sepId === 'sep_3') {
+      const exportOpen = (sim.manualValves.export_line_valve ?? 1) > 0.15;
+      if (!exportOpen) {
+        return 'انغلق صمام خط التصدير الرئيسي؛ أعد فتحه لاستئناف الضخ وخفض مستوى S3.';
+      }
+      const anyPumpRunning = sim.pumpsRunning.a || sim.pumpsRunning.b || sim.pumpsRunning.c;
+      if (!anyPumpRunning) {
+        return 'جميع مضخات التصدير متوقفة؛ شغّل مضختين من سقيفة المضخات لتصريف S3.';
+      }
+      const runningHasClosedSuction =
+        (sim.pumpsRunning.a && (sim.manualValves.pump_a_suction_valve ?? 1) <= 0.15) ||
+        (sim.pumpsRunning.b && (sim.manualValves.pump_b_suction_valve ?? 1) <= 0.15) ||
+        (sim.pumpsRunning.c && (sim.manualValves.pump_c_suction_valve ?? 1) <= 0.15);
+      if (runningHasClosedSuction) {
+        return 'صمام السحب اليدوي لإحدى المضخات العاملة مغلق؛ أعد فتح صمام السحب.';
+      }
+      const pgTrain = sim.valveTrains.pumps_gas;
+      const pumpGasBlocked = (!pgTrain.upBlockOpen || !pgTrain.downBlockOpen) && !pgTrain.bypassOpen;
+      if (pumpGasBlocked) {
+        return 'صمام خط غاز تشغيل المضخات مغلق؛ أعد فتحه لكي تضخ المضخات وتخفض مستوى S3.';
+      }
+      if (airLost) {
+        return 'فُقد هواء السيطرة مما أغلق صمام غاز المضخات (ATO) تلقائياً؛ استعد هواء السيطرة أو افتح الباي باص.';
+      }
+      const pgCtrl = sim.cvControllers.pumps_gas_cv;
+      if (!pgCtrl.autoMode && pgCtrl.manualOpening < 0.3) {
+        return 'صمام غاز المضخات في الوضع اليدوي بفتحة منخفضة؛ أعده للتشغيل التلقائي (Auto) أو زد الفتحة.';
+      }
+      return 'جميع الصمامات مفتوحة؛ ارتفع المستوى لتجاوز التدفق الداخل سعة الضخ الحالية — شغّل مضخة إضافية أو اضغط إعادة ضبط.';
+    }
+
+    const trainKey = sepId === 'sep_test' ? 'test_oil' : sepId === 'sep_1' ? 'sep1_oil' : 'sep2_oil';
+    const cvId = sepId === 'sep_test' ? 'test_oil_train_cv' : sepId === 'sep_1' ? 'sep1_oil_train_cv' : 'sep2_oil_train_cv';
+    const train = sim.valveTrains[trainKey];
+    const oilPathBlocked = (!train.upBlockOpen || !train.downBlockOpen) && !train.bypassOpen;
+    const pdBlocked =
+      sepId === 'sep_test' && (!sim.testPdUpOpen || !sim.testPdDownOpen) && !sim.testPdBypassOpen;
+    if (oilPathBlocked || pdBlocked) {
+      return 'ارتفع مستوى النفط فوق الحد الآمن بسبب انغلاق صمام التصريف اليدوي على الخط؛ أعد فتح الصمام المغلق لإزالة التنبيه والدخان الأسود.';
+    }
+    if (airLost) {
+      return 'فُقد هواء السيطرة مما أغلق صمام تصريف النفط (ATO) تلقائياً؛ استعد هواء السيطرة أو افتح صمام الباي باص.';
+    }
+    const ctrl = sim.cvControllers[cvId];
+    if (!ctrl.autoMode && ctrl.manualOpening < 0.3) {
+      return 'صمام السيطرة في الوضع اليدوي بفتحة منخفضة؛ أعده للتشغيل التلقائي (Auto) أو زد الفتحة.';
+    }
+    return 'جميع الصمامات مفتوحة؛ التدفق الداخل أعلى من قدرة التصريف الحالية، خفّض عدد الآبار أو افتح الباي باص قليلاً.';
+  };
+
   const liveCarrySep = (['sep_test', 'sep_1', 'sep_2', 'sep_3'] as SeparatorId[]).find(
     (sid) => sim.separators[sid].carryOverActive,
   );
@@ -222,24 +278,94 @@ export const FaultSimulationModal: React.FC<FaultSimulationModalProps> = ({
             </span>
           </div>
 
-          {onFocusCarryOverSep && (
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onFocusCarryOverSep && (
+              <button
+                type="button"
+                onClick={() => onFocusCarryOverSep(liveCarrySep)}
+                className="rounded-lg border border-stone-700 bg-stone-800 px-2 py-1 text-[11px] font-bold text-amber-300 hover:bg-stone-700 cursor-pointer"
+                title="توجيه الكاميرا للعازلة"
+              >
+                <span className={inspectorOpen ? 'md:inline hidden' : ''}>الكاميرا للعازلة</span>
+                {inspectorOpen && <span className="md:hidden">الكاميرا</span>}
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => onFocusCarryOverSep(liveCarrySep)}
-              className="rounded-lg border border-stone-700 bg-stone-800 px-2 py-1 text-[11px] font-bold text-amber-300 hover:bg-stone-700 cursor-pointer shrink-0"
-              title="توجيه الكاميرا للعازلة"
+              onClick={onStopSimulation}
+              className="rounded-lg bg-red-600 px-2 py-1 text-[11px] font-bold text-stone-50 hover:bg-red-500 cursor-pointer"
             >
-              <span className={inspectorOpen ? 'md:inline hidden' : ''}>الكاميرا للعازلة</span>
-              {inspectorOpen && <span className="md:hidden">الكاميرا</span>}
+              إعادة ضبط
             </button>
-          )}
+          </div>
         </div>
         <p
           className={`mt-1.5 text-[11px] sm:text-xs text-stone-300 leading-relaxed ${
             inspectorOpen ? 'hidden md:block' : ''
           }`}
         >
-          ارتفع مستوى النفط فوق الحد الآمن بسبب انغلاق صمام التصريف اليدوي أو انحباس الخط؛ أعد فتح الصمام المغلق لإزالة التنبيه والدخان الأسود.
+          {diagnoseCarryOverReason(liveCarrySep)}
+        </p>
+      </div>
+    );
+  }
+
+  // 2C. Empty Separator Cascade & Pump Low-Level Trip Alert
+  const liveEmptySep = (['sep_test', 'sep_1', 'sep_2', 'sep_3'] as SeparatorId[]).find(
+    (sid) => sim.separators[sid].emptyAlarmActive,
+  );
+  if (
+    sim.activeFault === 'none' &&
+    !liveCarrySep &&
+    (liveEmptySep || sim.pumpsTrippedByLowLevel) &&
+    !isOpen
+  ) {
+    const targetSep: SeparatorId = liveEmptySep ?? 'sep_3';
+    return (
+      <div
+        className={`pointer-events-auto absolute z-20 rounded-2xl border border-red-600/85 bg-stone-900/96 shadow-2xl transition-all ${
+          inspectorOpen
+            ? 'top-[58px] inset-x-2.5 px-2.5 py-1.5 md:top-[68px] md:left-4 md:right-auto md:w-[325px] lg:w-[370px] md:p-3'
+            : 'top-16 md:top-[68px] left-1/2 -translate-x-1/2 md:translate-x-0 md:left-4 w-[calc(100%-1.25rem)] max-w-xl md:w-[370px] p-3'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0 text-xs sm:text-sm font-bold text-red-300">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-red-400" />
+            <span className="truncate">
+              {sim.pumpsTrippedByLowLevel
+                ? 'إنذار: توقف المضخات والفلير (فراغ S3)'
+                : `إنذار: فراغ ${SEP_NAMES_AR[targetSep]}`}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onFocusCarryOverSep && (
+              <button
+                type="button"
+                onClick={() => onFocusCarryOverSep(targetSep)}
+                className="rounded-lg border border-stone-700 bg-stone-800 px-2 py-1 text-[11px] font-bold text-amber-300 hover:bg-stone-700 cursor-pointer"
+              >
+                الكاميرا
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onStopSimulation}
+              className="rounded-lg bg-red-600 px-2 py-1 text-[11px] font-bold text-stone-50 hover:bg-red-500 cursor-pointer"
+            >
+              إعادة ضبط
+            </button>
+          </div>
+        </div>
+        <p
+          className={`mt-1.5 text-[11px] sm:text-xs text-stone-300 leading-relaxed ${
+            inspectorOpen ? 'hidden md:block' : ''
+          }`}
+        >
+          {sim.pumpsTrippedByLowLevel
+            ? 'انخفض مستوى S3 مع إغلاق صمامات العازلات اللاحقة تدريجياً فتوقفت المضخات وانطفأت الشعلة تلقائياً. أغلق صمام الباي باص المفتوح لاستعادة التوازن أو اضغط إعادة ضبط.'
+            : 'فرغت العازلة نتيجة فتح صمام الـ Bypass؛ العازلات التالية تغلق صماماتها تدريجياً للحفاظ على مستواها.'}
         </p>
       </div>
     );

@@ -188,15 +188,15 @@ const STATIC_CATALOG: Record<string, EquipmentInfo> = {
     tagCode: 'P-101B',
     category: 'pump',
     cutawayType: 'reciprocating_pump',
-    statusLabel: 'احتياط (Standby)',
-    statusTone: 'standby',
+    statusLabel: 'تعمل بالغاز تلقائياً',
+    statusTone: 'active',
     functionAr:
-      'مضخة ترددية احتياطية تعمل بالغاز لدعم المضختين A و C عند ارتفاع التدفق أو أثناء الصيانة.',
+      'ضخ النفط الخام المعزول من العازلة الثالثة S3 نحو التصدير؛ تعمل وتنطفئ تلقائياً تبعاً لوجود الغاز القادم من السكربر.',
     howItWorksAr:
-      'تعتمد على أسطوانة قدرة غازية مرتبطة بمكبس لضخ النفط من سحب S3 بعد فتح صمام السحب اليدوي.',
+      'تعتمد على أسطوانة قدرة غازية مرتبطة بمكبس؛ تزداد سرعتها كلما زاد الغاز الداخل عبر صمام غاز المضخات وتتوقف تلقائياً عند انقطاع الغاز.',
     specs: [
-      { label: 'التشغيل', value: 'بالغاز من السكربر' },
-      { label: 'الحالة', value: 'احتياط (Standby)' },
+      { label: 'التشغيل', value: 'بالغاز من السكربر (تلقائي)' },
+      { label: 'التحكم بالسرعة', value: 'كمية الغاز الداخلة' },
     ],
   },
   pump_c: {
@@ -206,15 +206,15 @@ const STATIC_CATALOG: Record<string, EquipmentInfo> = {
     tagCode: 'P-101C',
     category: 'pump',
     cutawayType: 'reciprocating_pump',
-    statusLabel: 'تعمل حالياً',
+    statusLabel: 'تعمل بالغاز تلقائياً',
     statusTone: 'active',
     functionAr:
-      'العمل بالتوازي مع المضخة A لدفع إنتاج النفط من S3 إلى منظومة القياس والتصدير.',
+      'العمل بالتوازي لدفع إنتاج النفط من S3 إلى منظومة القياس والتصدير تلقائياً بوجود الغاز المشغّل.',
     howItWorksAr:
-      'يزداد معدل ضربات المكبس بارتفاع كمية الغاز الممررة عبر صمام غاز المضخات (ATO) كلما ارتفع مستوى النفط في S3.',
+      'يزداد معدل ضربات المكبس بارتفاع كمية الغاز الممررة عبر صمام غاز المضخات (ATO) أو مسار الـ Bypass ويتوقف بانقطاع الغاز.',
     specs: [
-      { label: 'التشغيل', value: 'بالغاز من السكربر' },
-      { label: 'الحالة', value: 'عاملة (Duty)' },
+      { label: 'التشغيل', value: 'بالغاز من السكربر (تلقائي)' },
+      { label: 'التحكم بالسرعة', value: 'كمية الغاز الداخلة' },
     ],
   },
   roher_pump: {
@@ -353,13 +353,13 @@ const STATIC_CATALOG: Record<string, EquipmentInfo> = {
     statusLabel: 'في الخدمة · الضغط 6.2 bar',
     statusTone: 'active',
     functionAr:
-      'تخزين الهواء المضغوط وتثبيت ضغط شبكة هواء السيطرة (5–7 bar) ومراقبته بمقياس ضغط مع تصريف الماء المتكثف يدوياً.',
+      'تخزين الهواء المضغوط وتثبيت ضغط شبكة هواء السيطرة (5–7 bar) ومراقبته بمقياس ضغط مع صمامات مستقلة للتصريف وتغذية أجهزة السيطرة.',
     howItWorksAr:
-      'يدخل الهواء من الضواغط إلى الخزان العمودي على يسار بناية الكهرباء، وتُقرأ قيمته من مقياس الضغط المثبت عليه، ويُصرف الماء المتكثف من صمام Drain اليدوي السفلي.',
+      'يدخل الهواء من الضواغط إلى الخزان العمودي على يسار بناية الكهرباء، وتُقرأ قيمته من مقياس الضغط المثبت عليه، بينما تُفتح أو تُغلق صمامات الـ Drain وتغذية الهواء مباشرةً بالنقر على الصمامين بجانب الخزان.',
     specs: [
       { label: 'الضغط التشغيلي', value: '5–7 bar' },
       { label: 'القياس', value: 'مقياس ضغط (PI)' },
-      { label: 'التصريف', value: 'Drain يدوي سفلي' },
+      { label: 'التحكم بالصمامات', value: 'من صمامي الـ Drain والخط الرئيسيين مباشرةً' },
     ],
   },
   high_flare: {
@@ -532,17 +532,29 @@ export function getEquipmentInfo(
     }
     if (sim && (rawId === 'pump_a' || rawId === 'pump_b' || rawId === 'pump_c')) {
       const key = rawId.replace('pump_', '') as 'a' | 'b' | 'c';
-      const selected = sim.pumpsRunning[key];
-      const hasGasDrive = sim.pumpsGasCvOpening > 0.05 && sim.separators.sep_3.level > 2.2;
-      const actuallyPumping = selected && hasGasDrive;
+      const suctionOpen = (sim.manualValves[`pump_${key}_suction_valve`] ?? 1) > 0.04;
+      const vt = sim.valveTrains.pumps_gas;
+      const gasAvail =
+        sim.separators.sep_test.gasOutFlow * 0.28 +
+          sim.separators.sep_1.gasOutFlow * 0.45 +
+          sim.separators.sep_2.gasOutFlow * 0.35 >
+        0.05;
+      const gasDrive =
+        ((vt.upBlockOpen && vt.downBlockOpen ? sim.pumpsGasCvOpening : 0) +
+          (vt.bypassOpen ? 0.9 : 0)) *
+        (gasAvail ? 1 : 0);
+      const running = gasDrive > 0.03;
+      const pumpingNow = running && suctionOpen && sim.separators.sep_3.level > 2.2;
       return {
         ...base,
-        statusLabel: actuallyPumping
-          ? `تعمل وتضخ الآن (غاز المضخات ${Math.round(sim.pumpsGasCvOpening * 100)}%)`
-          : selected && !hasGasDrive
-            ? 'متوقفة: انقطاع غاز التشغيل (ATO مغلق)'
-            : 'احتياط (Standby)',
-        statusTone: actuallyPumping ? 'active' : selected ? 'off' : 'standby',
+        statusLabel: !running
+          ? 'متوقفة تلقائياً (لا يوجد غاز تشغيل)'
+          : !suctionOpen
+            ? `تعمل بالغاز (${Math.round(gasDrive * 100)}%) · صمام السحب مغلق`
+            : pumpingNow
+              ? `تعمل بالغاز (${Math.round(gasDrive * 100)}%) وتضخ للتصدير`
+              : `تعمل بالغاز (${Math.round(gasDrive * 100)}%) · بانتظار مستوى S3`,
+        statusTone: running ? 'active' : 'off',
       };
     }
     if (sim && (rawId === 'comp_a' || rawId === 'comp_b')) {
@@ -618,8 +630,11 @@ export function getEquipmentInfo(
   // Float Chamber (طوافة)
   if (rawId.endsWith('_float')) {
     const sepKey = rawId.replace('_float', '') as SeparatorId;
-    const isolated = sim?.separators[sepKey]?.floatIsolated ?? false;
-    const lvl = sim?.separators[sepKey]?.level ?? (sepKey === 'sep_3' ? 15 : 35);
+    const st = sim?.separators[sepKey];
+    const topOpen = st?.floatTopValveOpen ?? true;
+    const botOpen = st?.floatBottomValveOpen ?? true;
+    const isolated = !topOpen || !botOpen;
+    const floatLvl = st?.floatLevel ?? (sepKey === 'sep_3' ? 15 : 35);
     return {
       id: rawId,
       nameAr: `غرفة الطوافة (Displacer Float · ${sepKey.toUpperCase()})`,
@@ -628,17 +643,18 @@ export function getEquipmentInfo(
       category: 'float',
       cutawayType: 'float_chamber',
       statusLabel: isolated
-        ? 'معزولة بالصمامات اليدوية (جاهزة للمعايرة بالگاز أو الصيانة)'
-        : `في الخدمة · المستوى المحسوس ${fmt(lvl, 1)} / 60`,
+        ? `معزولة (${fmt(floatLvl, 1)} / 60 داخل الطوافة)`
+        : `في الخدمة · المستوى المحسوس ${fmt(floatLvl, 1)} / 60`,
       statusTone: isolated ? 'standby' : 'active',
       functionAr:
-        'استشعار التغير في مستوى السائل داخل العازلة عبر قوة الطفو على الطوافة ونقل الحركة الميكانيكية (Torque Tube) إلى مسيطر المستوى، ومزودة بصمام عزل يدوي قبلها وبعدها وصمام Drain.',
+        'استشعار التغير في مستوى السائل داخل العازلة عبر قوة الطفو على الطوافة ونقل الحركة الميكانيكية (Torque Tube) إلى مسيطر المستوى المعلق بأعلاها، ومزودة بصمام عزل علوي وصمام عزل سفلي وصمام Drain.',
       howItWorksAr:
-        'تتصل الطوافة بالعازلة عبر أنبوبي ربط علوي وسفلي عليهما صماما عزل يدويان، وفي أسفلها صمام Drain. عند إجراء معايرة المستوى بالگاز يُغلق صماما العزل ويُفرّغ النفط من الـ Drain ثم تُملأ بالگاز وفق نقاط الصفر والمدى.',
+        'تتصل الطوافة بالعازلة عبر أنبوبي ربط علوي وسفلي عليهما صماما عزل يدويان، وفي أسفلها صمام Drain. عند إغلاق صمامي العزل وفتح الـ Drain ينخفض مستوى السائل داخل غرفة الطوافة فيستجيب المسيطر ويغلق صمام النفط حتى لو كانت العازلة ممتلئة.',
       specs: [
+        { label: 'مستوى الطوافة', value: `${fmt(floatLvl, 1)} / 60` },
         { label: 'الصمامات', value: 'عزل علوي + عزل سفلي + Drain' },
-        { label: 'المسيطر المرتبط', value: sepKey === 'sep_3' ? 'Masoneilan 12813' : sepKey === 'sep_1' ? 'Fisher 2502' : 'Fisher 2503' },
-        { label: 'المعايرة', value: 'معايرة رطبة بالگاز (الديزل)' },
+        { label: 'المسيطر المعلق بأعلاها', value: sepKey === 'sep_3' ? 'Masoneilan 12813' : sepKey === 'sep_1' ? 'Fisher 2502' : 'Fisher 2503' },
+        { label: 'المعايرة', value: 'معايرة المستوى بالگاز (الديزل)' },
       ],
     };
   }
@@ -675,13 +691,14 @@ export function getEquipmentInfo(
   // Safety Valves (PSV)
   if (rawId.endsWith('_psv')) {
     const sepKey = rawId.replace('_psv', '') as SeparatorId;
-    const psvMap: Record<string, string> = {
-      sep_test: '12',
-      sep_1: '12',
-      sep_2: '7',
-      sep_3: '2',
+    const psvMap: Record<string, number> = {
+      sep_test: 12,
+      sep_1: 12,
+      sep_2: 7,
+      sep_3: 2,
     };
-    const setP = psvMap[sepKey] ?? '12';
+    const setPNum = sim?.separators[sepKey]?.psvSetPressure ?? psvMap[sepKey] ?? 12;
+    const setP = fmt(setPNum, 1);
     const flareDest = sepKey === 'sep_3' ? 'Low Flare' : 'High Flare';
     const psvOpen = sim?.separators[sepKey]?.psvOpen ?? false;
     const curP = sim?.separators[sepKey]?.pressure;
@@ -701,7 +718,7 @@ export function getEquipmentInfo(
       howItWorksAr:
         'يبقى قرص الصمام مضغوطاً بنابض معاير؛ وعندما يتجاوز ضغط العازلة قيمة الضبط يرتفع القرص ليفتح التصريف نحو الفلير.',
       specs: [
-        { label: 'ضغط الضبط', value: `${setP} kg/cm²` },
+        { label: 'ضغط الضبط الحالي', value: `${setP} kg/cm²` },
         { label: 'الضغط الحالي بالعازلة', value: curP !== undefined ? `${fmt(curP)} kg/cm²` : 'طبيعي' },
         { label: 'اتجاه التصريف', value: flareDest },
       ],
@@ -872,7 +889,6 @@ export function getEquipmentInfo(
       const st = sim?.separators[m.sepKey];
       const opening = st ? Math.round((m.isGas ? st.gasCvOpening : st.oilCvOpening) * 100) : 55;
       const sig = st ? fmt(m.isGas ? st.gasSignalPsi : st.levelSignalPsi) : '9.5';
-      const ctrl = sim?.cvControllers?.[rawId as keyof typeof sim.cvControllers];
 
       return {
         id: rawId,
@@ -889,20 +905,13 @@ export function getEquipmentInfo(
         statusTone: !airOk ? (m.isGas ? 'standby' : 'off') : 'active',
         functionAr: m.functionAr,
         howItWorksAr:
-          'تصل إشارة 3–15 psi من المسيطر المرتبط إلى الـ Fisher 3582 Positioner المثبت على الصمام، فيضبط ضغط الهواء على المشغل الغشائي لتحريك الساق بدقة نحو نقطة الضبط.',
+          'تصل إشارة 3–15 psi من المسيطر المرتبط إلى الـ Fisher 3582 Positioner المثبت على الصمام، فيضبط ضغط الهواء على المشغل الغشائي لتحريك الساق بدقة.',
         specs: [
           { label: 'الفتحة الحية', value: `${opening}% (${sig} psi)` },
+          { label: 'الـ Positioner', value: 'Fisher 3582' },
           { label: 'المسيطر المرتبط', value: m.controllerAr },
           { label: 'الموقع', value: m.locationAr },
           { label: 'وضعية الأمان', value: m.isGas ? 'Fail Open (ATC)' : 'Fail Closed (ATO)' },
-          ...(ctrl
-            ? [
-                {
-                  label: 'نقطة الضبط / PB / Reset',
-                  value: `${ctrl.setpoint.toFixed(1)} · ${ctrl.pbPct}% · ${ctrl.resetRate.toFixed(1)}`,
-                },
-              ]
-            : []),
         ],
       };
     }

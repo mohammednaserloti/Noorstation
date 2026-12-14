@@ -8,6 +8,7 @@ import {
   Gauge,
   LayoutGrid,
   Power,
+  RotateCcw,
   Sliders,
   Wrench,
   Zap,
@@ -23,6 +24,7 @@ interface DepartmentMenusBarProps {
   onFocusEquipment: (equipmentId: string) => void;
   onGoToPreset: (preset: CameraPresetId) => void;
   onNotifyTask: (msg: string) => void;
+  onRequestResetStation?: () => void;
 }
 
 interface TaskItem {
@@ -39,6 +41,7 @@ export const DepartmentMenusBar: React.FC<DepartmentMenusBarProps> = ({
   onFocusEquipment,
   onGoToPreset,
   onNotifyTask,
+  onRequestResetStation,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [selectedDept, setSelectedDept] = useState<DepartmentId | null>(null);
@@ -273,11 +276,11 @@ export const DepartmentMenusBar: React.FC<DepartmentMenusBarProps> = ({
         {
           id: 'mech_pumps',
           labelAr: 'المضخات الترددية A, B, C ومنظومة القياس',
-          subAr: 'تبديل المضخات الغازية وفحص الدفع نحو منظومة القياس والتصدير',
+          subAr: 'تعمل وتنطفئ تلقائياً بالغاز من السكربر وتزداد سرعتها بزيادة الغاز',
           run: () => {
             onGoToPreset('pumps_sump');
             onFocusEquipment('pump_b');
-            onNotifyTask('يمكنك تشغيل أو إيقاف المضخات A و B و C من تبويب «تحكم».');
+            onNotifyTask('المضخات تعمل بالغاز تلقائياً وتتغير سرعتها مع كمية الغاز الداخلة.');
           },
         },
         {
@@ -358,6 +361,20 @@ export const DepartmentMenusBar: React.FC<DepartmentMenusBarProps> = ({
                   </button>
                 ))}
               </div>
+              {onRequestResetStation && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setSelectedDept(null);
+                    onRequestResetStation();
+                  }}
+                  className="mt-2 flex w-full min-h-[42px] items-center justify-center gap-2 rounded-xl border border-stone-700/80 bg-stone-950/80 px-3 py-2 text-xs font-bold text-amber-300 transition-colors hover:border-amber-500/70 hover:bg-stone-800 cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>العودة إلى الإعدادات الأولية للمحطة</span>
+                </button>
+              )}
             </>
           ) : (
             <>
