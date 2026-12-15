@@ -21,9 +21,9 @@ import {
   buildGuidedCalibrationSteps,
   GuidedCalibrationSession,
 } from '../data/guidedCalibrationSteps';
-import { SeparatorId, SimulationState } from '../scene/types';
+import { ControlValveId, SeparatorId, SimulationState } from '../scene/types';
 import {
-  fillSeparatorFloatWithGasoil,
+  applyPositionerTuning,
   setManualValveOpening,
   setSeparatorFloatValve,
 } from '../simulation/stationSimulation';
@@ -53,7 +53,6 @@ interface GuidedStepDef {
   kind:
     | 'float_isolate_drain'
     | 'bench_zero'
-    | 'float_fill_gasoil'
     | 'bench_span'
     | 'float_restore'
     | 'pc_setup'
@@ -108,10 +107,37 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
   const [stepIdx, setStepIdx] = useState(0);
 
   // Interactive bench tuning controls (started slightly off-cal so trainee tunes Zero, Span & Reset)
+  const cvTargetId = useMemo(
+    () =>
+      (deviceId && deviceId.endsWith('_cv')
+        ? deviceId
+        : 'sep1_oil_train_cv') as ControlValveId,
+    [deviceId],
+  );
+  const initialPosCtrl =
+    initialModuleId === 'positioner_3582' ? sim?.cvControllers[cvTargetId] : undefined;
+
   const [inputPct, setInputPct] = useState(0);
-  const [zeroShift, setZeroShift] = useState(-1.2);
-  const [spanScale, setSpanScale] = useState(0.84);
-  const [resetTrim, setResetTrim] = useState(-0.2);
+  const [setpointPct, setSetpointPct] = useState(100);
+  const [zeroShift, setZeroShift] = useState(
+    initialModuleId === 'positioner_3582'
+      ? (initialPosCtrl?.posZeroOffset ?? 0)
+      : initialModuleId === 'pressure_4150k'
+        ? -2.4
+        : -1.2,
+  );
+  const [spanScale, setSpanScale] = useState(
+    initialModuleId === 'positioner_3582'
+      ? (initialPosCtrl?.posSpanScale ?? 1.0)
+      : initialModuleId === 'pressure_4150k'
+        ? 0.8
+        : 0.84,
+  );
+  const [resetTrim, setResetTrim] = useState(
+    initialModuleId === 'positioner_3582'
+      ? (initialPosCtrl?.posResetTrim ?? 0)
+      : -0.2,
+  );
   const [supplyPsi, setSupplyPsi] = useState(20);
   const [safetyChecks, setSafetyChecks] = useState({
     bypassOpen: false,
@@ -137,6 +163,18 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
     setStepFeedback(null);
     setLiveGuidedActive(false);
     setGuidedIdx(0);
+    setSetpointPct(100);
+    if (initialModuleId === 'positioner_3582' && sim) {
+      const posCtrl = sim.cvControllers[cvTargetId];
+      setZeroShift(posCtrl?.posZeroOffset ?? 0);
+      setSpanScale(posCtrl?.posSpanScale ?? 1);
+      setResetTrim(posCtrl?.posResetTrim ?? 0);
+    } else if (initialModuleId === 'pressure_4150k') {
+      setZeroShift(-2.4);
+      setSpanScale(0.8);
+      setResetTrim(-0.2);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialModuleId, deviceId]);
 
   const visibleFaults = useMemo(() => {
@@ -158,6 +196,7 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
       computeCalibrationOutput({
         moduleId: subTab === 'faults' ? activeFaultSpec.affectedDevice : mod.id,
         inputPct,
+        setpointPct: mod.id === 'pressure_4150k' ? setpointPct : undefined,
         zeroShift,
         spanScale,
         resetTrim,
@@ -169,6 +208,7 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
       activeFaultSpec.affectedDevice,
       mod.id,
       inputPct,
+      setpointPct,
       zeroShift,
       spanScale,
       resetTrim,
@@ -182,10 +222,17 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
     [deviceId, mod.targetEquipmentId],
   );
   const pcTargetId = useMemo(() => resolvePcId(deviceId), [deviceId]);
-  const cvTargetId = useMemo(
-    () => (deviceId && deviceId.endsWith('_cv') ? deviceId : 'sep1_oil_train_cv'),
-    [deviceId],
-  );
+
+  const syncLivePositioner = (nextZero: number, nextSpan: number, nextReset: number) => {
+    if (mod.id !== 'positioner_3582' || !onUpdateSim) return;
+    onUpdateSim((p) =>
+      applyPositionerTuning(p, cvTargetId, {
+        zeroShift: nextZero,
+        spanScale: nextSpan,
+        resetTrim: nextReset,
+      }),
+    );
+  };
 
   const guidedSteps = useMemo<GuidedStepDef[]>(() => {
     if (mod.id === 'pressure_4150k') {
@@ -311,18 +358,9 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
         kind: 'bench_zero',
       },
       {
-        id: 'g_lvl_3',
-        titleAr: '3. غرفة الطوافة: أغلق الـ Drain واملأها بالگاز (100%)',
-        instructionAr: `رجعت الكاميرا إلى غرفة الطوافة. أغلق صمام الـ Drain أولاً ثم املأ غرفة الطوافة بالگاز حتى 100% (60/60) لمحاكاة أقصى مستوى.`,
-        target3dId: levelCtx.floatId,
-        targetLabelAr: `طوافة ${levelCtx.sepKey.toUpperCase()}`,
-        suggestedInputPct: 100,
-        kind: 'float_fill_gasoil',
-      },
-      {
         id: 'g_lvl_4',
-        titleAr: '4. المسيطر: ضبط المدى (Span → 15.0 psi)',
-        instructionAr: `انتقلت الكاميرا إلى المسيطر. مع امتلاء الطوافة بالگاز (100%)، ${spanHint}`,
+        titleAr: '3. المسيطر: ضبط المدى (Span → 15.0 psi)',
+        instructionAr: `اختر 100% من أزرار الاختبار واضبط Span لـ 15.0 psi ثم تأكد من ثبات 0%، ${spanHint}`,
         target3dId: levelCtx.lcId,
         targetLabelAr: levelCtx.lcId.toUpperCase(),
         suggestedInputPct: 100,
@@ -330,7 +368,7 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
       },
       {
         id: 'g_lvl_5',
-        titleAr: '5. غرفة الطوافة: افتح الصمامين وأعد الطوافة للخدمة',
+        titleAr: '4. غرفة الطوافة: افتح الصمامين وأعد الطوافة للخدمة',
         instructionAr: `رجعت الكاميرا إلى غرفة الطوافة. افتح صمامي العزل العلوي والسفلي لتعود الطوافة لقياس مستوى العازلة الفعلي وتستأنف المحطة عملها الطبيعي.`,
         target3dId: levelCtx.floatId,
         targetLabelAr: `طوافة ${levelCtx.sepKey.toUpperCase()}`,
@@ -469,21 +507,6 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
         setStepFeedback({
           ok: false,
           msg: `انتظر لحظة حتى يفرغ النفط من الطوافة بالكامل (المستوى الحالي ${sep.floatLevel.toFixed(1)}/60).`,
-        });
-        return;
-      }
-    } else if (kind === 'float_fill_gasoil') {
-      if (sep.floatDrainOpen) {
-        setStepFeedback({
-          ok: false,
-          msg: 'أغلق صمام الـ Drain أولاً قبل تعبئة الطوافة بالگاز!',
-        });
-        return;
-      }
-      if (sep.floatLevel < 56) {
-        setStepFeedback({
-          ok: false,
-          msg: `املأ غرفة الطوافة بالگاز إلى 100% (المستوى الحالي ${Math.round((sep.floatLevel / 60) * 100)}%).`,
         });
         return;
       }
@@ -854,27 +877,6 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
                         </button>
                       </div>
 
-                      {currentGuidedStep.kind === 'float_fill_gasoil' && (
-                        <div className="flex gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onUpdateSim((p) => {
-                                const closed = setSeparatorFloatValve(
-                                  p,
-                                  levelCtx.sepKey,
-                                  'drain',
-                                  false,
-                                );
-                                return fillSeparatorFloatWithGasoil(closed, levelCtx.sepKey, 60);
-                              })
-                            }
-                            className="flex-1 rounded-lg bg-amber-500 py-1.5 text-[11px] font-bold text-stone-950 hover:bg-amber-400 cursor-pointer"
-                          >
-                            إغلاق Drain وتعبئة الطوافة بالگاز 100%
-                          </button>
-                        </div>
-                      )}
                     </div>
                   )}
 
@@ -962,6 +964,7 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
             kind={mod.diagramKind}
             inputPct={inputPct}
             outputValue={calOut.outputValue}
+            outputAirPsi={calOut.outputAirPsi}
             unit={calOut.unit}
             bellowsDeflect={calOut.bellowsDeflect}
             beamTiltDeg={calOut.beamTiltDeg}
@@ -1016,8 +1019,58 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
               </div>
             </div>
 
+            {mod.id === 'pressure_4150k' && (
+              <div className="rounded-lg border border-stone-800 bg-stone-900/90 p-2 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-amber-200">عتلة السيت بوينت (Set Point)</span>
+                  <span className="font-mono-num font-bold text-amber-300">
+                    {Math.round((setpointPct / 100) * 1000)} psi
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={setpointPct}
+                  onChange={(e) => setSetpointPct(Number(e.target.value))}
+                  className="w-full accent-amber-400 cursor-pointer"
+                />
+                <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInputPct(0);
+                      setSetpointPct(100);
+                    }}
+                    className={`rounded-lg border py-1 font-bold cursor-pointer ${
+                      inputPct <= 5 && setpointPct >= 95
+                        ? 'border-sky-500 bg-sky-950/70 text-sky-200'
+                        : 'border-stone-700 bg-stone-800 text-stone-300 hover:bg-stone-700'
+                    }`}
+                  >
+                    ضغط 0 / SP 1000
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInputPct(100);
+                      setSetpointPct(0);
+                    }}
+                    className={`rounded-lg border py-1 font-bold cursor-pointer ${
+                      inputPct >= 95 && setpointPct <= 5
+                        ? 'border-emerald-500 bg-emerald-950/70 text-emerald-200'
+                        : 'border-stone-700 bg-stone-800 text-stone-300 hover:bg-stone-700'
+                    }`}
+                  >
+                    ضغط 1000 / SP 0
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-3 gap-2 pt-1">
-              <div>
+              <div className={inputPct >= 95 ? 'opacity-45' : ''}>
                 <div className="flex justify-between mb-1">
                   <span className="text-stone-400 truncate">
                     {mod.id === 'pressure_4150k'
@@ -1033,13 +1086,18 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
                   min={-3.5}
                   max={3.5}
                   step={0.05}
+                  disabled={inputPct >= 95}
                   value={zeroShift}
-                  onChange={(e) => setZeroShift(Number(e.target.value))}
-                  className="w-full accent-sky-400 cursor-pointer"
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    setZeroShift(v);
+                    syncLivePositioner(v, spanScale, resetTrim);
+                  }}
+                  className="w-full accent-sky-400 cursor-pointer disabled:cursor-not-allowed"
                 />
               </div>
 
-              <div>
+              <div className={inputPct <= 5 ? 'opacity-45' : ''}>
                 <div className="flex justify-between mb-1">
                   <span className="text-stone-400 truncate">
                     {mod.id === 'pressure_4150k'
@@ -1055,9 +1113,14 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
                   min={0.65}
                   max={1.35}
                   step={0.01}
+                  disabled={inputPct <= 5}
                   value={spanScale}
-                  onChange={(e) => setSpanScale(Number(e.target.value))}
-                  className="w-full accent-emerald-400 cursor-pointer"
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    setSpanScale(v);
+                    syncLivePositioner(zeroShift, v, resetTrim);
+                  }}
+                  className="w-full accent-emerald-400 cursor-pointer disabled:cursor-not-allowed"
                 />
               </div>
 
@@ -1072,11 +1135,33 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
                   max={1.5}
                   step={0.05}
                   value={resetTrim}
-                  onChange={(e) => setResetTrim(Number(e.target.value))}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    setResetTrim(v);
+                    syncLivePositioner(zeroShift, spanScale, v);
+                  }}
                   className="w-full accent-amber-400 cursor-pointer"
                 />
               </div>
             </div>
+
+            {mod.id === 'positioner_3582' && sim && onUpdateSim && (
+              <div className="flex items-center justify-between rounded-lg border border-emerald-800/60 bg-emerald-950/30 px-2 py-1 text-[10px] text-emerald-200">
+                <span>يؤثر تغيير قيم البوزشنر مباشرة على فتحة الصمام في المحطة</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setZeroShift(0);
+                    setSpanScale(1);
+                    setResetTrim(0);
+                    syncLivePositioner(0, 1, 0);
+                  }}
+                  className="rounded border border-stone-700 bg-stone-800 px-1.5 py-0.5 font-bold text-stone-200 hover:bg-stone-700 cursor-pointer shrink-0"
+                >
+                  تصفير (0 / 1.0)
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Active Manual Step Card */}
@@ -1160,7 +1245,9 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
                 <div>
                   <div className="text-[11px] text-stone-400">القراءة الحالية</div>
                   <div className="font-mono-num font-bold text-amber-300">
-                    {calOut.outputValue.toFixed(1)} {calOut.unit}
+                    {mod.id === 'positioner_3582'
+                      ? `${calOut.outputValue.toFixed(0)}% (${calOut.outputAirPsi.toFixed(1)} psi)`
+                      : `${calOut.outputValue.toFixed(1)} ${calOut.unit}`}
                   </div>
                 </div>
               </div>

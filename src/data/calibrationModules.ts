@@ -438,6 +438,7 @@ export const CALIBRATION_FAULTS: CalibrationFaultQuiz[] = [
 export function computeCalibrationOutput(params: {
   moduleId: CalibrationModuleId;
   inputPct: number;
+  setpointPct?: number;
   zeroShift: number;
   spanScale: number;
   resetTrim?: number;
@@ -445,17 +446,28 @@ export function computeCalibrationOutput(params: {
   fault: CalibrationFaultId;
 }): {
   outputValue: number;
+  outputAirPsi: number;
   unit: 'psi' | '%';
   bellowsDeflect: number;
   beamTiltDeg: number;
   flapperGap: number;
   stemPct: number;
 } {
-  const { moduleId, inputPct, zeroShift, spanScale, resetTrim = 0, supplyPsi, fault } = params;
+  const {
+    moduleId,
+    inputPct,
+    setpointPct,
+    zeroShift,
+    spanScale,
+    resetTrim = 0,
+    supplyPsi,
+    fault,
+  } = params;
 
   if (fault === 'no_supply_air' || supplyPsi < 5) {
     return {
       outputValue: 0,
+      outputAirPsi: 0,
       unit: moduleId === 'positioner_3582' ? '%' : 'psi',
       bellowsDeflect: inputPct / 100,
       beamTiltDeg: -6,
@@ -468,6 +480,7 @@ export function computeCalibrationOutput(params: {
     const out = moduleId === 'positioner_3582' ? 100 : 19.8;
     return {
       outputValue: out,
+      outputAirPsi: 19.8,
       unit: moduleId === 'positioner_3582' ? '%' : 'psi',
       bellowsDeflect: inputPct / 100,
       beamTiltDeg: 8,
@@ -480,6 +493,7 @@ export function computeCalibrationOutput(params: {
     const saturated = inputPct >= 48 ? 100 : 0;
     return {
       outputValue: saturated,
+      outputAirPsi: saturated > 50 ? 15.0 : 3.0,
       unit: '%',
       bellowsDeflect: inputPct / 100,
       beamTiltDeg: saturated > 50 ? 10 : -10,
@@ -495,8 +509,10 @@ export function computeCalibrationOutput(params: {
     const rawPct =
       (20 + (inputPct - 20) * spanScale + zeroShift * 10 + resetTrim * 8) * leakPenalty;
     const clampedPct = Math.max(0, Math.min(100, rawPct));
+    const actuatorAirPsi = Math.max(0, Math.min(20, 3 + (rawPct / 100) * 12));
     return {
       outputValue: clampedPct,
+      outputAirPsi: actuatorAirPsi,
       unit: '%',
       bellowsDeflect: (inputPct / 100) * leakPenalty,
       beamTiltDeg: ((inputPct - 50) / 50) * 6,
@@ -506,17 +522,21 @@ export function computeCalibrationOutput(params: {
   }
 
   if (moduleId === 'pressure_4150k') {
-    // Fisher 4160/4150K: adjusting Span (Calibration Adjuster #5) also slightly shifts Zero (Nozzle)!
+    // Fisher 4160/4150K: Process Input (0..1000 psi) vs Set Point Dial (0..1000 psi).
+    // Span adjustment couples slightly to Zero so alternating (0->1000) & (1000->0) twice converges to 9.0 psi.
+    const procFrac = inputPct / 100;
+    const spFrac = (typeof setpointPct === 'number' ? setpointPct : inputPct) / 100;
     const rawPsi =
       (9.0 +
         zeroShift +
         resetTrim +
-        ((100 - inputPct) / 100) * (spanScale - 1) * 16 +
-        (spanScale - 1) * 2.5) *
+        (spanScale - 1.0) * 3.0 +
+        (procFrac - spFrac) * (spanScale - 1.0) * 10.0) *
       leakPenalty;
     const clampedPsi = Math.max(0, Math.min(20, rawPsi));
     return {
       outputValue: clampedPsi,
+      outputAirPsi: clampedPsi,
       unit: 'psi',
       bellowsDeflect: inputPct / 100,
       beamTiltDeg: ((clampedPsi - 9) / 6) * 7,
@@ -533,6 +553,7 @@ export function computeCalibrationOutput(params: {
   const clampedPsi = Math.max(0, Math.min(20, rawPsi));
   return {
     outputValue: clampedPsi,
+    outputAirPsi: clampedPsi,
     unit: 'psi',
     bellowsDeflect: inputPct / 100,
     beamTiltDeg: ((inputPct - 50) / 50) * 7,

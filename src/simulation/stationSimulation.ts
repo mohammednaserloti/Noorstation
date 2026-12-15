@@ -511,6 +511,26 @@ export function applyCalibrationToController(
   };
 }
 
+export function applyPositionerTuning(
+  prev: SimulationState,
+  cvId: ControlValveId,
+  params: { zeroShift: number; spanScale: number; resetTrim?: number },
+): SimulationState {
+  const curr = prev.cvControllers[cvId];
+  return {
+    ...prev,
+    cvControllers: {
+      ...prev.cvControllers,
+      [cvId]: {
+        ...curr,
+        posZeroOffset: clamp(params.zeroShift, -3.5, 3.5),
+        posSpanScale: clamp(params.spanScale, 0.65, 1.35),
+        posResetTrim: clamp(params.resetTrim ?? 0, -1.5, 1.5),
+      },
+    },
+  };
+}
+
 export function fillSeparatorFloatWithGasoil(
   prev: SimulationState,
   sepId: SeparatorId,
@@ -856,6 +876,15 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
     return clamp(baseBias + pTerm + ctrl.integralAcc + calOffsetFrac + hunting, 0.0, 1.0);
   };
 
+  // Positioner 3582 mechanical stroke transform: affects the valve live even outside calibration
+  const applyPositionerCurve = (sigFrac: number, ctrl: CvControllerSettings): number => {
+    const posZero = ctrl.posZeroOffset ?? 0;
+    const posSpan = ctrl.posSpanScale ?? 1.0;
+    const posReset = ctrl.posResetTrim ?? 0;
+    const sigPct = clamp(sigFrac * 100, 0, 100);
+    return clamp(20 + (sigPct - 20) * posSpan + posZero * 10 + posReset * 8, 0, 100) / 100;
+  };
+
   // Helper to update a separator
   const updateStage = (
     id: 'sep_test' | 'sep_1' | 'sep_2',
@@ -929,38 +958,53 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
     } else if (!active) {
       s.levelSignalPsi = approach(s.levelSignalPsi, 3.0, 1.5, dt);
       s.gasSignalPsi = approach(s.gasSignalPsi, 9.0, 1.5, dt);
-      s.oilCvOpening = approach(s.oilCvOpening, 0, 1.8, dt);
-      s.gasCvOpening = approach(s.gasCvOpening, 0.25, 1.5, dt);
+      s.oilCvOpening = approach(s.oilCvOpening, applyPositionerCurve(0, oilCtrl), 1.8, dt);
+      s.gasCvOpening = approach(s.gasCvOpening, applyPositionerCurve(0.25, gasCtrl), 1.5, dt);
     } else {
-      // Level controller reads s.floatLevel (NOT main separator level!) -> ATO Oil CV
+      // Level controller reads s.floatLevel (NOT main separator level!) -> Positioner -> ATO Oil CV
       if (!oilCtrl.autoMode || oilTrain.manualCvOverride !== null) {
         const manualCmd = oilTrain.manualCvOverride ?? oilCtrl.manualOpening;
-        s.oilCvOpening = approach(s.oilCvOpening, manualCmd, 2.5, dt);
-        s.levelSignalPsi = approach(s.levelSignalPsi, 3 + s.oilCvOpening * 12, 2.5, dt);
+        s.levelSignalPsi = approach(s.levelSignalPsi, 3 + manualCmd * 12, 2.5, dt);
+        s.oilCvOpening = approach(s.oilCvOpening, applyPositionerCurve(manualCmd, oilCtrl), 2.8, dt);
       } else {
         const desiredOilOpen =
           computeLoopOutput(oilCvId, s.floatLevel, 0.55, 0.036, floatInCalTest || oilByp > 0.1) *
           airRatio;
         const desiredLvlPsi = 3 + desiredOilOpen * 12;
         s.levelSignalPsi = approach(s.levelSignalPsi, desiredLvlPsi, 3.8, dt);
-        s.oilCvOpening = approach(s.oilCvOpening, desiredOilOpen, 4.0, dt);
+        s.oilCvOpening = approach(
+          s.oilCvOpening,
+          applyPositionerCurve(desiredOilOpen, oilCtrl),
+          4.0,
+          dt,
+        );
       }
 
-      // Pressure controller -> ATC Gas CV (Direct acting: drops signal toward 15 psi / closes CV when pressure drops below setpoint!)
+      // Pressure controller -> Positioner -> ATC Gas CV
       if (!gasCtrl.autoMode || gasTrain.manualCvOverride !== null) {
         const manualGasCmd = gasTrain.manualCvOverride ?? gasCtrl.manualOpening;
-        s.gasCvOpening = approach(s.gasCvOpening, manualGasCmd, 2.5, dt);
         s.gasSignalPsi = approach(
           s.gasSignalPsi,
-          clamp(15 - s.gasCvOpening * 12, 3, 15),
+          clamp(15 - manualGasCmd * 12, 3, 15),
           2.5,
+          dt,
+        );
+        s.gasCvOpening = approach(
+          s.gasCvOpening,
+          applyPositionerCurve(manualGasCmd, gasCtrl),
+          2.8,
           dt,
         );
       } else {
         const desiredGasOpen = computeLoopOutput(gasCvId, s.pressure, 0.48, 0.14, gasByp > 0.1);
         const desiredGasPsi = clamp(15 - desiredGasOpen * 12, 3, 15) * airRatio;
         s.gasSignalPsi = approach(s.gasSignalPsi, desiredGasPsi, 3.4, dt);
-        s.gasCvOpening = approach(s.gasCvOpening, desiredGasOpen, 3.6, dt);
+        s.gasCvOpening = approach(
+          s.gasCvOpening,
+          applyPositionerCurve(desiredGasOpen, gasCtrl),
+          3.6,
+          dt,
+        );
       }
     }
 
@@ -1147,8 +1191,13 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
     next.pumpsGasCvOpening = approach(next.pumpsGasCvOpening, 0, 3.2, dt);
   } else if (!pgCtrl.autoMode || pumpGasTrain.manualCvOverride !== null) {
     const manualPg = pumpGasTrain.manualCvOverride ?? pgCtrl.manualOpening;
-    next.pumpsGasCvOpening = approach(next.pumpsGasCvOpening, manualPg, 2.4, dt);
-    next.pumpsGasSignalPsi = approach(next.pumpsGasSignalPsi, 3 + next.pumpsGasCvOpening * 12, 2.4, dt);
+    next.pumpsGasSignalPsi = approach(next.pumpsGasSignalPsi, 3 + manualPg * 12, 2.4, dt);
+    next.pumpsGasCvOpening = approach(
+      next.pumpsGasCvOpening,
+      applyPositionerCurve(manualPg, pgCtrl),
+      2.8,
+      dt,
+    );
   } else {
     const desiredPumpGasOpen =
       computeLoopOutput(
@@ -1160,7 +1209,12 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
       ) * airRatio;
     const desiredPsi3 = 3 + desiredPumpGasOpen * 12;
     next.pumpsGasSignalPsi = approach(next.pumpsGasSignalPsi, desiredPsi3, 3.8, dt);
-    next.pumpsGasCvOpening = approach(next.pumpsGasCvOpening, desiredPumpGasOpen, 4.0, dt);
+    next.pumpsGasCvOpening = approach(
+      next.pumpsGasCvOpening,
+      applyPositionerCurve(desiredPumpGasOpen, pgCtrl),
+      4.0,
+      dt,
+    );
   }
   next.cvMotion.pumps_gas_cv = (next.pumpsGasCvOpening - prevPumpsGasCv) / Math.max(0.001, dt);
   sep3.levelSignalPsi = next.pumpsGasSignalPsi;

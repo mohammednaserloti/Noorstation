@@ -1066,30 +1066,13 @@ export class StationSceneEngine {
 
     const left = Math.max(10, Math.min(vw - w - 10, sx - w * 0.5));
     let top = sy - h - 14;
-    let placedBelow = false;
     if (top < 60) {
       top = sy + 16;
-      placedBelow = true;
     }
     top = Math.max(60, Math.min(vh - h - 18, top));
 
     el.style.transform = `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)`;
     el.style.visibility = 'visible';
-
-    const arrow = el.querySelector<HTMLElement>('[data-anchor-arrow]');
-    if (arrow) {
-      const arrowLeft = Math.max(18, Math.min(w - 18, sx - left));
-      arrow.style.left = `${Math.round(arrowLeft)}px`;
-      if (placedBelow) {
-        arrow.style.top = '-7px';
-        arrow.style.bottom = 'auto';
-        arrow.style.transform = 'translateX(-50%) rotate(225deg)';
-      } else {
-        arrow.style.bottom = '-7px';
-        arrow.style.top = 'auto';
-        arrow.style.transform = 'translateX(-50%) rotate(45deg)';
-      }
-    }
   }
 
   private updateFloatingOverlays(): void {

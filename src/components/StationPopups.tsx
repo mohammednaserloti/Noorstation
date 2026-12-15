@@ -89,12 +89,6 @@ const FLUID_LABELS_AR: Record<FluidType, { label: string; dotClass: string }> = 
   pneumatic_signal: { label: 'إشارة هوائية (3–15 psi)', dotClass: 'bg-amber-300' },
 };
 
-const AnchorArrow: React.FC = () => (
-  <div
-    data-anchor-arrow="true"
-    className="pointer-events-none absolute -bottom-2 left-1/2 -translate-x-1/2 h-3.5 w-3.5 rotate-45 border-b border-r border-amber-500/80 bg-stone-900"
-  />
-);
 
 /* ============================================================================
  * 1. Pipe Path Popup (Compact Floating Callout + Expand Arrow)
@@ -123,7 +117,6 @@ export const PipePathPopup: React.FC<PipePathPopupProps> = ({
         expanded ? 'w-[min(350px,calc(100vw-20px))]' : 'w-[242px]'
       }`}
     >
-      <AnchorArrow />
 
       <div className="flex items-start justify-between gap-1.5">
         <div className="min-w-0">
@@ -222,7 +215,6 @@ export const ManualValvePopup: React.FC<ManualValvePopupProps> = ({
         expanded ? 'w-[min(355px,calc(100vw-20px))]' : 'w-[248px]'
       }`}
     >
-      <AnchorArrow />
 
       <div className="flex items-start justify-between gap-1.5 pb-1.5 border-b border-stone-800">
         <div className="min-w-0">
@@ -424,7 +416,6 @@ export const ControlValvePopup: React.FC<ControlValvePopupProps> = ({
         expanded ? 'w-[min(380px,calc(100vw-20px))]' : 'w-[248px]'
       }`}
     >
-      <AnchorArrow />
 
       <div className="flex items-start justify-between gap-1.5 px-2.5 pt-2.5 pb-1.5 border-b border-stone-800">
         <div className="min-w-0">
@@ -634,7 +625,6 @@ export const SeparatorPopup: React.FC<SeparatorPopupProps> = ({
         expanded ? 'w-[min(380px,calc(100vw-20px))]' : 'w-[248px]'
       }`}
     >
-      <AnchorArrow />
 
       <div className="flex items-start justify-between gap-1.5 px-2.5 pt-2.5 pb-1.5 border-b border-stone-800">
         <div className="min-w-0">
@@ -889,7 +879,6 @@ export const ControllerPopup: React.FC<ControllerPopupProps> = ({
         expanded ? 'w-[min(385px,calc(100vw-20px))]' : 'w-[248px]'
       }`}
     >
-      <AnchorArrow />
 
       <div className="flex items-start justify-between gap-1.5 px-2.5 pt-2.5 pb-1.5 border-b border-stone-800">
         <div className="min-w-0">
@@ -1230,7 +1219,6 @@ export const FloatAndGaugePopup: React.FC<FloatAndGaugePopupProps> = ({
         expanded ? 'w-[min(385px,calc(100vw-20px))]' : 'w-[248px]'
       }`}
     >
-      <AnchorArrow />
 
       <div className="flex items-start justify-between gap-1.5 px-2.5 pt-2.5 pb-1.5 border-b border-stone-800">
         <div className="min-w-0">

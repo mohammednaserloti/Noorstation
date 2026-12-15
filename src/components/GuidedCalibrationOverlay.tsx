@@ -11,6 +11,7 @@ import {
 import { SimulationState } from '../scene/types';
 import {
   applyCalibrationToController,
+  applyPositionerTuning,
   fillSeparatorFloatWithGasoil,
   setManualValveOpening,
   setSeparatorFloatValve,
@@ -48,10 +49,19 @@ export const GuidedCalibrationOverlay: React.FC<GuidedCalibrationOverlayProps> =
   const bv1Val = sim.manualValves[trainCtx.bv1Id] ?? 1;
   const bv2Val = sim.manualValves[trainCtx.bv2Id] ?? 1;
   const resetTrim = session.resetTrim ?? 0;
+  const setpointPct = session.setpointPct ?? 100;
+
+  const isPressure = session.moduleId === 'pressure_4150k';
+  const isPositioner = session.moduleId === 'positioner_3582';
+  const isLevelMod =
+    session.moduleId === 'wet_cal_2502' ||
+    session.moduleId === 'level_2503' ||
+    session.moduleId === 'masoneilan_12813';
 
   const calOut = computeCalibrationOutput({
     moduleId: session.moduleId,
     inputPct: session.inputPct,
+    setpointPct: isPressure ? setpointPct : undefined,
     zeroShift: session.zeroShift,
     spanScale: session.spanScale,
     resetTrim,
@@ -61,7 +71,8 @@ export const GuidedCalibrationOverlay: React.FC<GuidedCalibrationOverlayProps> =
 
   const zeroPreview = computeCalibrationOutput({
     moduleId: session.moduleId,
-    inputPct: session.moduleId === 'pressure_4150k' ? 100 : 0,
+    inputPct: 0,
+    setpointPct: isPressure ? 100 : undefined,
     zeroShift: session.zeroShift,
     spanScale: session.spanScale,
     resetTrim,
@@ -71,7 +82,8 @@ export const GuidedCalibrationOverlay: React.FC<GuidedCalibrationOverlayProps> =
 
   const spanPreview = computeCalibrationOutput({
     moduleId: session.moduleId,
-    inputPct: session.moduleId === 'pressure_4150k' ? 0 : 100,
+    inputPct: 100,
+    setpointPct: isPressure ? 0 : undefined,
     zeroShift: session.zeroShift,
     spanScale: session.spanScale,
     resetTrim,
@@ -81,6 +93,23 @@ export const GuidedCalibrationOverlay: React.FC<GuidedCalibrationOverlayProps> =
 
   const patchSession = (patch: Partial<GuidedCalibrationSession>) => {
     onChangeSession((prev) => (prev ? { ...prev, ...patch } : prev));
+    if (
+      isPositioner &&
+      (patch.zeroShift !== undefined ||
+        patch.spanScale !== undefined ||
+        patch.resetTrim !== undefined)
+    ) {
+      const nextZero = patch.zeroShift ?? session.zeroShift;
+      const nextSpan = patch.spanScale ?? session.spanScale;
+      const nextReset = patch.resetTrim ?? resetTrim;
+      onUpdateSim((p) =>
+        applyPositionerTuning(p, trainCtx.cvId, {
+          zeroShift: nextZero,
+          spanScale: nextSpan,
+          resetTrim: nextReset,
+        }),
+      );
+    }
   };
 
   const handleNext = () => {
@@ -102,50 +131,57 @@ export const GuidedCalibrationOverlay: React.FC<GuidedCalibrationOverlayProps> =
                 typeof nextStep.suggestedInputPct === 'number'
                   ? nextStep.suggestedInputPct
                   : prev.inputPct,
+              setpointPct:
+                typeof nextStep.suggestedSetpointPct === 'number'
+                  ? nextStep.suggestedSetpointPct
+                  : prev.setpointPct,
               feedback: null,
             }
           : prev,
       );
       onFocusTarget(nextStep.target3dId);
     } else {
-      // Save tuned Zero/Span/Reset onto the live controller loop & reset integral windup
-      const residualZero =
-        session.moduleId === 'positioner_3582'
-          ? (zeroPreview.outputValue / 100) * 1.2
-          : zeroPreview.outputValue - (session.moduleId === 'pressure_4150k' ? 9.0 : 3.0);
-      onUpdateSim((prev) =>
-        applyCalibrationToController(prev, trainCtx.cvId, {
-          zeroShift: residualZero,
-          spanScale: session.spanScale,
-          resetTrim,
-        }),
-      );
+      if (isPositioner) {
+        onUpdateSim((prev) =>
+          applyPositionerTuning(prev, trainCtx.cvId, {
+            zeroShift: session.zeroShift,
+            spanScale: session.spanScale,
+            resetTrim,
+          }),
+        );
+      } else {
+        const residualZero = zeroPreview.outputValue - (isPressure ? 9.0 : 3.0);
+        onUpdateSim((prev) =>
+          applyCalibrationToController(prev, trainCtx.cvId, {
+            zeroShift: residualZero,
+            spanScale: session.spanScale,
+            resetTrim,
+          }),
+        );
+      }
       onComplete();
     }
   };
 
-  const isBypassOpenStep = step.kind === 'open_bypass' || step.kind === 'pos_isolate';
-  const isFloatStep =
-    step.kind === 'float_isolate_drain' ||
-    step.kind === 'float_fill_gasoil' ||
-    step.kind === 'float_restore';
+  const isBypassOpenStep = step.kind === 'open_bypass';
+  const isCloseBv1Step = step.kind === 'close_upstream_bv';
+  const isFloatStep = step.kind === 'float_isolate_drain' || step.kind === 'float_restore';
   const isRestoreBypassStep =
     step.kind === 'float_restore' || step.kind === 'pc_restore' || step.kind === 'pos_mid_restore';
 
   const isUnifiedTuningStep =
     step.kind === 'bench_zero' ||
     step.kind === 'bench_span' ||
-    step.kind === 'pc_mid' ||
     step.kind === 'pc_zero' ||
     step.kind === 'pc_span' ||
+    step.kind === 'pc_converge' ||
     step.kind === 'pos_zero' ||
     step.kind === 'pos_span' ||
     step.kind === 'pos_mid_restore';
 
-  const isLevelMod =
-    session.moduleId === 'wet_cal_2502' ||
-    session.moduleId === 'level_2503' ||
-    session.moduleId === 'masoneilan_12813';
+  // Lock Span at 0% (0 psi) and lock Zero at 100% (1000 psi) while keeping all sliders visible
+  const spanLocked = session.inputPct <= 5;
+  const zeroLocked = session.inputPct >= 95;
 
   const liveCvPct =
     trainCtx.cvId === 'pumps_gas_cv'
@@ -158,15 +194,9 @@ export const GuidedCalibrationOverlay: React.FC<GuidedCalibrationOverlayProps> =
     <div
       ref={overlayRef}
       style={{ top: 0, left: 0 }}
-      className="pointer-events-auto fixed z-30 w-[278px] rounded-2xl border border-emerald-400/85 bg-stone-950/96 p-2.5 text-xs shadow-2xl"
+      className="pointer-events-auto fixed z-30 w-[288px] rounded-2xl border border-emerald-400/85 bg-stone-950/96 p-2.5 text-xs shadow-2xl"
       aria-label="خطوة المعايرة الحالية"
     >
-      {/* Pointer arrow synced by StationScene */}
-      <div
-        data-anchor-arrow="true"
-        className="pointer-events-none absolute -bottom-2 left-1/2 -translate-x-1/2 h-3.5 w-3.5 rotate-45 border-b border-r border-emerald-400/85 bg-stone-950"
-      />
-
       {/* Compact Header */}
       <div className="flex items-center justify-between gap-1.5 border-b border-stone-800 pb-1.5">
         <div className="flex items-center gap-1.5 min-w-0">
@@ -234,24 +264,61 @@ export const GuidedCalibrationOverlay: React.FC<GuidedCalibrationOverlayProps> =
           <button
             type="button"
             onClick={() =>
-              onUpdateSim((p) => {
-                let next = setManualValveOpening(
+              onUpdateSim((p) =>
+                setManualValveOpening(
                   p,
                   trainCtx.bypassId,
                   Math.max(trainCtx.defaultBypassOpen, bypassVal),
-                );
-                if (step.kind === 'pos_isolate') {
-                  next = setManualValveOpening(next, trainCtx.bv1Id, 0);
+                ),
+              )
+            }
+            className="w-full rounded-lg bg-amber-500 py-1 text-[10px] font-bold text-stone-950 hover:bg-amber-400 cursor-pointer"
+          >
+            فتح Bypass ({Math.round(trainCtx.defaultBypassOpen * 100)}%)
+          </button>
+        </div>
+      )}
+
+      {/* Step 2: Close Upstream Manual Block Valve (BV1) before Pneumatic CV */}
+      {isCloseBv1Step && (
+        <div className="mt-2 space-y-1.5 rounded-xl border border-stone-800 bg-stone-900/90 p-2">
+          <div className="flex items-center justify-between text-[10px]">
+            <span className="text-stone-300">صمام يدوي قبل الهوائي (BV1)</span>
+            <span
+              className={`font-mono-num font-bold ${
+                bv1Val <= 0.1 ? 'text-emerald-300' : 'text-amber-300'
+              }`}
+            >
+              {bv1Val <= 0.1 ? 'مغلق (0%)' : `${Math.round(bv1Val * 100)}%`}
+            </span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={5}
+            value={Math.round(bv1Val * 100)}
+            onChange={(e) =>
+              onUpdateSim((p) =>
+                setManualValveOpening(p, trainCtx.bv1Id, Number(e.target.value) / 100),
+              )
+            }
+            className="w-full accent-red-500 cursor-pointer"
+          />
+          <button
+            type="button"
+            onClick={() =>
+              onUpdateSim((p) => {
+                let next = setManualValveOpening(p, trainCtx.bv1Id, 0);
+                if (isPositioner) {
                   next = setManualValveOpening(next, trainCtx.bv2Id, 0);
                 }
                 return next;
               })
             }
-            className="w-full rounded-lg bg-amber-500 py-1 text-[10px] font-bold text-stone-950 hover:bg-amber-400 cursor-pointer"
+            className="w-full rounded-lg bg-red-600 py-1 text-[10px] font-bold text-stone-50 hover:bg-red-500 cursor-pointer"
           >
-            {step.kind === 'pos_isolate'
-              ? 'فتح Bypass وعزل صمام السيطرة'
-              : `فتح Bypass (${Math.round(trainCtx.defaultBypassOpen * 100)}%)`}
+            {isPositioner ? 'غلق صمامي العزل (BV1 و BV2)' : 'غلق الصمام اليدوي قبل الهوائي (0%)'}
           </button>
         </div>
       )}
@@ -326,20 +393,6 @@ export const GuidedCalibrationOverlay: React.FC<GuidedCalibrationOverlayProps> =
               Drain: {activeSep.floatDrainOpen ? 'فتح' : 'غلق'}
             </button>
           </div>
-          {step.kind === 'float_fill_gasoil' && (
-            <button
-              type="button"
-              onClick={() =>
-                onUpdateSim((p) => {
-                  const closed = setSeparatorFloatValve(p, levelCtx.sepKey, 'drain', false);
-                  return fillSeparatorFloatWithGasoil(closed, levelCtx.sepKey, 60);
-                })
-              }
-              className="w-full rounded-lg bg-amber-500 py-1 text-[10px] font-bold text-stone-950 hover:bg-amber-400 cursor-pointer"
-            >
-              غلق Drain وتعبئة الطوافة 100% گـاز
-            </button>
-          )}
         </div>
       )}
 
@@ -366,7 +419,7 @@ export const GuidedCalibrationOverlay: React.FC<GuidedCalibrationOverlayProps> =
             >
               {isLevelMod
                 ? 'فتح الطوافة + BV1/BV2 وإغلاق Bypass'
-                : 'فتح صمامي العزل وإغلاق Bypass'}
+                : 'فتح الصمام اليدوي (BV1/BV2) وإغلاق Bypass'}
             </button>
           )}
           <div className="flex items-center justify-between rounded-lg border border-stone-800 bg-stone-900/90 px-2 py-1 font-mono-num text-[10px]">
@@ -393,7 +446,7 @@ export const GuidedCalibrationOverlay: React.FC<GuidedCalibrationOverlayProps> =
         </div>
       )}
 
-      {/* Unified Tuning Window: Test Input + Zero + Span + Reset Together */}
+      {/* Unified Tuning Window: Test Input (+ Setpoint Lever for Gas PC) + Zero + Span + Reset Together */}
       {isUnifiedTuningStep && (
         <div className="mt-2 space-y-1.5 rounded-xl border border-stone-800 bg-stone-900/90 p-2">
           {/* Quick Test Input Toggle + Live Readout */}
@@ -403,41 +456,117 @@ export const GuidedCalibrationOverlay: React.FC<GuidedCalibrationOverlayProps> =
                 <button
                   key={v}
                   type="button"
-                  onClick={() => patchSession({ inputPct: v, feedback: null })}
+                  onClick={() => {
+                    patchSession({ inputPct: v, feedback: null });
+                    if (isLevelMod && activeSep && !activeSep.floatTopValveOpen && !activeSep.floatBottomValveOpen) {
+                      onUpdateSim((p) => {
+                        const closed = setSeparatorFloatValve(p, levelCtx.sepKey, 'drain', false);
+                        return fillSeparatorFloatWithGasoil(closed, levelCtx.sepKey, (v / 100) * 60);
+                      });
+                    }
+                  }}
                   className={`rounded px-1.5 py-0.5 font-mono-num text-[10px] font-bold cursor-pointer ${
                     Math.abs(session.inputPct - v) < 3
                       ? 'bg-amber-500 text-stone-950'
                       : 'border border-stone-700 bg-stone-800 text-stone-300 hover:bg-stone-700'
                   }`}
                 >
-                  {session.moduleId === 'pressure_4150k' ? `${v * 10}` : `${v}%`}
+                  {isPressure ? `${v * 10}` : `${v}%`}
                 </button>
               ))}
             </div>
-            <span className="font-mono-num text-[11px] font-bold text-amber-300">
-              {calOut.outputValue.toFixed(1)} {calOut.unit}
-            </span>
+            {isPositioner ? (
+              <div className="flex items-center gap-1.5 font-mono-num text-[10px] font-bold">
+                <span className="text-emerald-300">{calOut.outputValue.toFixed(0)}%</span>
+                <span className="text-stone-500">|</span>
+                <span className="text-amber-300">{calOut.outputAirPsi.toFixed(1)} psi</span>
+              </div>
+            ) : (
+              <span className="font-mono-num text-[11px] font-bold text-amber-300">
+                {calOut.outputValue.toFixed(1)} {calOut.unit}
+              </span>
+            )}
           </div>
+
+          {/* Gas Pressure Controller Set Point Lever (عتلة السيت بوينت) */}
+          {isPressure && (
+            <div className="space-y-1 rounded-lg border border-stone-800 bg-stone-950/75 p-1.5">
+              <div className="flex items-center justify-between text-[10px]">
+                <span className="text-amber-200 font-bold">عتلة السيت بوينت (SP)</span>
+                <span className="font-mono-num font-bold text-amber-300">
+                  {Math.round((setpointPct / 100) * 1000)} psi
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={setpointPct}
+                onChange={(e) =>
+                  patchSession({ setpointPct: Number(e.target.value), feedback: null })
+                }
+                className="w-full accent-amber-400 cursor-pointer"
+              />
+              <div className="grid grid-cols-2 gap-1 text-[10px]">
+                <button
+                  type="button"
+                  onClick={() =>
+                    patchSession({ inputPct: 0, setpointPct: 100, feedback: null })
+                  }
+                  className={`rounded border py-0.5 font-bold cursor-pointer ${
+                    session.inputPct <= 5 && setpointPct >= 95
+                      ? 'border-sky-500 bg-sky-950/70 text-sky-200'
+                      : 'border-stone-700 bg-stone-800 text-stone-300 hover:bg-stone-700'
+                  }`}
+                >
+                  ضغط 0 / SP 1000
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    patchSession({ inputPct: 100, setpointPct: 0, feedback: null })
+                  }
+                  className={`rounded border py-0.5 font-bold cursor-pointer ${
+                    session.inputPct >= 95 && setpointPct <= 5
+                      ? 'border-emerald-500 bg-emerald-950/70 text-emerald-200'
+                      : 'border-stone-700 bg-stone-800 text-stone-300 hover:bg-stone-700'
+                  }`}
+                >
+                  ضغط 1000 / SP 0
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Live Zero & Span endpoints visible simultaneously */}
           <div className="flex items-center justify-between rounded-md bg-stone-950/90 px-1.5 py-1 font-mono-num text-[10px]">
             <span className="text-sky-300">
-              Zero: {zeroPreview.outputValue.toFixed(1)} {zeroPreview.unit}
+              {isPressure
+                ? `0→1000: ${zeroPreview.outputValue.toFixed(1)} psi`
+                : isPositioner
+                  ? `0%: ${zeroPreview.outputValue.toFixed(0)}% (${zeroPreview.outputAirPsi.toFixed(1)} psi)`
+                  : `Zero: ${zeroPreview.outputValue.toFixed(1)} psi`}
             </span>
             <span className="text-emerald-300">
-              Span: {spanPreview.outputValue.toFixed(1)} {spanPreview.unit}
+              {isPressure
+                ? `1000→0: ${spanPreview.outputValue.toFixed(1)} psi`
+                : isPositioner
+                  ? `100%: ${spanPreview.outputValue.toFixed(0)}% (${spanPreview.outputAirPsi.toFixed(1)} psi)`
+                  : `Span: ${spanPreview.outputValue.toFixed(1)} psi`}
             </span>
           </div>
 
-          {/* Zero Slider */}
-          <div>
+          {/* Zero Slider (locked when input = 100% / 1000 psi) */}
+          <div className={zeroLocked ? 'opacity-45' : ''}>
             <div className="flex justify-between text-[10px] text-sky-300">
               <span>
-                {session.moduleId === 'pressure_4150k'
+                {isPressure
                   ? 'Zero (Nozzle #8)'
                   : session.moduleId === 'masoneilan_12813'
                     ? 'Zero (Micrometer #12)'
                     : 'الصفر (Zero)'}
+                {zeroLocked ? ' · مقفل عند 100%' : ''}
               </span>
               <span className="font-mono-num">{session.zeroShift.toFixed(2)}</span>
             </div>
@@ -446,23 +575,25 @@ export const GuidedCalibrationOverlay: React.FC<GuidedCalibrationOverlayProps> =
               min={-3.5}
               max={3.5}
               step={0.05}
+              disabled={zeroLocked}
               value={session.zeroShift}
               onChange={(e) =>
                 patchSession({ zeroShift: Number(e.target.value), feedback: null })
               }
-              className="w-full accent-sky-400 cursor-pointer"
+              className="w-full accent-sky-400 cursor-pointer disabled:cursor-not-allowed"
             />
           </div>
 
-          {/* Span Slider */}
-          <div>
+          {/* Span Slider (locked when input = 0% / 0 psi) */}
+          <div className={spanLocked ? 'opacity-45' : ''}>
             <div className="flex justify-between text-[10px] text-emerald-300">
               <span>
-                {session.moduleId === 'pressure_4150k'
+                {isPressure
                   ? 'Span (Adjuster #5)'
                   : session.moduleId === 'level_2503'
                     ? 'Span (Level Arm #2)'
                     : 'المدى (Span)'}
+                {spanLocked ? ' · مقفل عند 0%' : ''}
               </span>
               <span className="font-mono-num">{session.spanScale.toFixed(2)}</span>
             </div>
@@ -471,11 +602,12 @@ export const GuidedCalibrationOverlay: React.FC<GuidedCalibrationOverlayProps> =
               min={0.65}
               max={1.35}
               step={0.01}
+              disabled={spanLocked}
               value={session.spanScale}
               onChange={(e) =>
                 patchSession({ spanScale: Number(e.target.value), feedback: null })
               }
-              className="w-full accent-emerald-400 cursor-pointer"
+              className="w-full accent-emerald-400 cursor-pointer disabled:cursor-not-allowed"
             />
           </div>
 
@@ -525,3 +657,4 @@ export const GuidedCalibrationOverlay: React.FC<GuidedCalibrationOverlayProps> =
     </div>
   );
 };
+

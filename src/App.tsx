@@ -33,9 +33,62 @@ import {
 import { initLiveUpdater, type ApplyUpdateHandler } from './utils/otaUpdater';
 const APP_ICON_URL = './assets/aistudio/icon_05b049dc.jpg';
 const INTRO_VIDEO_URL = './assets/aistudio/video__17__d5d7d8fc.mp4';
-const APP_UPDATE_VERSION = '2026.12.2';
+const APP_UPDATE_VERSION = '2026.12.3';
 const UPDATE_NOTICE_STORAGE_KEY = 'noor_simu_seen_update_version';
 const CALIBRATION_PAUSE_STORAGE_KEY = 'noor_simu_paused_calibration_v1';
+
+const STATION_UPDATE_NOTES: { title: string; detail: string }[] = [
+  {
+    title: 'محاكاة كاملة لتفريغ العازلة عند فتح الباي باص',
+    detail:
+      'عند فتح صمام الباي باص بشكل كامل تفرغ العازلة مع ظهور إنذار واضح، وتتأثر العازلة التي تليها تلقائياً فتقلّل فتحة صمامها تدريجياً للحفاظ على مستواها حتى تصل المحطة إلى توقف المضخات وإطفاء شعلة الفلير تلقائياً.',
+  },
+  {
+    title: 'تطوير المعايرة الميدانية خطوة بخطوة على واقع المحطة',
+    detail:
+      'عند الضغط على «بدء المعايرة» تنتقل الكاميرا تلقائياً بين الصمامات وغرفة الطوافة والمسيطر مع رسالة عائمة صغيرة، وتبدأ كل معايرة بفتح صمام الباي باص أولاً ثم غلق الصمام اليدوي قبل الصمام الهوائي.',
+  },
+  {
+    title: 'إكمال المعايرة المؤجلة ونافذة الضبط الموحّدة',
+    detail:
+      'يمكنك ترك المعايرة في أي خطوة للقيام بعمل آخر ثم العودة بزر «إكمال المعايرة»، مع جمع أزرار الاختبار (0% و50% و100%) مع الـ Zero والـ Span والـ Reset في نافذة واحدة وقفل الـ Span عند 0% وقفل الـ Zero عند 100%.',
+  },
+  {
+    title: 'تفاعل غرفة الطوافة الحقيقي وربط مسيطرات المستوى',
+    detail:
+      'تم تعليق كل مسيطر مستوى في الجزء العلوي من غرفة الطوافة لارتباطه بذراع الطوافة، وعند عزل صماميها وفتح الـ Drain ينخفض النفط داخلها ويتفاعل الصمام فوراً حتى لو كانت العازلة ممتلئة، ويعود للتفاعل مع المستوى الحقيقي بعد إعادة فتحهما.',
+  },
+  {
+    title: 'معايرة البوزشنر Fisher 3582 وتأثيره المباشر على الصمام',
+    detail:
+      'الضغط على أي صمام سيطرة يفتح معايرة البوزشنر الخاصة به مع إظهار فتحة الصمام (%) وقيمة خرج الهواء للمشغل (psi)، وتتأثر فتحة الصمام فعلياً عند تعديل قيم البوزشنر حتى خارج وضع المعايرة، مع إزالة إعدادات المسيطر من تبويب التحكم.',
+  },
+  {
+    title: 'معايرة مسيطر الغاز Fisher 4160/4150K وعتلة السيت بوينت',
+    detail:
+      'تتم المعايرة بمصدر ضغط هواء جاف (0–1000 psi) مع إضافة عتلة السيت بوينت (0–1000 psi) وتنفيذ طريقة التقريب مرتين بين (ضغط 0 / SP 1000 للـ Zero) و(ضغط 1000 / SP 0 للـ Span) لاستقرار الخرج عند 9.0 psi، كما يغلق مسيطر الغاز الصمام تلقائياً عند فتح الباي باص للحفاظ على الضغط.',
+  },
+  {
+    title: 'تحديث نافذة صمام الأمان (PSV) والعدادات والگيجات',
+    detail:
+      'تم حصر نافذة صمام الأمان بمعلوماته وضبط قيمة الضغط فقط، مع جعل گيجات الضغط والعدادات أكثر وضوحاً وتفاعلاً مع كل تغيير في المحطة.',
+  },
+  {
+    title: 'تفاعل الفلير وأصوات التنفيس وتوصيلات الهواء والأنابيب',
+    detail:
+      'يزداد ارتفاع نار الفلير وشدة صوته مع زيادة فتح صمام الغاز أو الباي باص، مع إضافة صوت خروج الهواء من الفينت عند إغلاق صمام النفط أو فتح صمام الغاز، وربط أنبوب الهواء من أعلى مشغل صمام الغاز ومن أسفل مشغل صمام النفط، وإزالة التداخل بين أنبوب غاز الاختبار وأنبوب النفط.',
+  },
+  {
+    title: 'المضخات، المولدات والضاغطات، وممشى الصيانة المرتفع',
+    detail:
+      'أصبحت المضخات تعمل تلقائياً حسب وجود الغاز وتزداد سرعتها مع زيادته وبإيقاع صوتي أبطأ وواقعي، وتدوير المولدات والضاغطات 90° بترتيبها الصحيح مع دخان للمولدة العاملة، وإضافة ممشى صيانة مرتفع بمحاجر حديدية بمحاذاة العازلات ينتهي بدرج العازلة الثالثة.',
+  },
+  {
+    title: 'البطاقات العائمة، تحسين اللمس، وحفظ الحالة تلقائياً',
+    detail:
+      'تظهر البطاقات الآن عائمة ومصغرة قرب العنصر مع سهم توسيع وبدون المربع الصغير الزائد، مع تسهيل اللمس وإلغاء التحديد عند الضغط في أي مكان فارغ، وحفظ جميع تغييرات المحطة عند الخروج والدخول، وإضافة خيار العودة إلى الإعدادات الأولية.',
+  },
+];
 import {
   CAMERA_PRESETS,
   CameraButtonAction,
@@ -115,6 +168,7 @@ export default function App() {
           return {
             ...parsed,
             resetTrim: typeof parsed.resetTrim === 'number' ? parsed.resetTrim : -0.2,
+            setpointPct: typeof parsed.setpointPct === 'number' ? parsed.setpointPct : 100,
           };
         }
         return null;
@@ -373,8 +427,14 @@ export default function App() {
       moduleId,
       stepIdx: 0,
       inputPct: firstStep?.suggestedInputPct ?? 0,
-      zeroShift: moduleId === 'positioner_3582' ? 1.2 : -1.2,
-      spanScale: 0.84,
+      setpointPct: firstStep?.suggestedSetpointPct ?? 100,
+      zeroShift:
+        moduleId === 'pressure_4150k'
+          ? -2.4
+          : moduleId === 'positioner_3582'
+            ? 1.2
+            : -1.2,
+      spanScale: moduleId === 'pressure_4150k' ? 0.8 : 0.84,
       resetTrim: -0.2,
       supplyPsi: 20,
       feedback: null,
@@ -606,103 +666,113 @@ export default function App() {
         </div>
       )}
 
-      
-      {/* Redesigned OTA Update Notification */}
+      {/* Discreet Banner When a Background OTA Station Update Has Downloaded */}
       {!showIntroVideo && readyOtaUpdate && (
-        <div
-          dir="rtl"
-          className="pointer-events-auto fixed bottom-6 left-1/2 z-50 w-[92vw] max-w-sm -translate-x-1/2 flex flex-col items-center gap-3 rounded-2xl border border-amber-500/60 bg-stone-900/95 p-5 text-center text-stone-100 shadow-2xl"
-        >
-          <div className="flex items-center justify-center gap-2">
-            <span className="text-xl text-amber-400">⬆</span>
-            <h2 className="text-base font-bold text-amber-300">
-              تحديث جديد متوفر
-            </h2>
+        <div className="pointer-events-auto fixed bottom-4 sm:bottom-6 inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[440px] z-50 rounded-2xl border border-amber-500/75 bg-stone-900/98 p-3.5 text-stone-100 shadow-2xl">
+          <div className="flex items-start justify-between gap-2.5">
+            <div className="min-w-0 space-y-0.5 text-right">
+              <div className="text-xs sm:text-sm font-bold text-amber-300">
+                يتوفر تحديث جديد للمحطة ({readyOtaUpdate.version})
+              </div>
+              <p className="text-[11px] sm:text-xs text-stone-300 leading-relaxed">
+                تم تحميل التحديث تلقائياً في الخلفية ويمكنك تطبيقه الآن.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setReadyOtaUpdate(null)}
+              className="shrink-0 rounded-lg p-1.5 text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer"
+              aria-label="تأجيل التحديث للمرة القادمة"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
-
-          <p className="w-full text-sm leading-7 text-stone-200">
-            تم تحميل تحديث جديد لمحاكاة محطة غاز نور بنجاح.
-          </p>
-
-          <p className="text-xs text-stone-400" dir="ltr">
-            Version {readyOtaUpdate.version}
-          </p>
-
-          <button
-            type="button"
-            onClick={() => {
-              void readyOtaUpdate.apply();
-            }}
-            className="w-full min-h-[46px] rounded-xl bg-amber-500 px-4 py-3 text-sm font-bold text-stone-950 hover:bg-amber-400 cursor-pointer transition-colors"
-          >
-            تحديث الآن
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setReadyOtaUpdate(null)}
-            className="text-xs text-stone-400 hover:text-white"
-          >
-            لاحقاً
-          </button>
+          <div className="mt-2.5 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setReadyOtaUpdate(null)}
+              className="rounded-xl border border-stone-700 bg-stone-800 px-3 py-1.5 text-xs font-medium text-stone-300 hover:bg-stone-700 cursor-pointer transition-colors"
+            >
+              لاحقاً
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void readyOtaUpdate.apply();
+              }}
+              className="rounded-xl bg-amber-500 px-4 py-1.5 text-xs font-bold text-stone-950 hover:bg-amber-400 whitespace-nowrap cursor-pointer transition-colors"
+            >
+              تحديث الآن
+            </button>
+          </div>
         </div>
       )}
 
-
       {/* One-Time Post-Install Station Updates Dialog (Strictly after Intro Video ends) */}
       {!showIntroVideo && showUpdateNotice && (
-        <div className="pointer-events-auto absolute inset-0 z-50 flex items-center justify-center bg-stone-950/80 backdrop-blur-md p-4">
-          <div className="w-full max-w-lg rounded-2xl border border-stone-700/80 bg-stone-900/95 p-6 shadow-2xl space-y-5 text-right">
-            <div className="flex items-start justify-between gap-3 border-b border-stone-800 pb-4">
-              <div className="flex items-center gap-3">
+        <div className="pointer-events-auto absolute inset-0 z-50 flex items-center justify-center bg-stone-950/85 backdrop-blur-md p-3 sm:p-5">
+          <div className="flex w-full max-w-xl max-h-[88dvh] flex-col overflow-hidden rounded-2xl border border-amber-500/45 bg-stone-900/98 shadow-2xl text-right">
+            <div className="shrink-0 flex items-center justify-between gap-3 border-b border-stone-800 bg-stone-950/60 px-4 py-3.5 sm:px-6 sm:py-4">
+              <div className="flex items-center gap-3 min-w-0">
                 <img
                   src={APP_ICON_URL}
                   alt="شعار محطة نور"
                   referrerPolicy="no-referrer"
-                  className="h-10 w-10 rounded-xl bg-white object-cover shadow"
+                  className="h-11 w-11 shrink-0 rounded-xl bg-white object-cover shadow"
                 />
-                <div>
-                  <h2 className="text-base sm:text-lg font-bold text-amber-300">
-                    آخر التحديثات على المحطة
-                  </h2>
-                  <p className="text-xs text-stone-400">
-                    محطة عزل غاز نور · ملخص التعديلات الميدانية
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-base sm:text-lg font-bold text-amber-300">
+                      آخر التحديثات على المحطة
+                    </h2>
+                    <span className="rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 font-mono-num text-[10px] font-bold text-amber-200">
+                      {APP_UPDATE_VERSION}
+                    </span>
+                  </div>
+                  <p className="text-[11px] sm:text-xs text-stone-400 truncate">
+                    محطة عزل غاز نور · ملخص التطوير والتحسينات الميدانية
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={handleDismissUpdateNotice}
-                className="rounded-lg p-1.5 text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer transition-colors"
+                className="shrink-0 rounded-lg p-1.5 text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer transition-colors"
                 aria-label="إغلاق"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <ul className="divide-y divide-stone-800/80 text-xs sm:text-sm text-stone-200 leading-relaxed">
-              <li className="py-2.5 first:pt-0">
-                تعديل التصميم الهندسي للعازلات الأفقية: توسيط صمام الأمان (PSV) أعلى العازلة بين فتحة الدخول وفتحة الغاز، ونقل بوابة الفحص والصيانة (Manway) إلى الرأس الأمامي من جهة اليمين مع إعادة تموضع لوحة الاسم.
-              </li>
-              <li className="py-2.5">
-                إبراز مستوى السائل باللون الأحمر في مبين المستوى (Gauge Glass) وتوضيح طبقات النفط والماء وفقاعات الغاز عند تفعيل شفافية العازلة.
-              </li>
-              <li className="py-2.5">
-                ربط الإغلاق الخاطئ للصمامات أثناء التشغيل بارتفاع المستوى وتنبيه الكري أوفر (Carry-over) مع متابعة أثره المباشر على العازلات.
-              </li>
-              <li className="py-2.5">
-                تطوير صوت الضربات الترددية لمضخات التصدير في المحطة وتمييز أصوات العازلات والضاغطات والمولدات والفلير.
-              </li>
-              <li className="py-2.5 last:pb-0">
-                فصل إعدادات كل معدة على حدة في المحطة (الضاغطات، المولدات، خزانات الهواء، الصمامات، والمتحكمات الهوائية).
-              </li>
-            </ul>
+            <div className="flex-1 overflow-y-auto px-4 py-3.5 sm:px-6 sm:py-4 space-y-2.5">
+              {STATION_UPDATE_NOTES.map((item, idx) => (
+                <div
+                  key={item.title}
+                  className="flex items-start gap-3 rounded-xl border border-stone-800/90 bg-stone-950/65 p-3"
+                >
+                  <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-amber-500/40 bg-amber-500/15 font-mono-num text-xs font-bold text-amber-300">
+                    {idx + 1}
+                  </span>
+                  <div className="min-w-0 space-y-1">
+                    <div className="text-xs sm:text-sm font-bold text-amber-200 leading-snug">
+                      {item.title}
+                    </div>
+                    <p className="text-[11px] sm:text-xs text-stone-300 leading-relaxed">
+                      {item.detail}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
 
-            <div className="flex justify-end pt-1">
+            <div className="shrink-0 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2 border-t border-stone-800 bg-stone-950/75 px-4 py-3 sm:px-6">
+              <span className="text-center sm:text-right text-[11px] text-stone-400">
+                {STATION_UPDATE_NOTES.length} تحديثات جديدة جاهزة للتجربة
+              </span>
               <button
                 type="button"
                 onClick={handleDismissUpdateNotice}
-                className="w-full sm:w-auto min-h-[42px] rounded-xl bg-amber-500 px-6 py-2 text-xs sm:text-sm font-bold text-stone-950 hover:bg-amber-400 cursor-pointer transition-colors"
+                className="w-full sm:w-auto min-h-[44px] rounded-xl bg-amber-500 px-6 py-2.5 text-xs sm:text-sm font-bold text-stone-950 hover:bg-amber-400 cursor-pointer transition-colors shadow-lg shadow-amber-500/15"
               >
                 متابعة إلى المحطة
               </button>

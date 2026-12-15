@@ -5,6 +5,7 @@ interface CalibrationCutawaySVGProps {
   kind: 'wet_cal' | 'fisher_2503' | 'fisher_4150k' | 'fisher_3582' | 'masoneilan_12813';
   inputPct: number;
   outputValue: number;
+  outputAirPsi?: number;
   unit: 'psi' | '%';
   bellowsDeflect: number;
   beamTiltDeg: number;
@@ -18,6 +19,7 @@ export const CalibrationCutawaySVG: React.FC<CalibrationCutawaySVGProps> = ({
   kind,
   inputPct,
   outputValue,
+  outputAirPsi,
   unit,
   bellowsDeflect,
   beamTiltDeg,
@@ -30,6 +32,8 @@ export const CalibrationCutawaySVG: React.FC<CalibrationCutawaySVGProps> = ({
 
   if (kind === 'fisher_3582') {
     const noAir = fault === 'no_supply_air' || supplyPsi < 5;
+    const resolvedOutAirPsi =
+      typeof outputAirPsi === 'number' ? outputAirPsi : noAir ? 0 : 3 + (outputValue / 100) * 12;
     const faultMsg =
       fault === 'plugged_nozzle'
         ? 'انسداد الفوهة (PLUGGED NOZZLE)'
@@ -59,7 +63,7 @@ export const CalibrationCutawaySVG: React.FC<CalibrationCutawaySVGProps> = ({
           )}
         </div>
 
-        <div className="grid grid-cols-3 gap-1.5 text-center font-mono-num text-[11px]">
+        <div className="grid grid-cols-2 gap-1.5 text-center font-mono-num text-[11px]">
           <div className="rounded-lg border border-stone-800 bg-stone-900/90 px-2 py-1.5">
             <div className="text-[10px] text-stone-400">SUPPLY</div>
             <div className={`font-bold ${noAir ? 'text-red-400' : 'text-sky-300'}`}>
@@ -71,7 +75,11 @@ export const CalibrationCutawaySVG: React.FC<CalibrationCutawaySVGProps> = ({
             <div className="font-bold text-amber-300">{inputPsi.toFixed(1)} psi</div>
           </div>
           <div className="rounded-lg border border-stone-800 bg-stone-900/90 px-2 py-1.5">
-            <div className="text-[10px] text-stone-400">STEM TRAVEL</div>
+            <div className="text-[10px] text-stone-400">خرج الهواء</div>
+            <div className="font-bold text-cyan-300">{resolvedOutAirPsi.toFixed(1)} psi</div>
+          </div>
+          <div className="rounded-lg border border-stone-800 bg-stone-900/90 px-2 py-1.5">
+            <div className="text-[10px] text-stone-400">فتحة الصمام</div>
             <div className="font-bold text-emerald-300">
               {outputValue.toFixed(0)}
               {unit}

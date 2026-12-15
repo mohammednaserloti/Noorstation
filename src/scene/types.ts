@@ -172,6 +172,9 @@ export interface CvControllerSettings {
   calZeroOffset?: number; // psi residual offset from Zero calibration (0 = calibrated)
   calSpanScale?: number;  // calibrated span gain multiplier (1.0 = calibrated)
   calResetTrim?: number;  // manual Reset trim used to cancel residual offset
+  posZeroOffset?: number; // Positioner 3582 Zero shift applied live to valve stroke
+  posSpanScale?: number;  // Positioner 3582 Span multiplier applied live to valve stroke
+  posResetTrim?: number;  // Positioner 3582 fine trim applied live to valve stroke
 }
 
 export type WellRoute = 'prod' | 'test' | 'closed';

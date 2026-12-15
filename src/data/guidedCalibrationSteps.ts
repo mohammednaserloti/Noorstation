@@ -3,17 +3,16 @@ import { ControlValveId, SeparatorId, SimulationState } from '../scene/types';
 
 export type GuidedStepKind =
   | 'open_bypass'
+  | 'close_upstream_bv'
   | 'float_isolate_drain'
   | 'bench_zero'
-  | 'float_fill_gasoil'
   | 'bench_span'
   | 'float_restore'
   | 'pc_setup'
-  | 'pc_mid'
   | 'pc_zero'
   | 'pc_span'
+  | 'pc_converge'
   | 'pc_restore'
-  | 'pos_isolate'
   | 'pos_zero'
   | 'pos_span'
   | 'pos_mid_restore';
@@ -25,6 +24,7 @@ export interface GuidedStepDef {
   target3dId: string;
   targetLabelAr: string;
   suggestedInputPct?: number;
+  suggestedSetpointPct?: number;
   kind: GuidedStepKind;
 }
 
@@ -33,6 +33,7 @@ export interface GuidedCalibrationSession {
   moduleId: CalibrationModuleId;
   stepIdx: number;
   inputPct: number;
+  setpointPct?: number;
   zeroShift: number;
   spanScale: number;
   resetTrim: number;
@@ -191,55 +192,71 @@ export function buildGuidedCalibrationSteps(
       {
         id: 'g_pc_0_bypass',
         titleAr: 'فتح صمام الباي باص أولاً',
-        commandAr: 'افتح صمام الـ Bypass أولاً (~45%) لتأمين مرور الغاز وحفظ ضغط العازلة قبل عزل المسيطر.',
+        commandAr: 'افتح صمام الـ Bypass أولاً (~45%) لتأمين مرور الغاز وحفظ ضغط العازلة.',
         target3dId: trainCtx.bypassId,
         targetLabelAr: trainCtx.bypassLabelAr,
-        suggestedInputPct: 50,
+        suggestedInputPct: 0,
+        suggestedSetpointPct: 100,
         kind: 'open_bypass',
       },
       {
-        id: 'g_pc_1',
-        titleAr: 'تهيئة مسيطر الغاز (Open Loop)',
-        commandAr: 'افصل الخرج عن الصمام، جهّز مصدر ضغط جاف 0–1000 psi، واضبط هواء التغذية 20 psi.',
-        target3dId: pcTargetId,
-        targetLabelAr: pcTargetId.toUpperCase(),
-        suggestedInputPct: 50,
-        kind: 'pc_setup',
+        id: 'g_pc_1_bv1',
+        titleAr: 'غلق الصمام اليدوي قبل الهوائي',
+        commandAr: 'أغلق الصمام اليدوي (BV1) قبل صمام السيطرة الهوائي لعزل الخط أثناء المعايرة.',
+        target3dId: trainCtx.bv1Id,
+        targetLabelAr: 'صمام يدوي قبل الهوائي',
+        suggestedInputPct: 0,
+        suggestedSetpointPct: 100,
+        kind: 'close_upstream_bv',
       },
       {
-        id: 'g_pc_2',
-        titleAr: 'نقطة المنتصف (9.0 psi)',
-        commandAr: 'عند 500 psi، اضبط Nozzle (Zero) والريسيت (Reset) حتى يستقر الخرج على 9.0 psi.',
-        target3dId: pcTargetId,
-        targetLabelAr: pcTargetId.toUpperCase(),
-        suggestedInputPct: 50,
-        kind: 'pc_mid',
-      },
-      {
-        id: 'g_pc_3',
-        titleAr: 'ضبط الصفر ZERO (1000 psi)',
-        commandAr: 'ارفع المصدر إلى 1000 psi واضبط Zero وReset حتى يقرأ الخرج 9.0 psi (ضمن 8–10).',
-        target3dId: pcTargetId,
-        targetLabelAr: pcTargetId.toUpperCase(),
-        suggestedInputPct: 100,
-        kind: 'pc_zero',
-      },
-      {
-        id: 'g_pc_4',
-        titleAr: 'ضبط المدى وتصحيح الزيرو والريسيت',
-        commandAr: 'اضبط Span عند 0 psi ثم تحقق من 1000 psi واضبط Zero وReset معاً لإزالة أي أوفسيت.',
+        id: 'g_pc_2_setup',
+        titleAr: 'تهيئة مسيطر الغاز (20 psi)',
+        commandAr: 'افصل الخرج (Open Loop)، جهّز مصدر ضغط جاف 0–1000 psi، واضبط هواء التغذية 20 psi.',
         target3dId: pcTargetId,
         targetLabelAr: pcTargetId.toUpperCase(),
         suggestedInputPct: 0,
+        suggestedSetpointPct: 100,
+        kind: 'pc_setup',
+      },
+      {
+        id: 'g_pc_3_zero',
+        titleAr: 'تقريب 1 — Zero (ضغط 0 / SP 1000)',
+        commandAr: 'ضع الضغط 0 psi وعتلة السيت بوينت 1000 psi، واضبط Zero (Nozzle) ليصبح الخرج 9.0 psi (السبان مقفل عند 0).',
+        target3dId: pcTargetId,
+        targetLabelAr: pcTargetId.toUpperCase(),
+        suggestedInputPct: 0,
+        suggestedSetpointPct: 100,
+        kind: 'pc_zero',
+      },
+      {
+        id: 'g_pc_4_span',
+        titleAr: 'تقريب 1 — Span (ضغط 1000 / SP 0)',
+        commandAr: 'ارفع الضغط إلى 1000 psi وعتلة السيت بوينت إلى 0 psi، واضبط Span ليصبح الخرج 9.0 psi (الزيرو مقفل عند 1000).',
+        target3dId: pcTargetId,
+        targetLabelAr: pcTargetId.toUpperCase(),
+        suggestedInputPct: 100,
+        suggestedSetpointPct: 0,
         kind: 'pc_span',
       },
       {
-        id: 'g_pc_5_restore',
-        titleAr: 'إغلاق الباي باص وإعادة للخدمة',
-        commandAr: 'افتح صمامي العزل وأغلق صمام الـ Bypass ليعود مسيطر الغاز للعمل التلقائي.',
+        id: 'g_pc_5_converge',
+        titleAr: 'تقريب 2 — إعادة الضبط مرتين للتقريب',
+        commandAr: 'كرر التبديل بين (ضغط 0 / SP 1000 ← Zero وReset) و(ضغط 1000 / SP 0 ← Span) مرتين حتى يستقر الاثنان معاً على 9.0 psi.',
+        target3dId: pcTargetId,
+        targetLabelAr: pcTargetId.toUpperCase(),
+        suggestedInputPct: 0,
+        suggestedSetpointPct: 100,
+        kind: 'pc_converge',
+      },
+      {
+        id: 'g_pc_6_restore',
+        titleAr: 'فتح الصمامات وإغلاق الباي باص',
+        commandAr: 'أعد فتح الصمام اليدوي (BV1/BV2) وأغلق صمام الـ Bypass ليعود مسيطر الغاز للعمل.',
         target3dId: trainCtx.bypassId,
         targetLabelAr: trainCtx.bypassLabelAr,
         suggestedInputPct: 50,
+        suggestedSetpointPct: 50,
         kind: 'pc_restore',
       },
     ];
@@ -248,36 +265,45 @@ export function buildGuidedCalibrationSteps(
   if (moduleId === 'positioner_3582') {
     return [
       {
-        id: 'g_pos_1',
-        titleAr: 'فتح الباي باص وعزل الصمام',
-        commandAr: 'افتح الـ Bypass اليدوي أولاً ثم أغلق صمامي العزل قبل وبعد صمام السيطرة.',
+        id: 'g_pos_0_bypass',
+        titleAr: 'فتح صمام الباي باص أولاً',
+        commandAr: 'أول خطوة: افتح صمام الـ Bypass اليدوي لتأمين جريان الخط قبل عزل صمام السيطرة.',
         target3dId: trainCtx.bypassId,
         targetLabelAr: trainCtx.bypassLabelAr,
         suggestedInputPct: 0,
-        kind: 'pos_isolate',
+        kind: 'open_bypass',
       },
       {
-        id: 'g_pos_2',
+        id: 'g_pos_1_bv1',
+        titleAr: 'غلق الصمام اليدوي قبل الهوائي',
+        commandAr: 'أغلق الصمام اليدوي (BV1) قبل الصمام الهوائي لتأمين العزل قبل معايرة البوزشنر.',
+        target3dId: trainCtx.bv1Id,
+        targetLabelAr: 'صمام يدوي قبل الهوائي',
+        suggestedInputPct: 0,
+        kind: 'close_upstream_bv',
+      },
+      {
+        id: 'g_pos_2_zero',
         titleAr: 'ضبط الصفر ZERO والريسيت (0%)',
-        commandAr: 'أعطِ 3.0 psi (0%) واضبط برغي ZERO وReset حتى يقف المشوار على 0% تماماً.',
+        commandAr: 'أعطِ دخل 3.0 psi (0%) واضبط ZERO وReset لمطابقة 0% فتحة و3.0 psi خرج هواء (السبان مقفل عند 0%).',
         target3dId: cvTargetId,
         targetLabelAr: cvTargetId.toUpperCase(),
         suggestedInputPct: 0,
         kind: 'pos_zero',
       },
       {
-        id: 'g_pos_3',
-        titleAr: 'ضبط المدى SPAN وتصحيح الزيرو',
-        commandAr: 'ارفع الإشارة إلى 100% واضبط Span ثم بدّل إلى 0% لتعديل Zero وReset إن أثّر السبان عليهما.',
+        id: 'g_pos_3_span',
+        titleAr: 'ضبط المدى SPAN وتصحيح الصفر',
+        commandAr: 'ارفع الدخل إلى 15.0 psi (100%) واضبط SPAN لـ 100% / 15.0 psi (الزيرو مقفل عند 100%) ثم افحص 0% لتعديل Zero وReset.',
         target3dId: cvTargetId,
         targetLabelAr: cvTargetId.toUpperCase(),
         suggestedInputPct: 100,
         kind: 'pos_span',
       },
       {
-        id: 'g_pos_4',
+        id: 'g_pos_4_restore',
         titleAr: 'فحص 50% وإغلاق الباي باص',
-        commandAr: 'تحقق من 50% عند 9.0 psi ثم أعد فتح صمامي العزل وأغلق الـ Bypass بالكامل.',
+        commandAr: 'تحقق من 50% / 9.0 psi عند دخل 9.0 psi، ثم افتح الصمامات اليدوية وأغلق الـ Bypass.',
         target3dId: cvTargetId,
         targetLabelAr: cvTargetId.toUpperCase(),
         suggestedInputPct: 50,
@@ -288,29 +314,38 @@ export function buildGuidedCalibrationSteps(
 
   const zeroHint =
     moduleId === 'masoneilan_12813'
-      ? 'حرّك Micrometer #12 (Zero) وReset حتى يقرأ الخرج 3.0 psi.'
+      ? 'حرّك Micrometer #12 (Zero) وReset حتى يقرأ الخرج 3.0 psi (السبان مقفل عند 0%).'
       : moduleId === 'level_2503'
-        ? 'عدّل Hex Nut #4 (Zero) وReset حتى يقرأ الخرج 3.0 psi.'
-        : 'اضبط Nozzle #8 (Zero) وReset حتى يقرأ الخرج 3.0 psi.';
+        ? 'عدّل Hex Nut #4 (Zero) وReset حتى يقرأ الخرج 3.0 psi (السبان مقفل عند 0%).'
+        : 'اضبط Nozzle #8 (Zero) وReset حتى يقرأ الخرج 3.0 psi (السبان مقفل عند 0%).';
   const spanHint =
     moduleId === 'masoneilan_12813'
-      ? 'اضبط Span عند 100% (15.0 psi) ثم تأكد من ثبات 0% (3.0 psi) بتعديل Zero وReset معاً.'
+      ? 'اضبط Span عند 100% (15.0 psi — الزيرو مقفل عند 100%) ثم بدّل إلى 0% لضبط Zero وReset معاً.'
       : moduleId === 'level_2503'
-        ? 'حرّك Level Set Arm #2 (Span) لـ 15.0 psi وتأكد من ثبات 0% بتعديل Zero وReset معاً.'
-        : 'اضبط Span لـ 15.0 psi ثم اختبر 0% وأزل أي أوفسيت عبر Zero وReset بنفس النافذة.';
+        ? 'حرّك Level Arm #2 (Span) لـ 15.0 psi (الزيرو مقفل عند 100%) ثم بدّل إلى 0% لتعديل Zero وReset معاً.'
+        : 'اضبط Span عند 100% لـ 15.0 psi (الزيرو مقفل عند 100%) ثم بدّل إلى 0% لتعديل Zero وReset بنفس النافذة.';
 
   return [
     {
       id: 'g_lvl_0_bypass',
       titleAr: 'فتح صمام الباي باص أولاً',
-      commandAr: 'أول خطوة: افتح صمام الـ Bypass اليدوي (~50%) لتأمين الجريان أثناء عزل الطوافة والمعايرة.',
+      commandAr: 'أول خطوة: افتح صمام الـ Bypass اليدوي (~50%) لتأمين الجريان أثناء المعايرة.',
       target3dId: trainCtx.bypassId,
       targetLabelAr: trainCtx.bypassLabelAr,
       suggestedInputPct: 0,
       kind: 'open_bypass',
     },
     {
-      id: 'g_lvl_1',
+      id: 'g_lvl_1_bv1',
+      titleAr: 'غلق الصمام اليدوي قبل الهوائي',
+      commandAr: 'أغلق الصمام اليدوي (BV1) قبل الصمام الهوائي لتأمين العزل قبل تفريغ الطوافة.',
+      target3dId: trainCtx.bv1Id,
+      targetLabelAr: 'صمام يدوي قبل الهوائي',
+      suggestedInputPct: 0,
+      kind: 'close_upstream_bv',
+    },
+    {
+      id: 'g_lvl_2_float',
       titleAr: 'عزل الطوافة وتفريغ Drain',
       commandAr: 'أغلق صمامي العزل العلوي والسفلي للطوافة ثم افتح الـ Drain حتى تفرغ الطوافة.',
       target3dId: levelCtx.floatId,
@@ -319,8 +354,8 @@ export function buildGuidedCalibrationSteps(
       kind: 'float_isolate_drain',
     },
     {
-      id: 'g_lvl_2',
-      titleAr: 'ضبط الصفر Zero والريسيت (3.0 psi)',
+      id: 'g_lvl_3_zero',
+      titleAr: 'ضبط الصفر Zero والريسيت (0% ← 3.0 psi)',
       commandAr: `الطوافة فارغة (0%) — ${zeroHint}`,
       target3dId: levelCtx.lcId,
       targetLabelAr: levelCtx.lcId.toUpperCase(),
@@ -328,27 +363,18 @@ export function buildGuidedCalibrationSteps(
       kind: 'bench_zero',
     },
     {
-      id: 'g_lvl_3',
-      titleAr: 'إغلاق Drain وتعبئة الگاز',
-      commandAr: 'أغلق صمام الـ Drain ثم املأ غرفة الطوافة بالگاز إلى 100%.',
-      target3dId: levelCtx.floatId,
-      targetLabelAr: `طوافة ${levelCtx.sepKey.toUpperCase()}`,
-      suggestedInputPct: 100,
-      kind: 'float_fill_gasoil',
-    },
-    {
-      id: 'g_lvl_4',
-      titleAr: 'ضبط المدى والزيرو والريسيت (15.0 psi)',
-      commandAr: `الطوافة ممتلئة (100%) — ${spanHint}`,
+      id: 'g_lvl_4_span',
+      titleAr: 'ضبط المدى 100% وتصحيح الصفر',
+      commandAr: `اختر 100% من نفس النافذة — ${spanHint}`,
       target3dId: levelCtx.lcId,
       targetLabelAr: levelCtx.lcId.toUpperCase(),
       suggestedInputPct: 100,
       kind: 'bench_span',
     },
     {
-      id: 'g_lvl_5',
+      id: 'g_lvl_5_restore',
       titleAr: 'إعادة الطوافة وإغلاق الباي باص',
-      commandAr: 'أغلق الـ Drain، افتح صمامي الطوافة العلوي والسفلي، ثم أغلق الـ Bypass ليتفاعل الصمام مع المستوى.',
+      commandAr: 'أغلق الـ Drain، افتح صمامي الطوافة والصمام اليدوي (BV1/BV2)، وأغلق الـ Bypass ليتفاعل الصمام.',
       target3dId: levelCtx.floatId,
       targetLabelAr: `طوافة ${levelCtx.sepKey.toUpperCase()}`,
       suggestedInputPct: 50,
@@ -367,35 +393,23 @@ export function verifyGuidedStep(
   const trainCtx = resolveBypassTrainContext(session.deviceId, session.moduleId);
   const resetTrim = session.resetTrim ?? 0;
 
-  const calOut = computeCalibrationOutput({
-    moduleId: session.moduleId,
-    inputPct: session.inputPct,
-    zeroShift: session.zeroShift,
-    spanScale: session.spanScale,
-    resetTrim,
-    supplyPsi: session.supplyPsi,
-    fault: 'none',
-  });
-
   if (step.kind === 'open_bypass') {
     const bypOpen = sim.manualValves[trainCtx.bypassId] ?? 0;
     if (bypOpen < 0.25) {
       return {
         ok: false,
-        msg: 'افتح صمام الـ Bypass (25% على الأقل) قبل الانتقال لعزل الطوافة أو المسيطر.',
+        msg: 'افتح صمام الـ Bypass (25% على الأقل) قبل الانتقال للخطوة التالية.',
       };
     }
     return { ok: true };
   }
 
-  if (step.kind === 'pos_isolate') {
-    const bypOpen = sim.manualValves[trainCtx.bypassId] ?? 0;
+  if (step.kind === 'close_upstream_bv') {
     const bv1 = sim.manualValves[trainCtx.bv1Id] ?? 1;
-    const bv2 = sim.manualValves[trainCtx.bv2Id] ?? 1;
-    if (bypOpen < 0.25 || bv1 > 0.1 || bv2 > 0.1) {
+    if (bv1 > 0.1) {
       return {
         ok: false,
-        msg: 'افتح الـ Bypass وأغلق صمامي العزل قبل وبعد صمام السيطرة أولاً.',
+        msg: 'أغلق الصمام اليدوي قبل الصمام الهوائي (0%) للمتابعة.',
       };
     }
     return { ok: true };
@@ -417,19 +431,6 @@ export function verifyGuidedStep(
     return { ok: true };
   }
 
-  if (step.kind === 'float_fill_gasoil') {
-    if (sep.floatDrainOpen) {
-      return { ok: false, msg: 'أغلق صمام الـ Drain أولاً.' };
-    }
-    if (sep.floatLevel < 56) {
-      return {
-        ok: false,
-        msg: `املأ الطوافة بالگاز 100% (الحالي ${Math.round((sep.floatLevel / 60) * 100)}%).`,
-      };
-    }
-    return { ok: true };
-  }
-
   if (step.kind === 'float_restore') {
     const bypOpen = sim.manualValves[trainCtx.bypassId] ?? 0;
     const bv1 = sim.manualValves[trainCtx.bv1Id] ?? 1;
@@ -438,7 +439,7 @@ export function verifyGuidedStep(
       return { ok: false, msg: 'أغلق الـ Drain وافتح صمامي العزل العلوي والسفلي للطوافة.' };
     }
     if (bypOpen > 0.12 || bv1 < 0.5 || bv2 < 0.5) {
-      return { ok: false, msg: 'افتح صمامي العزل وأغلق صمام الـ Bypass لإرجاع التحكم للصمام.' };
+      return { ok: false, msg: 'افتح الصمام اليدوي (BV1/BV2) وأغلق الـ Bypass لإرجاع التحكم للصمام.' };
     }
     return { ok: true };
   }
@@ -448,7 +449,14 @@ export function verifyGuidedStep(
     const bv1 = sim.manualValves[trainCtx.bv1Id] ?? 1;
     const bv2 = sim.manualValves[trainCtx.bv2Id] ?? 1;
     if (bypOpen > 0.12 || bv1 < 0.5 || bv2 < 0.5) {
-      return { ok: false, msg: 'أغلق صمام الـ Bypass وتأكد من فتح صمامي العزل.' };
+      return { ok: false, msg: 'افتح الصمام اليدوي (BV1/BV2) وأغلق الـ Bypass.' };
+    }
+    return { ok: true };
+  }
+
+  if (step.kind === 'pc_setup') {
+    if (session.supplyPsi < 18) {
+      return { ok: false, msg: 'اضبط هواء التغذية (Supply) على 20 psi أولاً.' };
     }
     return { ok: true };
   }
@@ -501,70 +509,89 @@ export function verifyGuidedStep(
     if (Math.abs(spanOut - 15.0) > 0.45) {
       return {
         ok: false,
-        msg: `الخرج عند 100% يقرأ ${spanOut.toFixed(1)} psi — اضبط Span حتى يقرأ 15.0 psi.`,
+        msg: `الخرج عند 100% يقرأ ${spanOut.toFixed(1)} psi — اختر 100% واضبط Span حتى يقرأ 15.0 psi.`,
       };
     }
     if (Math.abs(zeroOut - 3.0) > 0.45) {
       return {
         ok: false,
-        msg: `السبان أثّر على الصفر (0% يقرأ ${zeroOut.toFixed(1)} psi)! عدّل Zero وReset بنفس النافذة ليقرأ 3.0 psi.`,
+        msg: `السبان أثّر على الصفر (0% يقرأ ${zeroOut.toFixed(1)} psi)! اختر 0% وعدّل Zero وReset ليقرأ 3.0 psi.`,
       };
     }
     return { ok: true };
   }
 
-  if (step.kind === 'pc_mid' || step.kind === 'pc_zero') {
-    const expectedIn = step.kind === 'pc_mid' ? 50 : 100;
-    const tol = step.kind === 'pc_mid' ? 0.5 : 1.0;
+  if (step.kind === 'pc_zero') {
     const ptOut = computeCalibrationOutput({
       moduleId: session.moduleId,
-      inputPct: expectedIn,
+      inputPct: 0,
+      setpointPct: 100,
       zeroShift: session.zeroShift,
       spanScale: session.spanScale,
       resetTrim,
       supplyPsi: session.supplyPsi,
       fault: 'none',
     }).outputValue;
-    if (session.supplyPsi < 18 || Math.abs(ptOut - 9.0) > tol) {
+    if (session.supplyPsi < 18 || Math.abs(ptOut - 9.0) > 0.8) {
       return {
         ok: false,
-        msg: `الخرج عند ${expectedIn * 10} psi يقرأ ${ptOut.toFixed(1)} psi — اضبط Nozzle وReset ضمن ${
-          step.kind === 'pc_mid' ? '9.0' : '8–10'
-        } psi.`,
+        msg: `عند (الضغط 0 / SP 1000) يقرأ الخرج ${ptOut.toFixed(1)} psi — اضبط Zero (Nozzle) ليقرأ 9.0 psi.`,
       };
     }
     return { ok: true };
   }
 
   if (step.kind === 'pc_span') {
-    const out0 = computeCalibrationOutput({
-      moduleId: session.moduleId,
-      inputPct: 0,
-      zeroShift: session.zeroShift,
-      spanScale: session.spanScale,
-      resetTrim,
-      supplyPsi: session.supplyPsi,
-      fault: 'none',
-    }).outputValue;
-    const out100 = computeCalibrationOutput({
+    const outHigh = computeCalibrationOutput({
       moduleId: session.moduleId,
       inputPct: 100,
+      setpointPct: 0,
       zeroShift: session.zeroShift,
       spanScale: session.spanScale,
       resetTrim,
       supplyPsi: session.supplyPsi,
       fault: 'none',
     }).outputValue;
-    if (session.supplyPsi < 18 || Math.abs(out0 - 9.0) > 1.0) {
+    if (session.supplyPsi < 18 || Math.abs(outHigh - 9.0) > 0.8) {
       return {
         ok: false,
-        msg: `عند 0 psi يقرأ ${out0.toFixed(1)} psi — اضبط Span (Adjuster #5) ضمن 8–10 psi.`,
+        msg: `عند (الضغط 1000 / SP 0) يقرأ الخرج ${outHigh.toFixed(1)} psi — اضبط Span ليقرأ 9.0 psi.`,
       };
     }
-    if (Math.abs(out100 - 9.0) > 1.0) {
+    return { ok: true };
+  }
+
+  if (step.kind === 'pc_converge') {
+    const outZeroPair = computeCalibrationOutput({
+      moduleId: session.moduleId,
+      inputPct: 0,
+      setpointPct: 100,
+      zeroShift: session.zeroShift,
+      spanScale: session.spanScale,
+      resetTrim,
+      supplyPsi: session.supplyPsi,
+      fault: 'none',
+    }).outputValue;
+    const outSpanPair = computeCalibrationOutput({
+      moduleId: session.moduleId,
+      inputPct: 100,
+      setpointPct: 0,
+      zeroShift: session.zeroShift,
+      spanScale: session.spanScale,
+      resetTrim,
+      supplyPsi: session.supplyPsi,
+      fault: 'none',
+    }).outputValue;
+    if (session.supplyPsi < 18 || Math.abs(outZeroPair - 9.0) > 0.75) {
       return {
         ok: false,
-        msg: `السبان أثّر على الزيرو (1000 psi يقرأ ${out100.toFixed(1)} psi) — عدّل Zero وReset ليقرأ 8–10 psi.`,
+        msg: `نقطة (الضغط 0 / SP 1000) تقرأ ${outZeroPair.toFixed(1)} psi — بدّل إليها واضبط Zero وReset لتصبح 9.0 psi.`,
+      };
+    }
+    if (Math.abs(outSpanPair - 9.0) > 0.75) {
+      return {
+        ok: false,
+        msg: `نقطة (الضغط 1000 / SP 0) تقرأ ${outSpanPair.toFixed(1)} psi — بدّل إليها واضبط Span لتصبح 9.0 psi.`,
       };
     }
     return { ok: true };
@@ -579,11 +606,11 @@ export function verifyGuidedStep(
       resetTrim,
       supplyPsi: session.supplyPsi,
       fault: 'none',
-    }).outputValue;
-    if (session.supplyPsi < 18 || Math.abs(out0 - 0) > 4.0) {
+    });
+    if (session.supplyPsi < 18 || Math.abs(out0.outputValue - 0) > 4.0) {
       return {
         ok: false,
-        msg: `المشوار عند 0% يقرأ ${out0.toFixed(1)}% — اضبط ZERO وReset ليطابق 0%.`,
+        msg: `المشوار عند 0% يقرأ ${out0.outputValue.toFixed(1)}% (${out0.outputAirPsi.toFixed(1)} psi) — اضبط ZERO وReset ليطابق 0%.`,
       };
     }
     return { ok: true };
@@ -598,7 +625,7 @@ export function verifyGuidedStep(
       resetTrim,
       supplyPsi: session.supplyPsi,
       fault: 'none',
-    }).outputValue;
+    });
     const out100 = computeCalibrationOutput({
       moduleId: session.moduleId,
       inputPct: 100,
@@ -607,17 +634,17 @@ export function verifyGuidedStep(
       resetTrim,
       supplyPsi: session.supplyPsi,
       fault: 'none',
-    }).outputValue;
-    if (session.supplyPsi < 18 || Math.abs(out100 - 100) > 4.0) {
+    });
+    if (session.supplyPsi < 18 || Math.abs(out100.outputValue - 100) > 4.0) {
       return {
         ok: false,
-        msg: `المشوار عند 100% يقرأ ${out100.toFixed(1)}% — اضبط SPAN ليصل 100%.`,
+        msg: `المشوار عند 100% يقرأ ${out100.outputValue.toFixed(1)}% (${out100.outputAirPsi.toFixed(1)} psi) — اضبط SPAN ليصل 100%.`,
       };
     }
-    if (Math.abs(out0 - 0) > 4.0) {
+    if (Math.abs(out0.outputValue - 0) > 4.0) {
       return {
         ok: false,
-        msg: `السبان أثّر على الصفر (0% يقرأ ${out0.toFixed(1)}%) — عدّل ZERO وReset بنفس النافذة ليقرأ 0%.`,
+        msg: `السبان أثّر على الصفر (0% يقرأ ${out0.outputValue.toFixed(1)}%) — اختر 0% وعدّل ZERO وReset ليقرأ 0%.`,
       };
     }
     return { ok: true };
@@ -635,22 +662,22 @@ export function verifyGuidedStep(
       resetTrim,
       supplyPsi: session.supplyPsi,
       fault: 'none',
-    }).outputValue;
-    if (Math.abs(out50 - 50) > 4.5) {
+    });
+    if (Math.abs(out50.outputValue - 50) > 4.5) {
       return {
         ok: false,
-        msg: `نقطة المنتصف تقرأ ${out50.toFixed(1)}% — عدّل Zero/Span/Reset لتقترب من 50%.`,
+        msg: `نقطة المنتصف تقرأ ${out50.outputValue.toFixed(1)}% (${out50.outputAirPsi.toFixed(1)} psi) — عدّل Zero/Span/Reset لتقترب من 50%.`,
       };
     }
     if (bypOpen > 0.12 || bv1 < 0.5 || bv2 < 0.5) {
       return {
         ok: false,
-        msg: 'افتح صمامي العزل وأغلق صمام الـ Bypass لإعادة الصمام للخدمة.',
+        msg: 'افتح الصمام اليدوي (BV1/BV2) وأغلق صمام الـ Bypass لإعادة الصمام للخدمة.',
       };
     }
     return { ok: true };
   }
 
-  void calOut;
   return { ok: true };
 }
+
