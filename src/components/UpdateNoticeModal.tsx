@@ -23,6 +23,7 @@ import {
 import {
   checkForUpdatesNow,
   getInitialOtaStatus,
+  subscribeOtaStatus,
   type OtaCheckStatus,
   type OtaUpdateInfo,
 } from '../utils/otaUpdater';
@@ -76,8 +77,17 @@ export const UpdateNoticeModal: React.FC<UpdateNoticeModalProps> = ({
     void getUpdateNotificationPermission().then((perm) => {
       if (active) setPermission(perm);
     });
+    const unsubscribe = subscribeOtaStatus((status) => {
+      if (!active) return;
+      setOtaStatus(status);
+      setCheckingOta(status.state === 'checking' || status.state === 'downloading');
+    });
+    if (getInitialOtaStatus().state === 'idle') {
+      void handleManualOtaCheck();
+    }
     return () => {
       active = false;
+      unsubscribe();
     };
   }, []);
 
@@ -264,15 +274,25 @@ export const UpdateNoticeModal: React.FC<UpdateNoticeModalProps> = ({
                 <span>{checkingOta ? 'جاري الفحص...' : 'فحص الآن'}</span>
               </button>
             </div>
-            {otaStatus.manifestUrl && (
+            {(otaStatus.activeManifestUrl || otaStatus.manifestUrl) && (
               <div
                 dir="ltr"
                 className="truncate rounded-md bg-stone-900/90 px-2 py-1 font-mono-num text-[10px] text-stone-500"
-                title={otaStatus.manifestUrl}
+                title={otaStatus.activeManifestUrl || otaStatus.manifestUrl}
               >
-                {otaStatus.manifestUrl}
+                {otaStatus.activeManifestUrl || otaStatus.manifestUrl}
               </div>
             )}
+            {otaStatus.fallbackManifestUrl &&
+              otaStatus.fallbackManifestUrl !== otaStatus.activeManifestUrl && (
+                <div
+                  dir="ltr"
+                  className="truncate rounded-md bg-stone-900/60 px-2 py-0.5 font-mono-num text-[9.5px] text-stone-600"
+                  title={otaStatus.fallbackManifestUrl}
+                >
+                  backup: {otaStatus.fallbackManifestUrl}
+                </div>
+              )}
           </div>
 
           {/* Phone Notifications Control Card */}

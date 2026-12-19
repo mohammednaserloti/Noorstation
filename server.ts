@@ -46,6 +46,7 @@ async function startServer(): Promise<void> {
         model: 'gemini-helium',
         system_instruction: SYSTEM_INSTRUCTION,
         input: rawQuery,
+        generation_config: { thinking_level: 'low' },
         store: false,
       });
 

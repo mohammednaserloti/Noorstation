@@ -1,5 +1,17 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, BookOpen, ChevronDown, Loader2, MapPin, Search, Sparkles, Wrench, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
+import {
+  AlertCircle,
+  BookOpen,
+  ChevronDown,
+  Loader2,
+  MapPin,
+  RefreshCw,
+  Search,
+  Sparkles,
+  Wrench,
+  X,
+} from 'lucide-react';
 import { getAllSearchableEquipment } from '../data/equipmentCatalog';
 import { TROUBLESHOOTING_ITEMS } from '../data/troubleshootingData';
 import { SimulationState } from '../scene/types';
@@ -20,6 +32,14 @@ function normalizeArabic(raw: string): string {
     .trim();
 }
 
+function resolveAiSearchUrl(): string {
+  const customBase = (import.meta.env.VITE_AI_API_URL as string | undefined)?.trim();
+  if (customBase && customBase.startsWith('https://')) {
+    return `${customBase.replace(/\/+$/, '')}/api/search-ai`;
+  }
+  return '/api/search-ai';
+}
+
 export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarProps> = ({
   sim,
   onSelectEquipment,
@@ -30,9 +50,11 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
   const [aiLoading, setAiLoading] = useState(false);
   const [aiAnswer, setAiAnswer] = useState<string | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [aiRequestedQuery, setAiRequestedQuery] = useState<string>('');
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const lastAiQueryRef = useRef<string>('');
+  const activeAbortRef = useRef<AbortController | null>(null);
+  const lastCompletedQueryRef = useRef<string>('');
 
   useEffect(() => {
     const onPointerDown = (e: PointerEvent) => {
@@ -58,6 +80,12 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
       window.setTimeout(() => inputRef.current?.focus(), 40);
     }
   }, [expanded]);
+
+  useEffect(() => {
+    return () => {
+      activeAbortRef.current?.abort();
+    };
+  }, []);
 
   const equipmentList = useMemo(() => getAllSearchableEquipment(sim), [sim]);
 
@@ -91,57 +119,120 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
   const hasNoLocalMatches =
     trimmedQuery.length >= 2 && matchedProblems.length === 0 && matchedEquipment.length === 0;
 
-  useEffect(() => {
-    if (!expanded || !hasNoLocalMatches) {
-      setAiLoading(false);
-      if (!hasNoLocalMatches) {
-        setAiAnswer(null);
-        setAiError(null);
-        lastAiQueryRef.current = '';
-      }
-      return;
-    }
+  const runAiSearch = useCallback(async (targetQuery: string, force = false) => {
+    const clean = targetQuery.trim();
+    if (clean.length < 2) return;
+    if (!force && lastCompletedQueryRef.current === clean) return;
 
-    if (lastAiQueryRef.current === trimmedQuery && (aiAnswer || aiError)) {
-      return;
-    }
-
+    activeAbortRef.current?.abort();
     const controller = new AbortController();
+    activeAbortRef.current = controller;
+
+    setAiRequestedQuery(clean);
     setAiLoading(true);
     setAiError(null);
     setAiAnswer(null);
 
-    const timer = window.setTimeout(async () => {
-      try {
-        lastAiQueryRef.current = trimmedQuery;
-        const resp = await fetch('/api/search-ai', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ query: trimmedQuery }),
-          signal: controller.signal,
-        });
-        const data = (await resp.json().catch(() => ({}))) as { answer?: string; error?: string };
-        if (!resp.ok) {
-          throw new Error(data.error || 'تعذر الحصول على إجابة من الذكاء الاصطناعي.');
+    const url = resolveAiSearchUrl();
+    const isStandaloneWithoutBackend =
+      Capacitor.isNativePlatform() && url === '/api/search-ai';
+
+    if (isStandaloneWithoutBackend) {
+      setAiLoading(false);
+      setAiError(
+        'البحث بالذكاء الاصطناعي يعمل فقط عند فتح التطبيق عبر خادم الويب المتصل بالإنترنت. داخل نسخة الهاتف (APK) يمكنك استخدام البحث المحلي ودليل المشاكل وخطوات التشغيل دون إنترنت.',
+      );
+      return;
+    }
+
+    const timeoutId = window.setTimeout(() => controller.abort(), 25000);
+    try {
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: clean }),
+        signal: controller.signal,
+      });
+
+      const contentType = resp.headers.get('content-type') || '';
+      const data = contentType.includes('application/json')
+        ? ((await resp.json().catch(() => ({}))) as { answer?: string; error?: string })
+        : {};
+
+      if (!resp.ok) {
+        if (resp.status === 404 && !contentType.includes('application/json')) {
+          throw new Error(
+            'خدمة البحث بالذكاء الاصطناعي غير متوفرة في هذه النسخة الثابتة (تعمل عند فتح التطبيق عبر خادم الويب).',
+          );
         }
-        setAiAnswer(data.answer || '');
-      } catch (err: unknown) {
-        if (controller.signal.aborted) return;
-        const msg =
-          err instanceof Error ? err.message : 'تعذر الاتصال بخدمة البحث الذكي حالياً.';
-        setAiError(msg);
-      } finally {
-        if (!controller.signal.aborted) {
-          setAiLoading(false);
-        }
+        throw new Error(data.error || 'تعذر الحصول على إجابة من الذكاء الاصطناعي.');
       }
-    }, 600);
+
+      const answerText = (data.answer || '').trim();
+      if (!answerText) {
+        throw new Error('لم يصل رد واضح من خدمة الذكاء الاصطناعي، أعد المحاولة.');
+      }
+
+      if (!controller.signal.aborted) {
+        lastCompletedQueryRef.current = clean;
+        setAiAnswer(answerText);
+      }
+    } catch (err: unknown) {
+      if (controller.signal.aborted && activeAbortRef.current !== controller) {
+        return;
+      }
+      const isAbort = err instanceof Error && err.name === 'AbortError';
+      const msg = isAbort
+        ? 'انتهت مهلة الاتصال بخدمة الذكاء الاصطناعي. حاول مرة أخرى.'
+        : err instanceof Error
+          ? err.message
+          : 'تعذر الاتصال بخدمة البحث الذكي حالياً.';
+      setAiError(msg);
+    } finally {
+      window.clearTimeout(timeoutId);
+      if (activeAbortRef.current === controller) {
+        setAiLoading(false);
+      }
+    }
+  }, []);
+
+  // Reset AI state when user clears or changes query significantly
+  useEffect(() => {
+    if (!trimmedQuery) {
+      activeAbortRef.current?.abort();
+      lastCompletedQueryRef.current = '';
+      setAiRequestedQuery('');
+      setAiLoading(false);
+      setAiAnswer(null);
+      setAiError(null);
+      return;
+    }
+
+    if (aiRequestedQuery && aiRequestedQuery !== trimmedQuery) {
+      activeAbortRef.current?.abort();
+      setAiLoading(false);
+      setAiAnswer(null);
+      setAiError(null);
+    }
+  }, [trimmedQuery, aiRequestedQuery]);
+
+  // Automatic fallback to AI when there are no local matches
+  useEffect(() => {
+    if (!expanded || !hasNoLocalMatches) return;
+    if (lastCompletedQueryRef.current === trimmedQuery) return;
+
+    const timer = window.setTimeout(() => {
+      void runAiSearch(trimmedQuery);
+    }, 650);
 
     return () => {
       window.clearTimeout(timer);
-      controller.abort();
     };
-  }, [expanded, hasNoLocalMatches, trimmedQuery, aiAnswer, aiError]);
+  }, [expanded, hasNoLocalMatches, trimmedQuery, runAiSearch]);
+
+  const showAiPanel =
+    trimmedQuery.length >= 2 &&
+    (hasNoLocalMatches || aiLoading || Boolean(aiAnswer) || Boolean(aiError));
 
   if (!expanded) {
     return (
@@ -170,7 +261,13 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="ابحث عن معدة، عطل، أو وظيفة..."
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && trimmedQuery.length >= 2) {
+              e.preventDefault();
+              void runAiSearch(trimmedQuery, true);
+            }
+          }}
+          placeholder="ابحث عن معدة، عطل، أو اسأل..."
           className="w-[155px] sm:w-[220px] md:w-[250px] bg-transparent text-xs text-stone-100 placeholder-stone-400 focus:outline-none"
         />
         {query && (
@@ -229,6 +326,59 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
           </div>
           <ChevronDown className="h-4 w-4 text-sky-300" />
         </button>
+
+        {/* Manual AI Search Trigger Even When Local Matches Exist */}
+        {trimmedQuery.length >= 2 && !showAiPanel && (
+          <button
+            type="button"
+            onClick={() => void runAiSearch(trimmedQuery, true)}
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-violet-600/70 bg-violet-950/45 px-3 py-2 text-xs font-bold text-violet-200 hover:bg-violet-900/60 cursor-pointer transition-colors"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-violet-300 shrink-0" />
+            <span>اسأل الذكاء الاصطناعي عن «{trimmedQuery}»</span>
+          </button>
+        )}
+
+        {showAiPanel && (
+          <div className="rounded-xl border border-violet-700/60 bg-violet-950/35 p-3 space-y-2 text-right">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold text-violet-200">
+                <Sparkles className="h-3.5 w-3.5 text-violet-300 shrink-0" />
+                <span>إجابة الذكاء الاصطناعي</span>
+              </div>
+              {!aiLoading && aiError && (
+                <button
+                  type="button"
+                  onClick={() => void runAiSearch(trimmedQuery, true)}
+                  className="flex items-center gap-1 rounded-md border border-violet-500/50 bg-violet-900/50 px-2 py-0.5 text-[10px] font-bold text-violet-100 hover:bg-violet-800 cursor-pointer"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  <span>إعادة المحاولة</span>
+                </button>
+              )}
+            </div>
+
+            {aiLoading && (
+              <div className="flex items-center gap-2 text-xs text-stone-300">
+                <Loader2 className="h-4 w-4 animate-spin text-violet-300 shrink-0" />
+                <span>جاري البحث بالذكاء الاصطناعي عن «{trimmedQuery}»…</span>
+              </div>
+            )}
+
+            {!aiLoading && aiAnswer && (
+              <p className="text-xs leading-relaxed text-stone-100 whitespace-pre-line">
+                {aiAnswer}
+              </p>
+            )}
+
+            {!aiLoading && aiError && (
+              <div className="flex items-start gap-2 text-xs text-rose-200">
+                <AlertCircle className="h-4 w-4 shrink-0 text-rose-400 mt-0.5" />
+                <span className="leading-relaxed">{aiError}</span>
+              </div>
+            )}
+          </div>
+        )}
 
         {matchedProblems.length > 0 && (
           <div className="space-y-1">
@@ -291,35 +441,6 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
                 </p>
               </button>
             ))}
-          </div>
-        )}
-
-        {hasNoLocalMatches && (
-          <div className="rounded-xl border border-violet-700/60 bg-violet-950/35 p-3 space-y-2 text-right">
-            <div className="flex items-center gap-1.5 text-[11px] font-bold text-violet-200">
-              <Sparkles className="h-3.5 w-3.5 text-violet-300 shrink-0" />
-              <span>إجابة الذكاء الاصطناعي</span>
-            </div>
-
-            {aiLoading && (
-              <div className="flex items-center gap-2 text-xs text-stone-300">
-                <Loader2 className="h-4 w-4 animate-spin text-violet-300 shrink-0" />
-                <span>لا يوجد تطابق محلي… جاري البحث بالذكاء الاصطناعي عن «{trimmedQuery}»</span>
-              </div>
-            )}
-
-            {!aiLoading && aiAnswer && (
-              <p className="text-xs leading-relaxed text-stone-100 whitespace-pre-line">
-                {aiAnswer}
-              </p>
-            )}
-
-            {!aiLoading && aiError && (
-              <div className="flex items-start gap-2 text-xs text-rose-200">
-                <AlertCircle className="h-4 w-4 shrink-0 text-rose-400 mt-0.5" />
-                <span>{aiError}</span>
-              </div>
-            )}
           </div>
         )}
       </div>

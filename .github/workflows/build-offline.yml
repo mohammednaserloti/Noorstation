@@ -2,6 +2,8 @@ name: Build Offline Web & Android APK
 
 on:
   push:
+    branches-ignore:
+      - ota-live
   workflow_dispatch:
 
 jobs:
@@ -29,18 +31,28 @@ jobs:
           else
             PAGES_URL="https://${OWNER_LOWER}.github.io/${REPO_NAME}"
           fi
+          FALLBACK_BASE="https://raw.githubusercontent.com/${{ github.repository }}/ota-live/ota"
           export VITE_APP_BUILD_NUMBER="${{ github.run_number }}"
           export VITE_OTA_MANIFEST_URL="${PAGES_URL}/ota/update.json"
+          export VITE_OTA_FALLBACK_MANIFEST_URL="${FALLBACK_BASE}/update.json"
           npm run build
 
           mkdir -p ota_tmp
           (cd dist && zip -rq ../ota_tmp/bundle.zip .)
+          unzip -Z1 ota_tmp/bundle.zip | grep -qx 'index.html' || { echo "::error::bundle.zip missing root index.html"; exit 1; }
+
           mkdir -p dist/ota
           cp ota_tmp/bundle.zip dist/ota/bundle.zip
-          rm -rf ota_tmp
           PAGES_URL="$PAGES_URL" BUILD_NUMBER="${{ github.run_number }}" npx tsx scripts/generate-ota-manifest.ts
-          ls -lh dist/ota/
+
+          mkdir -p ota_live_stage/ota
+          cp ota_tmp/bundle.zip ota_live_stage/ota/bundle.zip
+          BUNDLE_URL="${FALLBACK_BASE}/bundle.zip" OUT_DIR="ota_live_stage/ota" BUILD_NUMBER="${{ github.run_number }}" npx tsx scripts/generate-ota-manifest.ts
+          rm -rf ota_tmp
+
+          ls -lh dist/ota/ ota_live_stage/ota/
           cat dist/ota/update.json
+          cat ota_live_stage/ota/update.json
 
       - name: Upload built web bundle (dist)
         uses: actions/upload-artifact@v4
@@ -49,16 +61,69 @@ jobs:
           path: dist
           if-no-files-found: error
 
+      - name: Upload OTA fallback stage (ota-live)
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        uses: actions/upload-artifact@v4
+        with:
+          name: alnoor-ota-live-stage
+          path: ota_live_stage
+          if-no-files-found: error
+
       - name: Upload GitHub Pages OTA artifact
         if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         uses: actions/upload-pages-artifact@v3
         with:
           path: dist
 
+  publish-ota-branch:
+    name: Publish OTA Fallback Branch (ota-live)
+    needs: build-web-dist
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download OTA stage artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: alnoor-ota-live-stage
+          path: ota_live_stage
+
+      - name: Push ota/update.json and ota/bundle.zip to orphan ota-live branch
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd ota_live_stage
+          git init -b ota-live
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ota/update.json ota/bundle.zip
+          git commit -m "OTA update build #${{ github.run_number }}"
+          git push --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git" ota-live:ota-live
+
+      - name: Verify ota-live manifest is reachable
+        run: |
+          FALLBACK_URL="https://raw.githubusercontent.com/${{ github.repository }}/ota-live/ota/update.json"
+          echo "Checking ${FALLBACK_URL} ..."
+          for i in 1 2 3 4 5; do
+            if curl -fsSL "${FALLBACK_URL}?t=$(date +%s)" -o /tmp/live_fallback.json; then
+              echo "### OTA Fallback (ota-live) LIVE" >> "$GITHUB_STEP_SUMMARY"
+              echo "- URL: \`${FALLBACK_URL}\`" >> "$GITHUB_STEP_SUMMARY"
+              cat /tmp/live_fallback.json
+              exit 0
+            fi
+            echo "Attempt $i failed, waiting 5s..."
+            sleep 5
+          done
+          echo "### OTA Fallback (ota-live) Warning" >> "$GITHUB_STEP_SUMMARY"
+          echo "Could not read \`${FALLBACK_URL}\` unauthenticated (check if the repository is Private)." >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+
   deploy-ota-pages:
     name: Publish OTA Updates to GitHub Pages
     needs: build-web-dist
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    continue-on-error: true
     permissions:
       pages: write
       id-token: write
@@ -79,13 +144,16 @@ jobs:
           echo "Checking ${BASE_URL}/ota/update.json ..."
           for i in 1 2 3 4 5; do
             if curl -fsSL "${BASE_URL}/ota/update.json?t=$(date +%s)" -o /tmp/live_update.json; then
-              echo "OTA update.json is LIVE:"
+              echo "### OTA Primary (GitHub Pages) LIVE" >> "$GITHUB_STEP_SUMMARY"
+              echo "- URL: \`${BASE_URL}/ota/update.json\`" >> "$GITHUB_STEP_SUMMARY"
               cat /tmp/live_update.json
               exit 0
             fi
             echo "Attempt $i failed, waiting 10s for GitHub Pages propagation..."
             sleep 10
           done
+          echo "### OTA Primary (GitHub Pages) Not Reachable" >> "$GITHUB_STEP_SUMMARY"
+          echo "Could not fetch \`${BASE_URL}/ota/update.json\`. Ensure Settings > Pages > Source is set to **GitHub Actions** (the fallback \`ota-live\` branch is published separately)." >> "$GITHUB_STEP_SUMMARY"
           echo "::warning::Could not fetch ${BASE_URL}/ota/update.json yet. Ensure GitHub Pages Source is set to 'GitHub Actions' in Repository Settings > Pages."
           exit 0
 
@@ -129,8 +197,10 @@ jobs:
           else
             PAGES_URL="https://${OWNER_LOWER}.github.io/${REPO_NAME}"
           fi
+          FALLBACK_BASE="https://raw.githubusercontent.com/${{ github.repository }}/ota-live/ota"
           export VITE_APP_BUILD_NUMBER="${{ github.run_number }}"
           export VITE_OTA_MANIFEST_URL="${PAGES_URL}/ota/update.json"
+          export VITE_OTA_FALLBACK_MANIFEST_URL="${FALLBACK_BASE}/update.json"
           npm run build
 
       - name: Install Capacitor Android & Asset tools (CI only)

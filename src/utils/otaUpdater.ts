@@ -44,23 +44,66 @@ export interface OtaCheckStatus {
   messageAr: string;
   currentBuild: number;
   manifestUrl?: string;
+  fallbackManifestUrl?: string;
+  activeManifestUrl?: string;
   remoteVersion?: string;
   remoteBuild?: number;
 }
+
+type OtaStatusListener = (status: OtaCheckStatus) => void;
 
 let initialized = false;
 let isChecking = false;
 let pollTimerId: number | null = null;
 let lastCallback: ((info: OtaUpdateInfo) => void) | undefined;
+let latestStatus: OtaCheckStatus | null = null;
+const statusListeners = new Set<OtaStatusListener>();
 const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000; // Every 4 hours while open
 
-function getOtaEnv(): { manifestUrl?: string; currentBuild: number } {
-  const rawUrl = import.meta.env.VITE_OTA_MANIFEST_URL as string | undefined;
-  const manifestUrl = rawUrl && rawUrl.trim().startsWith('https://') ? rawUrl.trim() : undefined;
+function getOtaEnv(): {
+  manifestUrls: string[];
+  manifestUrl?: string;
+  fallbackManifestUrl?: string;
+  currentBuild: number;
+} {
+  const rawPrimary = import.meta.env.VITE_OTA_MANIFEST_URL as string | undefined;
+  const rawFallback = import.meta.env.VITE_OTA_FALLBACK_MANIFEST_URL as string | undefined;
+  const manifestUrl =
+    rawPrimary && rawPrimary.trim().startsWith('https://') ? rawPrimary.trim() : undefined;
+  const fallbackManifestUrl =
+    rawFallback && rawFallback.trim().startsWith('https://') ? rawFallback.trim() : undefined;
+
+  const manifestUrls: string[] = [];
+  if (manifestUrl) manifestUrls.push(manifestUrl);
+  if (fallbackManifestUrl && fallbackManifestUrl !== manifestUrl) {
+    manifestUrls.push(fallbackManifestUrl);
+  }
+
   const currentBuild = Number(import.meta.env.VITE_APP_BUILD_NUMBER || 0);
   return {
+    manifestUrls,
     manifestUrl,
+    fallbackManifestUrl,
     currentBuild: Number.isSafeInteger(currentBuild) && currentBuild > 0 ? currentBuild : 0,
+  };
+}
+
+function publishStatus(status: OtaCheckStatus): OtaCheckStatus {
+  latestStatus = status;
+  for (const listener of statusListeners) {
+    try {
+      listener(status);
+    } catch {
+      // Ignore individual subscriber errors
+    }
+  }
+  return status;
+}
+
+export function subscribeOtaStatus(listener: OtaStatusListener): () => void {
+  statusListeners.add(listener);
+  return () => {
+    statusListeners.delete(listener);
   };
 }
 
@@ -105,20 +148,23 @@ function buildNotificationCopy(remote: RemoteManifest): { title: string; body: s
 }
 
 export function getInitialOtaStatus(): OtaCheckStatus {
-  const { manifestUrl, currentBuild } = getOtaEnv();
-  if (!manifestUrl || currentBuild <= 0) {
+  if (latestStatus) return latestStatus;
+  const { manifestUrls, manifestUrl, fallbackManifestUrl, currentBuild } = getOtaEnv();
+  if (manifestUrls.length === 0 || currentBuild <= 0) {
     return {
       state: 'unconfigured',
       currentBuild,
       manifestUrl,
+      fallbackManifestUrl,
       messageAr:
-        'هذا الإصدار لا يحتوي رابط تحديثات OTA (يظهر الرابط تلقائياً داخل ملف APK المبني عبر GitHub Actions).',
+        'هذا الإصدار لا يحتوي رابط تحديثات OTA (يجب تثبيت أحدث ملف APK المبني من GitHub Actions مرة واحدة لتفعيل التحديثات التلقائية).',
     };
   }
   return {
     state: 'idle',
     currentBuild,
     manifestUrl,
+    fallbackManifestUrl,
     messageAr: `رقم البناء المثبّت: #${currentBuild} — جاهز لفحص التحديثات.`,
   };
 }
@@ -143,17 +189,24 @@ export async function initLiveUpdater(
     }
   }
 
-  const { manifestUrl, currentBuild } = getOtaEnv();
-  if (!manifestUrl || currentBuild <= 0) {
+  const { manifestUrls, manifestUrl, fallbackManifestUrl, currentBuild } = getOtaEnv();
+  if (manifestUrls.length === 0 || currentBuild <= 0) {
+    publishStatus(getInitialOtaStatus());
     return;
   }
 
   const runCheck = () => {
-    void checkAndDownloadUpdate(manifestUrl, currentBuild, lastCallback);
+    void checkAndDownloadUpdate(
+      manifestUrls,
+      manifestUrl,
+      fallbackManifestUrl,
+      currentBuild,
+      lastCallback,
+    );
   };
 
   // Check shortly after startup
-  window.setTimeout(runCheck, 3000);
+  window.setTimeout(runCheck, 2500);
 
   // Re-check whenever user brings the app back to the foreground
   document.addEventListener('visibilitychange', () => {
@@ -176,25 +229,28 @@ export async function checkForUpdatesNow(
   onProgress?: (status: OtaCheckStatus) => void,
   onUpdateReady?: (info: OtaUpdateInfo) => void,
 ): Promise<OtaCheckStatus> {
-  const { manifestUrl, currentBuild } = getOtaEnv();
-  if (!manifestUrl || currentBuild <= 0) {
-    const status = getInitialOtaStatus();
+  const { manifestUrls, manifestUrl, fallbackManifestUrl, currentBuild } = getOtaEnv();
+  if (manifestUrls.length === 0 || currentBuild <= 0) {
+    const status = publishStatus(getInitialOtaStatus());
     onProgress?.(status);
     return status;
   }
 
   if (onUpdateReady) lastCallback = onUpdateReady;
 
-  const checkingStatus: OtaCheckStatus = {
+  const checkingStatus = publishStatus({
     state: 'checking',
     currentBuild,
     manifestUrl,
+    fallbackManifestUrl,
     messageAr: 'جاري الاتصال بخادم التحديثات...',
-  };
+  });
   onProgress?.(checkingStatus);
 
   const result = await checkAndDownloadUpdate(
+    manifestUrls,
     manifestUrl,
+    fallbackManifestUrl,
     currentBuild,
     onUpdateReady || lastCallback,
     onProgress,
@@ -203,27 +259,112 @@ export async function checkForUpdatesNow(
   return result;
 }
 
+async function fetchValidManifestFromUrls(
+  manifestUrls: string[],
+  signal: AbortSignal,
+): Promise<
+  | { ok: true; remote: RemoteManifest; activeManifestUrl: string }
+  | { ok: false; statusCode?: number; errorMessage: string; isAbort: boolean }
+> {
+  let lastStatusCode: number | undefined;
+  let lastErrorMessage = 'تعذر الوصول إلى ملف التحديثات (update.json).';
+  let lastIsAbort = false;
+
+  for (const url of manifestUrls) {
+    try {
+      const bustUrl = withCacheBuster(url, 't', Date.now());
+      const response = await fetch(bustUrl, {
+        cache: 'no-store',
+        signal,
+      });
+
+      if (!response.ok) {
+        lastStatusCode = response.status;
+        lastErrorMessage =
+          response.status === 404
+            ? 'ملف التحديثات غير موجود على الخادم (خطأ 404).'
+            : `تعذر قراءة ملف التحديثات (رمز الخادم: ${response.status}).`;
+        continue;
+      }
+
+      const remote = (await response.json()) as Partial<RemoteManifest>;
+      const remoteBuildNumber = remote.buildNumber;
+      if (
+        typeof remoteBuildNumber !== 'number' ||
+        !Number.isSafeInteger(remoteBuildNumber) ||
+        typeof remote.version !== 'string' ||
+        !remote.version.trim() ||
+        typeof remote.bundleUrl !== 'string' ||
+        !remote.bundleUrl.startsWith('https://')
+      ) {
+        lastStatusCode = undefined;
+        lastErrorMessage = 'صيغة ملف التحديثات (update.json) غير صالحة.';
+        continue;
+      }
+
+      return {
+        ok: true,
+        activeManifestUrl: url,
+        remote: {
+          version: remote.version.trim(),
+          buildNumber: remoteBuildNumber,
+          bundleUrl: remote.bundleUrl,
+          releaseTitle:
+            typeof remote.releaseTitle === 'string' ? remote.releaseTitle.trim() : undefined,
+          releaseSummary:
+            typeof remote.releaseSummary === 'string' ? remote.releaseSummary.trim() : undefined,
+          releaseDate:
+            typeof remote.releaseDate === 'string' ? remote.releaseDate.trim() : undefined,
+          notes: sanitizeNotes(remote.notes),
+        },
+      };
+    } catch (error) {
+      const isAbort = error instanceof Error && error.name === 'AbortError';
+      lastIsAbort = isAbort;
+      lastErrorMessage = isAbort
+        ? 'انتهت مهلة الاتصال بخادم التحديثات.'
+        : error instanceof Error
+          ? error.message
+          : 'خطأ غير معروف';
+      if (isAbort) break;
+    }
+  }
+
+  return {
+    ok: false,
+    statusCode: lastStatusCode,
+    errorMessage: lastErrorMessage,
+    isAbort: lastIsAbort,
+  };
+}
+
 async function checkAndDownloadUpdate(
-  manifestUrl: string,
+  manifestUrls: string[],
+  manifestUrl: string | undefined,
+  fallbackManifestUrl: string | undefined,
   currentBuild: number,
   onUpdateReady?: (info: OtaUpdateInfo) => void,
   onProgress?: (status: OtaCheckStatus) => void,
 ): Promise<OtaCheckStatus> {
   if (isChecking) {
-    return {
-      state: 'checking',
-      currentBuild,
-      manifestUrl,
-      messageAr: 'يوجد فحص تحديثات قيد التنفيذ بالفعل...',
-    };
+    return (
+      latestStatus ?? {
+        state: 'checking',
+        currentBuild,
+        manifestUrl,
+        fallbackManifestUrl,
+        messageAr: 'يوجد فحص تحديثات قيد التنفيذ بالفعل...',
+      }
+    );
   }
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    return {
+    return publishStatus({
       state: 'offline',
       currentBuild,
       manifestUrl,
+      fallbackManifestUrl,
       messageAr: 'لا يوجد اتصال بالإنترنت حالياً. أعد المحاولة عند توفر الشبكة.',
-    };
+    });
   }
 
   isChecking = true;
@@ -231,70 +372,36 @@ async function checkAndDownloadUpdate(
   const timer = window.setTimeout(() => controller.abort(), 20000);
 
   try {
-    const bustUrl = withCacheBuster(manifestUrl, 't', Date.now());
-    const response = await fetch(bustUrl, {
-      cache: 'no-store',
-      signal: controller.signal,
-    });
-
-    if (!response.ok) {
-      if (response.status === 404) {
-        return {
-          state: 'error',
-          currentBuild,
-          manifestUrl,
-          messageAr:
-            'ملف التحديثات غير موجود على GitHub Pages (خطأ 404). تأكد من تفعيل Settings > Pages > Source: GitHub Actions ثم إعادة تشغيل البناء.',
-        };
-      }
-      return {
+    const manifestResult = await fetchValidManifestFromUrls(manifestUrls, controller.signal);
+    if (!manifestResult.ok) {
+      const detail = manifestResult.isAbort
+        ? 'انتهت مهلة الاتصال بخادم التحديثات. تحقق من سرعة الإنترنت ثم أعد المحاولة.'
+        : manifestResult.statusCode === 404
+          ? 'ملف التحديثات غير موجود على خوادم GitHub (خطأ 404). تأكد من أن المستودع عام (Public) وأن البناء الأخير قد اكتمل على الفرع الرئيسي.'
+          : manifestResult.errorMessage;
+      return publishStatus({
         state: 'error',
         currentBuild,
         manifestUrl,
-        messageAr: `تعذر قراءة ملف التحديثات (رمز الخادم: ${response.status}).`,
-      };
+        fallbackManifestUrl,
+        messageAr: detail,
+      });
     }
 
-    const remote = (await response.json()) as Partial<RemoteManifest>;
-    const remoteBuildNumber = remote.buildNumber;
+    const { remote: validRemote, activeManifestUrl } = manifestResult;
 
-    if (
-      typeof remoteBuildNumber !== 'number' ||
-      !Number.isSafeInteger(remoteBuildNumber) ||
-      typeof remote.version !== 'string' ||
-      !remote.version.trim() ||
-      typeof remote.bundleUrl !== 'string' ||
-      !remote.bundleUrl.startsWith('https://')
-    ) {
-      return {
-        state: 'error',
-        currentBuild,
-        manifestUrl,
-        messageAr: 'صيغة ملف التحديثات (update.json) غير صالحة.',
-      };
-    }
-
-    if (remoteBuildNumber <= currentBuild) {
-      return {
+    if (validRemote.buildNumber <= currentBuild) {
+      return publishStatus({
         state: 'up_to_date',
         currentBuild,
         manifestUrl,
-        remoteVersion: remote.version.trim(),
-        remoteBuild: remoteBuildNumber,
-        messageAr: `أنت تستخدم أحدث نسخة متاحة (البناء #${currentBuild} — الإصدار المنشور #${remoteBuildNumber}).`,
-      };
+        fallbackManifestUrl,
+        activeManifestUrl,
+        remoteVersion: validRemote.version,
+        remoteBuild: validRemote.buildNumber,
+        messageAr: `أنت تستخدم أحدث نسخة متاحة (البناء #${currentBuild} — الإصدار المنشور #${validRemote.buildNumber}).`,
+      });
     }
-
-    const validRemote: RemoteManifest = {
-      version: remote.version.trim(),
-      buildNumber: remoteBuildNumber,
-      bundleUrl: remote.bundleUrl,
-      releaseTitle: typeof remote.releaseTitle === 'string' ? remote.releaseTitle.trim() : undefined,
-      releaseSummary:
-        typeof remote.releaseSummary === 'string' ? remote.releaseSummary.trim() : undefined,
-      releaseDate: typeof remote.releaseDate === 'string' ? remote.releaseDate.trim() : undefined,
-      notes: sanitizeNotes(remote.notes),
-    };
 
     const notifCopy = buildNotificationCopy(validRemote);
 
@@ -315,33 +422,39 @@ async function checkAndDownloadUpdate(
         title: notifCopy.title,
         body: notifCopy.body,
       });
-      return {
+      return publishStatus({
         state: 'update_ready',
         currentBuild,
         manifestUrl,
+        fallbackManifestUrl,
+        activeManifestUrl,
         remoteVersion: validRemote.version,
         remoteBuild: validRemote.buildNumber,
         messageAr: `يتوفر تحديث جديد (${validRemote.version}) — اضغط «تطبيق التحديث الآن».`,
-      };
+      });
     }
 
     // Check the currently active bundle on native Android.
     const current = await CapacitorUpdater.current().catch(() => null);
     if (current?.bundle?.version === validRemote.version) {
-      return {
+      return publishStatus({
         state: 'up_to_date',
         currentBuild,
         manifestUrl,
+        fallbackManifestUrl,
+        activeManifestUrl,
         remoteVersion: validRemote.version,
         remoteBuild: validRemote.buildNumber,
         messageAr: `تم تطبيق أحدث تحديث بالفعل (${validRemote.version}).`,
-      };
+      });
     }
 
-    // Check whether this version was downloaded before.
+    // Check whether this version was downloaded before (note: CapacitorUpdater stores freshly downloaded bundles as 'pending').
     const listed = await CapacitorUpdater.list().catch(() => ({ bundles: [] }));
     const existing = listed.bundles.find(
-      (bundle) => bundle.version === validRemote.version && bundle.status === 'success',
+      (bundle) =>
+        bundle.version === validRemote.version &&
+        (bundle.status === 'pending' || bundle.status === 'success'),
     );
 
     if (existing) {
@@ -361,24 +474,36 @@ async function checkAndDownloadUpdate(
         title: notifCopy.title,
         body: notifCopy.body,
       });
-      return {
+      return publishStatus({
         state: 'update_ready',
         currentBuild,
         manifestUrl,
+        fallbackManifestUrl,
+        activeManifestUrl,
         remoteVersion: validRemote.version,
         remoteBuild: validRemote.buildNumber,
         messageAr: `التحديث (${validRemote.version}) محمّل وجاهز للتطبيق الآن!`,
-      };
+      });
     }
 
-    onProgress?.({
+    // Clean up any failed previous download attempt for the same version before retrying.
+    for (const bad of listed.bundles) {
+      if (bad.version === validRemote.version && bad.status === 'error') {
+        await CapacitorUpdater.delete({ id: bad.id }).catch(() => undefined);
+      }
+    }
+
+    const downloadingStatus = publishStatus({
       state: 'downloading',
       currentBuild,
       manifestUrl,
+      fallbackManifestUrl,
+      activeManifestUrl,
       remoteVersion: validRemote.version,
       remoteBuild: validRemote.buildNumber,
       messageAr: `تم العثور على التحديث (${validRemote.version}) — جاري التحميل في الخلفية...`,
     });
+    onProgress?.(downloadingStatus);
 
     // Clear the manifest fetch timeout before downloading the larger zip bundle
     window.clearTimeout(timer);
@@ -388,6 +513,11 @@ async function checkAndDownloadUpdate(
       url: downloadUrl,
       version: validRemote.version,
     });
+
+    if (downloaded.status === 'error') {
+      await CapacitorUpdater.delete({ id: downloaded.id }).catch(() => undefined);
+      throw new Error('فشل فك ضغط حزمة التحديث (bundle.zip) على الهاتف.');
+    }
 
     onUpdateReady?.({
       version: validRemote.version,
@@ -407,26 +537,29 @@ async function checkAndDownloadUpdate(
       body: notifCopy.body,
     });
 
-    return {
+    return publishStatus({
       state: 'update_ready',
       currentBuild,
       manifestUrl,
+      fallbackManifestUrl,
+      activeManifestUrl,
       remoteVersion: validRemote.version,
       remoteBuild: validRemote.buildNumber,
       messageAr: `اكتمل تحميل التحديث (${validRemote.version}) — اضغط «تطبيق التحديث الآن».`,
-    };
+    });
   } catch (error) {
     console.error('OTA update check failed:', error);
     const rawMsg = error instanceof Error ? error.message : 'خطأ غير معروف';
     const isAbort = error instanceof Error && error.name === 'AbortError';
-    return {
+    return publishStatus({
       state: 'error',
       currentBuild,
       manifestUrl,
+      fallbackManifestUrl,
       messageAr: isAbort
         ? 'انتهت مهلة الاتصال بخادم التحديثات. تحقق من سرعة الإنترنت ثم أعد المحاولة.'
         : `تعذر جلب التحديث: ${rawMsg}`,
-    };
+    });
   } finally {
     window.clearTimeout(timer);
     isChecking = false;
