@@ -37,28 +37,10 @@ jobs:
           (cd dist && zip -rq ../ota_tmp/bundle.zip .)
           mkdir -p dist/ota
           cp ota_tmp/bundle.zip dist/ota/bundle.zip
-          PAGES_URL="$PAGES_URL" BUILD_NUMBER="${{ github.run_number }}" npx tsx -e "
-            import fs from 'node:fs';
-            import {
-              APP_UPDATE_DATE_AR,
-              APP_UPDATE_SUMMARY_AR,
-              APP_UPDATE_TITLE_AR,
-              APP_UPDATE_VERSION,
-              STATION_UPDATE_NOTES,
-            } from './src/data/updateNotes.ts';
-            const buildNumber = Number(process.env.BUILD_NUMBER);
-            const pagesUrl = process.env.PAGES_URL;
-            const manifest = {
-              version: APP_UPDATE_VERSION + '.' + buildNumber,
-              buildNumber,
-              bundleUrl: pagesUrl + '/ota/bundle.zip',
-              releaseTitle: APP_UPDATE_TITLE_AR,
-              releaseSummary: APP_UPDATE_SUMMARY_AR,
-              releaseDate: APP_UPDATE_DATE_AR,
-              notes: STATION_UPDATE_NOTES.map((n) => ({ title: n.title, detail: n.detail })),
-            };
-            fs.writeFileSync('dist/ota/update.json', JSON.stringify(manifest, null, 2));
-          "
+          rm -rf ota_tmp
+          PAGES_URL="$PAGES_URL" BUILD_NUMBER="${{ github.run_number }}" npx tsx scripts/generate-ota-manifest.ts
+          ls -lh dist/ota/
+          cat dist/ota/update.json
 
       - name: Upload built web bundle (dist)
         uses: actions/upload-artifact@v4
@@ -77,7 +59,6 @@ jobs:
     name: Publish OTA Updates to GitHub Pages
     needs: build-web-dist
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    continue-on-error: true
     permissions:
       pages: write
       id-token: write
@@ -90,6 +71,23 @@ jobs:
       - name: Deploy OTA bundle to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+      - name: Verify published OTA update.json is reachable
+        run: |
+          BASE_URL="${{ steps.deployment.outputs.page_url }}"
+          BASE_URL="${BASE_URL%/}"
+          echo "Checking ${BASE_URL}/ota/update.json ..."
+          for i in 1 2 3 4 5; do
+            if curl -fsSL "${BASE_URL}/ota/update.json?t=$(date +%s)" -o /tmp/live_update.json; then
+              echo "OTA update.json is LIVE:"
+              cat /tmp/live_update.json
+              exit 0
+            fi
+            echo "Attempt $i failed, waiting 10s for GitHub Pages propagation..."
+            sleep 10
+          done
+          echo "::warning::Could not fetch ${BASE_URL}/ota/update.json yet. Ensure GitHub Pages Source is set to 'GitHub Actions' in Repository Settings > Pages."
+          exit 0
 
   build-android-apk:
     name: Build Offline Android APK
@@ -157,7 +155,7 @@ jobs:
                 },
                 CapacitorUpdater: {
                   autoUpdate: false,
-                  appReadyTimeout: 15000
+                  appReadyTimeout: 30000
                 }
               }
             }, null, 2));

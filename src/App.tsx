@@ -994,6 +994,7 @@ export default function App() {
         <UpdateNoticeModal
           appIconUrl={APP_ICON_URL}
           readyOtaUpdate={readyOtaUpdate}
+          onUpdateFound={(info) => setReadyOtaUpdate(info)}
           onDismiss={handleDismissUpdateNotice}
         />
       )}

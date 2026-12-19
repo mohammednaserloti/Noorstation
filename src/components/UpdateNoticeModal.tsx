@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronUp,
   Download,
+  RefreshCw,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -19,7 +20,12 @@ import {
   PREVIOUS_UPDATE_NOTES_VERSION,
   STATION_UPDATE_NOTES,
 } from '../data/updateNotes';
-import type { OtaUpdateInfo } from '../utils/otaUpdater';
+import {
+  checkForUpdatesNow,
+  getInitialOtaStatus,
+  type OtaCheckStatus,
+  type OtaUpdateInfo,
+} from '../utils/otaUpdater';
 import {
   getUpdateNotificationPermission,
   isNotificationEnabledPref,
@@ -32,12 +38,14 @@ import {
 interface UpdateNoticeModalProps {
   appIconUrl: string;
   readyOtaUpdate: OtaUpdateInfo | null;
+  onUpdateFound?: (info: OtaUpdateInfo) => void;
   onDismiss: () => void;
 }
 
 export const UpdateNoticeModal: React.FC<UpdateNoticeModalProps> = ({
   appIconUrl,
   readyOtaUpdate,
+  onUpdateFound,
   onDismiss,
 }) => {
   const [showPrevious, setShowPrevious] = useState(false);
@@ -47,6 +55,21 @@ export const UpdateNoticeModal: React.FC<UpdateNoticeModalProps> = ({
   );
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [otaStatus, setOtaStatus] = useState<OtaCheckStatus>(() => getInitialOtaStatus());
+  const [checkingOta, setCheckingOta] = useState(false);
+
+  const handleManualOtaCheck = async () => {
+    setCheckingOta(true);
+    try {
+      const result = await checkForUpdatesNow(
+        (progress) => setOtaStatus(progress),
+        (info) => onUpdateFound?.(info),
+      );
+      setOtaStatus(result);
+    } finally {
+      setCheckingOta(false);
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -198,6 +221,59 @@ export const UpdateNoticeModal: React.FC<UpdateNoticeModalProps> = ({
               )}
             </div>
           )}
+
+          {/* Manual Live OTA Update Check & Diagnostics Card */}
+          <div className="rounded-xl border border-stone-700/80 bg-stone-950/75 p-3 space-y-2">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex items-center gap-1.5 text-xs sm:text-sm font-bold text-stone-100">
+                  <RefreshCw className={`h-3.5 w-3.5 text-amber-400 shrink-0 ${checkingOta ? 'animate-spin' : ''}`} />
+                  <span>فحص التحديثات المباشر (OTA)</span>
+                  {otaStatus.currentBuild > 0 && (
+                    <span
+                      dir="ltr"
+                      className="rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 font-mono-num text-[10px] text-stone-300"
+                    >
+                      #{otaStatus.currentBuild}
+                    </span>
+                  )}
+                </div>
+                <p
+                  className={`text-[11px] leading-relaxed ${
+                    otaStatus.state === 'error'
+                      ? 'text-red-300'
+                      : otaStatus.state === 'update_ready'
+                        ? 'text-emerald-300'
+                        : otaStatus.state === 'up_to_date'
+                          ? 'text-sky-300'
+                          : 'text-stone-400'
+                  }`}
+                >
+                  {otaStatus.messageAr}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={checkingOta}
+                onClick={() => {
+                  void handleManualOtaCheck();
+                }}
+                className="shrink-0 flex items-center justify-center gap-1.5 rounded-lg border border-amber-500/45 bg-amber-500/15 px-3 py-1.5 text-[11px] sm:text-xs font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50 cursor-pointer transition-colors whitespace-nowrap"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${checkingOta ? 'animate-spin' : ''}`} />
+                <span>{checkingOta ? 'جاري الفحص...' : 'فحص الآن'}</span>
+              </button>
+            </div>
+            {otaStatus.manifestUrl && (
+              <div
+                dir="ltr"
+                className="truncate rounded-md bg-stone-900/90 px-2 py-1 font-mono-num text-[10px] text-stone-500"
+                title={otaStatus.manifestUrl}
+              >
+                {otaStatus.manifestUrl}
+              </div>
+            )}
+          </div>
 
           {/* Phone Notifications Control Card */}
           <div className="rounded-xl border border-stone-700/80 bg-stone-950/75 p-3 space-y-2">
