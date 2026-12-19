@@ -9,6 +9,7 @@ import {
   LayoutGrid,
   Power,
   RotateCcw,
+  ShieldAlert,
   Sliders,
   Wrench,
   Zap,
@@ -137,6 +138,17 @@ export const DepartmentMenusBar: React.FC<DepartmentMenusBarProps> = ({
             onNotifyTask('يمكنك تشغيل أو إطفاء الفلير العالي والواطئ من تبويب «تحكم».');
           },
         },
+        {
+          id: 'prod_muster',
+          labelAr: 'نقطة التجمع الآمنة (طوارئ H₂S والخطر)',
+          subAr: 'أسفل خلف المولدات بمسافة لا تقل عن 200 متر — اهرب بإتجاه الهواء',
+          badge: '≥ 200m',
+          run: () => {
+            onGoToPreset('muster_point');
+            onFocusEquipment('muster_point');
+            onNotifyTask('عند تسرب الغاز أو الخطر: اهرب بإتجاه الهواء نحو نقطة التجمع خلف المولدات.');
+          },
+        },
       ],
     },
     {
@@ -150,8 +162,8 @@ export const DepartmentMenusBar: React.FC<DepartmentMenusBarProps> = ({
           labelAr: 'معايرة المستوى بالگاز (Fisher 2502 / 2503)',
           subAr: 'أهم معايرة: عزل الطوافة وضبط 3–15 psi بالگاز مع الـ Bypass',
           run: () => {
-            onFocusEquipment('lc_sep1_2502');
-            onNotifyTask('افتح تبويب «معايرة» في نافذة Fisher 2502 للبدء بالمعايرة بالگاز.');
+            onFocusEquipment('lc_sep1_2503');
+            onNotifyTask('افتح تبويب «معايرة» في نافذة Fisher 2500/2503 للبدء بالمعايرة بالگاز.');
           },
         },
         {

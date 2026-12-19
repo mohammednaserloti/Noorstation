@@ -52,21 +52,21 @@ export const CALIBRATION_DISCLAIMER_AR =
 export const CALIBRATION_MODULES: CalibrationModuleSpec[] = [
   {
     id: 'wet_cal_2502',
-    titleAr: 'معايرة مسيطر المستوى بالگاز — Fisher 2502 (S1)',
+    titleAr: 'معايرة مسيطر المستوى بالگاز — Fisher 2502 (Test & S2)',
     titleEn: 'Fisher 2502 Wet Level Calibration (3–15 psi)',
-    targetEquipmentId: 'lc_sep1_2502',
+    targetEquipmentId: 'lc_test_2502',
     diagramKind: 'wet_cal',
     supplyAirPsi: 20,
     summaryAr:
-      'إجراء Fisher 2502: عزل صمامي غرفة الطوافة وفتح الـ Drain، تهيئة Bellows وPB=100 وReset=0.01، ثم معايرة التوازن (9 psi)، الصفر (3 psi عند PB=0)، والمدى (15 psi) بالگاز.',
+      'إجراء Fisher 2502: عزل الطوافة وفتح Drain، ضبط الصفر بـ Hex Nut (#4) وAlignment Screw (#3) وRAISE LEVEL (#6) عند 3 psi، وضبط المدى بذراع Level Set Arm (#2) عند 15 psi.',
     steps: [
       {
         id: 'wc_1',
-        titleAr: '1. التهيئة وعزل الطوافة وتفريغ النفط من الـ Drain',
+        titleAr: '1. عزل الطوافة وتفريغ النفط وفحص التغذية 20 psi',
         instructionAr:
-          'افتح الـ Bypass اليدوي لصمام النفط وأغلق صمامي العزل قبل وبعده. أغلق صمامي عزل غرفة الطوافة العلوي والسفلي وافتح صمام الـ Drain لتفريغ النفط، ثم اضبط هواء التغذية (Supply #5) على 20 psi، وPercent PB (#6) على 100، وReset (#4) على 0.01.',
+          'افتح Bypass صمام النفط وأغلق صمامي العزل قبل وبعده. أغلق صمامي عزل غرفة الطوافة وافتح الـ Drain لتفريغ النفط، وتأكد من وصول هواء التغذية 20 psi على مقياس Supply (#11).',
         safetyNoteAr:
-          'المكونات الرئيسية في Fisher 2502: (1) Bellows، (2) Output Gauge، (3) Clamp، (4) Reset، (5) Supply Gauge 20 psi، (6) PB، (7) RAISE LEVEL، (8) Nozzle، (10) Relay.',
+          'أجزاء Fisher 2502: (1) براغي التثبيت، (2) Level Set Arm للـ Span، (3) Alignment Screw للـ Zero، (4) Hex Nut، (5) Nozzle، (6) مقبض RAISE LEVEL، (8) مقياس الخرج، (9) PB=8.5، (10) Relay، (11) Supply.',
         checkType: 'safety_confirm',
         targetInputLabel: 'عزل الطوافة وتأمين المسار',
         targetInputVal: 0,
@@ -76,80 +76,6 @@ export const CALIBRATION_MODULES: CalibrationModuleSpec[] = [
       },
       {
         id: 'wc_2',
-        titleAr: '2. معايرة التوازن ونقطة المنتصف (50% گـاز → 9.0 psi)',
-        instructionAr:
-          'أغلق الـ Drain واملأ الطوافة بالگاز حتى منتصف التدريج (50%) مع PB=100 وReset=0.01، ثم أرخِ الـ Clamp (#3) واضبط الوضع حتى يقرأ مقياس الخرج (#2) قيمة 9.0 psi تماماً.',
-        checkType: 'mid_point',
-        targetInputLabel: 'مستوى الگاز 50%',
-        targetInputVal: 50,
-        expectedOutputPsiOrPct: 9.0,
-        expectedUnit: 'psi',
-        tolerance: 0.45,
-      },
-      {
-        id: 'wc_3',
-        titleAr: '3. ضبط الصفر بالگاز (PB = 0 · مستوى 0% → 3.0 psi)',
-        instructionAr:
-          'حوّل Percent PB (#6) إلى 0، وأفرغ الطوافة حتى الصفر (0% مستوى)، ثم اضبط برغي/موضع الـ Nozzle (#8) حتى يقرأ مقياس الخرج 3.0 psi.',
-        checkType: 'zero_point',
-        targetInputLabel: 'مستوى الگاز 0%',
-        targetInputVal: 0,
-        expectedOutputPsiOrPct: 3.0,
-        expectedUnit: 'psi',
-        tolerance: 0.35,
-      },
-      {
-        id: 'wc_4',
-        titleAr: '4. ضبط المدى بالگاز (100% گـاز → 15.0 psi)',
-        instructionAr:
-          'املأ غرفة الطوافة بالگاز حتى القمة (100%) وتحقق من قراءة مقياس الخرج 15.0 psi، ثم أرجع قيم التشغيل: PB = 200% وReset = 0.05.',
-        checkType: 'span_point',
-        targetInputLabel: 'مستوى الگاز 100%',
-        targetInputVal: 100,
-        expectedOutputPsiOrPct: 15.0,
-        expectedUnit: 'psi',
-        tolerance: 0.4,
-      },
-      {
-        id: 'wc_5',
-        titleAr: '5. إعادة الطوافة للخدمة ومراقبة مستوى S1 (35/60)',
-        instructionAr:
-          'أغلق الـ Drain وافتح صمامي عزل الطوافة العلوي والسفلي ثم افتح صمامي صمام السيطرة وأغلق الـ Bypass تدريجياً مع مراقبة استقرار S1 عند 35/60.',
-        checkType: 'restore_service',
-        targetInputLabel: 'العودة للخدمة',
-        targetInputVal: 50,
-        expectedOutputPsiOrPct: 9.0,
-        expectedUnit: 'psi',
-        tolerance: 0.6,
-      },
-    ],
-  },
-  {
-    id: 'level_2503',
-    titleAr: 'معايرة مسيطر المستوى بالگاز — Fisher 2500 / 2503 (Test & S2)',
-    titleEn: 'Fisher 2500 / 2503 Wet Level Calibration',
-    targetEquipmentId: 'lc_test_2503',
-    diagramKind: 'fisher_2503',
-    supplyAirPsi: 20,
-    summaryAr:
-      'إجراء Fisher 2500/2503: عزل الطوافة وفتح Drain، ضبط الصفر بـ Hex Nut (#4) وAlignment Screw (#3) عند 3 psi، وضبط المدى بذراع Level Set Arm (#2) عند 15 psi.',
-    steps: [
-      {
-        id: 'f2503_1',
-        titleAr: '1. عزل الطوافة وتفريغ النفط وفحص التغذية 20 psi',
-        instructionAr:
-          'افتح Bypass صمام النفط وأغلق صمامي العزل قبل وبعده. أغلق صمامي عزل غرفة الطوافة وافتح الـ Drain لتفريغ النفط، وتأكد من وصول هواء التغذية 20 psi على مقياس Supply (#11).',
-        safetyNoteAr:
-          'أجزاء Fisher 2500/2503: (1) براغي التثبيت، (2) Level Set Arm للـ Span، (3) Alignment Screw للـ Zero، (4) Hex Nut، (5) Nozzle، (6) مقبض RAISE LEVEL، (8) مقياس الخرج، (9) PB=8.5، (10) Relay، (11) Supply.',
-        checkType: 'safety_confirm',
-        targetInputLabel: 'عزل الطوافة وتأمين المسار',
-        targetInputVal: 0,
-        expectedOutputPsiOrPct: 0,
-        expectedUnit: 'psi',
-        tolerance: 0.5,
-      },
-      {
-        id: 'f2503_2',
         titleAr: '2. ضبط الصفر بالگاز (RAISE LEVEL = 0 · 0% → 3.0 psi)',
         instructionAr:
           'والطوافة فارغة (0%) ومقبض RAISE LEVEL (#6) عند 0، اضبط الصامولة السداسية Hex Nut (#4) وبرغي المحاذاة Alignment Screw (#3) حتى يستقر مقياس الخرج (#8) على 3.0 psi.',
@@ -161,7 +87,7 @@ export const CALIBRATION_MODULES: CalibrationModuleSpec[] = [
         tolerance: 0.35,
       },
       {
-        id: 'f2503_3',
+        id: 'wc_3',
         titleAr: '3. ضبط المدى بذراع Level Set Arm (#2) (100% گـاز → 15.0 psi)',
         instructionAr:
           'أغلق الـ Drain واملأ الطوافة بالگاز حتى 100% (RAISE LEVEL = 10)، أرخِ البراغي (#1) وحرّك ذراع Level Set Arm (#2) — لليسار يوسّع المدى ولليمين يضيّقه — حتى يقرأ الخرج 15.0 psi ثم شد البراغي.',
@@ -173,7 +99,7 @@ export const CALIBRATION_MODULES: CalibrationModuleSpec[] = [
         tolerance: 0.4,
       },
       {
-        id: 'f2503_4',
+        id: 'wc_4',
         titleAr: '4. التحقق بالمنتصف (50% → 9.0 psi) وضبط PB',
         instructionAr:
           'اضبط مستوى الگاز عند المنتصف (50%) وتأكد من قراءة 9.0 psi وضبط Proportional Band (#9) على القيمة التشغيلية (مثلاً 8.5)، ثم أعد الطوافة للخدمة.',
@@ -183,6 +109,80 @@ export const CALIBRATION_MODULES: CalibrationModuleSpec[] = [
         expectedOutputPsiOrPct: 9.0,
         expectedUnit: 'psi',
         tolerance: 0.45,
+      },
+    ],
+  },
+  {
+    id: 'level_2503',
+    titleAr: 'معايرة مسيطر المستوى بالگاز — Fisher 2500 / 2503 (S1)',
+    titleEn: 'Fisher 2500 / 2503 Wet Level Calibration (3–15 psi)',
+    targetEquipmentId: 'lc_sep1_2503',
+    diagramKind: 'fisher_2503',
+    supplyAirPsi: 20,
+    summaryAr:
+      'إجراء Fisher 2500/2503: عزل صمامي غرفة الطوافة وفتح الـ Drain، تهيئة Bellows (#1) وPB=100 وReset=0.01، ثم معايرة التوازن (9 psi)، الصفر (3 psi عند PB=0)، والمدى (15 psi) بالگاز.',
+    steps: [
+      {
+        id: 'f2503_1',
+        titleAr: '1. التهيئة وعزل الطوافة وتفريغ النفط من الـ Drain',
+        instructionAr:
+          'افتح الـ Bypass اليدوي لصمام النفط وأغلق صمامي العزل قبل وبعده. أغلق صمامي عزل غرفة الطوافة العلوي والسفلي وافتح صمام الـ Drain لتفريغ النفط، ثم اضبط هواء التغذية (Supply #5) على 20 psi، وPercent PB (#6) على 100، وReset (#4) على 0.01.',
+        safetyNoteAr:
+          'المكونات الرئيسية في Fisher 2500/2503: (1) Bellows، (2) Output Gauge، (3) Clamp، (4) Reset، (5) Supply Gauge 20 psi، (6) PB، (7) RAISE LEVEL، (8) Nozzle، (9) Span Adjuster، (10) Relay.',
+        checkType: 'safety_confirm',
+        targetInputLabel: 'عزل الطوافة وتأمين المسار',
+        targetInputVal: 0,
+        expectedOutputPsiOrPct: 0,
+        expectedUnit: 'psi',
+        tolerance: 0.5,
+      },
+      {
+        id: 'f2503_2',
+        titleAr: '2. معايرة التوازن ونقطة المنتصف (50% گـاز → 9.0 psi)',
+        instructionAr:
+          'أغلق الـ Drain واملأ الطوافة بالگاز حتى منتصف التدريج (50%) مع PB=100 وReset=0.01، ثم أرخِ الـ Clamp (#3) واضبط الوضع حتى يقرأ مقياس الخرج (#2) قيمة 9.0 psi تماماً.',
+        checkType: 'mid_point',
+        targetInputLabel: 'مستوى الگاز 50%',
+        targetInputVal: 50,
+        expectedOutputPsiOrPct: 9.0,
+        expectedUnit: 'psi',
+        tolerance: 0.45,
+      },
+      {
+        id: 'f2503_3',
+        titleAr: '3. ضبط الصفر بالگاز (PB = 0 · مستوى 0% → 3.0 psi)',
+        instructionAr:
+          'حوّل Percent PB (#6) إلى 0، وأفرغ الطوافة حتى الصفر (0% مستوى)، ثم اضبط برغي/موضع الـ Nozzle (#8) حتى يقرأ مقياس الخرج (#2) قيمة 3.0 psi.',
+        checkType: 'zero_point',
+        targetInputLabel: 'مستوى الگاز 0%',
+        targetInputVal: 0,
+        expectedOutputPsiOrPct: 3.0,
+        expectedUnit: 'psi',
+        tolerance: 0.35,
+      },
+      {
+        id: 'f2503_4',
+        titleAr: '4. ضبط المدى بالگاز (100% گـاز → 15.0 psi)',
+        instructionAr:
+          'املأ غرفة الطوافة بالگاز حتى القمة (100%) واضبط Span (#9) حتى يقرأ مقياس الخرج 15.0 psi، ثم أرجع قيم التشغيل: PB = 200% وReset = 0.05.',
+        checkType: 'span_point',
+        targetInputLabel: 'مستوى الگاز 100%',
+        targetInputVal: 100,
+        expectedOutputPsiOrPct: 15.0,
+        expectedUnit: 'psi',
+        tolerance: 0.4,
+      },
+      {
+        id: 'f2503_5',
+        titleAr: '5. إعادة الطوافة للخدمة ومراقبة مستوى S1 (35/60)',
+        instructionAr:
+          'أغلق الـ Drain وافتح صمامي عزل الطوافة العلوي والسفلي ثم افتح صمامي صمام السيطرة وأغلق الـ Bypass تدريجياً مع مراقبة استقرار S1 عند 35/60.',
+        checkType: 'restore_service',
+        targetInputLabel: 'العودة للخدمة',
+        targetInputVal: 50,
+        expectedOutputPsiOrPct: 9.0,
+        expectedUnit: 'psi',
+        tolerance: 0.6,
       },
     ],
   },

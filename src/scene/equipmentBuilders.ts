@@ -1309,9 +1309,9 @@ export function createHorizontalSeparator(
 
   // === LEVEL CONTROLLER MOUNTED DIRECTLY ON UPPER TORQUE-TUBE ARM OF FLOAT CHAMBER ===
   const lcSpecMap: Record<string, { id: string; model: string }> = {
-    sep_test: { id: 'lc_test_2503', model: 'FISHER 2503' },
-    sep_1: { id: 'lc_sep1_2502', model: 'FISHER 2502' },
-    sep_2: { id: 'lc_sep2_2503', model: 'FISHER 2503' },
+    sep_test: { id: 'lc_test_2502', model: 'FISHER 2502' },
+    sep_1: { id: 'lc_sep1_2503', model: 'FISHER 2503' },
+    sep_2: { id: 'lc_sep2_2502', model: 'FISHER 2502' },
     sep_3: { id: 'lc_sep3_12813', model: 'MASONEILAN 12813' },
   };
   const lcMeta = lcSpecMap[spec.id];

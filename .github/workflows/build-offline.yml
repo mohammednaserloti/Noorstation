@@ -37,13 +37,28 @@ jobs:
           (cd dist && zip -rq ../ota_tmp/bundle.zip .)
           mkdir -p dist/ota
           cp ota_tmp/bundle.zip dist/ota/bundle.zip
-          cat << EOF > dist/ota/update.json
-          {
-            "version": "1.0.${{ github.run_number }}",
-            "buildNumber": ${{ github.run_number }},
-            "bundleUrl": "${PAGES_URL}/ota/bundle.zip"
-          }
-          EOF
+          PAGES_URL="$PAGES_URL" BUILD_NUMBER="${{ github.run_number }}" npx tsx -e "
+            import fs from 'node:fs';
+            import {
+              APP_UPDATE_DATE_AR,
+              APP_UPDATE_SUMMARY_AR,
+              APP_UPDATE_TITLE_AR,
+              APP_UPDATE_VERSION,
+              STATION_UPDATE_NOTES,
+            } from './src/data/updateNotes.ts';
+            const buildNumber = Number(process.env.BUILD_NUMBER);
+            const pagesUrl = process.env.PAGES_URL;
+            const manifest = {
+              version: APP_UPDATE_VERSION + '.' + buildNumber,
+              buildNumber,
+              bundleUrl: pagesUrl + '/ota/bundle.zip',
+              releaseTitle: APP_UPDATE_TITLE_AR,
+              releaseSummary: APP_UPDATE_SUMMARY_AR,
+              releaseDate: APP_UPDATE_DATE_AR,
+              notes: STATION_UPDATE_NOTES.map((n) => ({ title: n.title, detail: n.detail })),
+            };
+            fs.writeFileSync('dist/ota/update.json', JSON.stringify(manifest, null, 2));
+          "
 
       - name: Upload built web bundle (dist)
         uses: actions/upload-artifact@v4
@@ -93,6 +108,16 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '17'
+
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('package.json', 'bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
 
       - name: Install project dependencies
         run: npm install --legacy-peer-deps
@@ -145,6 +170,18 @@ jobs:
             xml = xml.replace(/<string name="app_name">.*?<\/string>/, '<string name="app_name">NOOR SIMU</string>');
             xml = xml.replace(/<string name="title_activity_main">.*?<\/string>/, '<string name="title_activity_main">NOOR SIMU</string>');
             fs.writeFileSync(xmlPath, xml, 'utf8');
+
+            const manifestPath = 'android/app/src/main/AndroidManifest.xml';
+            if (fs.existsSync(manifestPath)) {
+              let manifest = fs.readFileSync(manifestPath, 'utf8');
+              if (!manifest.includes('android.permission.POST_NOTIFICATIONS')) {
+                manifest = manifest.replace(
+                  '</manifest>',
+                  '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n</manifest>'
+                );
+                fs.writeFileSync(manifestPath, manifest, 'utf8');
+              }
+            }
           EOF
           node << 'EOF'
             const fs = require('fs');
@@ -205,13 +242,50 @@ jobs:
 
       - name: Build Debug APK
         run: |
+          mkdir -p ~/.gradle/init.d
+          cat << 'EOF' > ~/.gradle/init.d/01-maven-mirror.gradle
+          def rewriteRepos = { repos ->
+              repos.all { repo ->
+                  if (repo instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository) {
+                      def u = repo.url.toString()
+                      if (u.contains('repo.maven.apache.org') || u.contains('repo1.maven.org')) {
+                          repo.url = uri('https://maven-central.storage-download.googleapis.com/maven2/')
+                      }
+                  }
+              }
+              repos.google()
+              repos.maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+              repos.maven { url 'https://maven-central-eu.storage-download.googleapis.com/maven2/' }
+          }
+          gradle.beforeSettings { settings ->
+              rewriteRepos(settings.pluginManagement.repositories)
+              if (settings.metaClass.respondsTo(settings, 'getDependencyResolutionManagement')) {
+                  rewriteRepos(settings.dependencyResolutionManagement.repositories)
+              }
+          }
+          allprojects { proj ->
+              rewriteRepos(proj.buildscript.repositories)
+              rewriteRepos(proj.repositories)
+          }
+          EOF
+
           if [ -n "$ANDROID_HOME" ] && [ -d "$ANDROID_HOME" ]; then
             sudo chmod -R a+rwX "$ANDROID_HOME" || true
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           fi
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          for attempt in 1 2 3; do
+            echo "Gradle assembleDebug attempt $attempt/3..."
+            if ./gradlew assembleDebug --no-daemon --max-workers=1 -Dorg.gradle.internal.http.connectionTimeout=60000 -Dorg.gradle.internal.http.socketTimeout=60000; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Gradle build failed, waiting 30s before retry..."
+              sleep 30
+            fi
+          done
+          exit 1
 
       - name: Upload ready Android APK
         uses: actions/upload-artifact@v4

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   Activity,
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -10,6 +11,7 @@ import {
   Focus,
   Info,
   PauseCircle,
+  RotateCcw,
   Sliders,
   ToggleLeft,
   ToggleRight,
@@ -22,13 +24,18 @@ import {
   SimulationState,
 } from '../scene/types';
 import {
+  operatePlcControl,
   setManualValveOpening,
+  setPowerStationBreaker,
   setSeparatorFloatValve,
+  setSeparatorGaugeGlassValve,
 } from '../simulation/stationSimulation';
 import { CalibrationModuleId } from '../data/calibrationModules';
+import { resolveControllerManualByEquipmentId } from '../data/controllerManuals';
 import { GuidedCalibrationSession } from '../data/guidedCalibrationSteps';
 import { EquipmentCutawaySVG } from './EquipmentCutawaySVG';
 import { CalibrationPanel } from './CalibrationPanel';
+import { ControllerAnnotatedDiagram } from './ControllerAnnotatedDiagram';
 
 interface EquipmentInspectorProps {
   info: EquipmentInfo;
@@ -41,6 +48,11 @@ interface EquipmentInspectorProps {
   onStartGuidedCalibration?: (opts: { deviceId: string; moduleId: CalibrationModuleId }) => void;
   pausedCalibration?: GuidedCalibrationSession | null;
   onResumeGuidedCalibration?: () => void;
+  onEnterElectricalRoom?: () => void;
+  onOpenControlWindow?: () => void;
+  onOpenRuhrModal?: (tab?: 'info' | 'steps' | 'circuit') => void;
+  onEnterPlcRoom?: () => void;
+  onOpenPlcWindow?: () => void;
 }
 
 type InspectorTab = 'none' | 'info' | 'control' | 'calibration';
@@ -68,7 +80,7 @@ function resolveDefaultCalibrationModule(id: string): {
       note: 'معايرة متموضع الصمام Fisher 3582 Positioner لضمان تطابق فتحة الساق مع إشارة 3–15 psi.',
     };
   }
-  if (id.includes('2503') || id.startsWith('sep_test') || id.startsWith('sep_2')) {
+  if (id.includes('2503') || id.startsWith('sep_1') || id.startsWith('sep1')) {
     return {
       moduleId: 'level_2503',
       note: 'معايرة مسيطر المستوى بالگاز Fisher 2500/2503 عبر عزل الطوافة، تفريغ النفط من الـ Drain، وضبط الصفر والمدى.',
@@ -76,7 +88,7 @@ function resolveDefaultCalibrationModule(id: string): {
   }
   return {
     moduleId: 'wet_cal_2502',
-    note: 'أهم معايرة عملية: معايرة المستوى بالگاز (الديزل) عبر عزل الطوافة، تفريغ النفط من الـ Drain، ثم ضبط الصفر (3 psi) والمدى (15 psi).',
+    note: 'أهم معايرة عملية: معايرة المستوى بالگاز Fisher 2502 عبر عزل الطوافة، تفريغ النفط من الـ Drain، ثم ضبط الصفر (3 psi) والمدى (15 psi).',
   };
 }
 
@@ -93,13 +105,13 @@ function resolveValveTrainKey(rawId: string): ValveTrainKey | null {
 
 function resolveSeparatorId(rawId: string): SeparatorId | null {
   if (rawId.endsWith('_psv')) return null;
-  if (rawId.startsWith('sep_test') || rawId.includes('test_2503') || rawId.includes('pc_test')) {
+  if (rawId.startsWith('sep_test') || rawId.includes('test_2502') || rawId.includes('pc_test')) {
     return 'sep_test';
   }
-  if (rawId.startsWith('sep_1') || rawId.includes('sep1_2502') || rawId.includes('pc_sep1')) {
+  if (rawId.startsWith('sep_1') || rawId.includes('sep1_2503') || rawId.includes('pc_sep1')) {
     return 'sep_1';
   }
-  if (rawId.startsWith('sep_2') || rawId.includes('sep2_2503') || rawId.includes('pc_sep2')) {
+  if (rawId.startsWith('sep_2') || rawId.includes('sep2_2502') || rawId.includes('pc_sep2')) {
     return 'sep_2';
   }
   if (rawId.startsWith('sep_3') || rawId.includes('sep3_12813')) {
@@ -136,7 +148,17 @@ function equipmentHasControls(
     id === 'comp_a' ||
     id === 'comp_b' ||
     id === 'comp_diesel' ||
-    id === 'air_tank'
+    id === 'air_tank' ||
+    id === 'power_station' ||
+    id === 'inst_building' ||
+    id === 'flow_tank_a' ||
+    id === 'flow_tank_b' ||
+    id === 'water_seal_drum' ||
+    id === 'p101a' ||
+    id === 'p101b' ||
+    id === 'p102a' ||
+    id === 'p102b' ||
+    /^mov_00[1-9]$/.test(id)
   ) {
     return true;
   }
@@ -153,9 +175,15 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
   onStartGuidedCalibration,
   pausedCalibration,
   onResumeGuidedCalibration,
+  onEnterElectricalRoom,
+  onOpenControlWindow,
+  onOpenRuhrModal,
+  onEnterPlcRoom,
+  onOpenPlcWindow,
 }) => {
   const [expanded, setExpanded] = useState(false);
   const [tab, setTab] = useState<InspectorTab>('info');
+  const [plcNotice, setPlcNotice] = useState<string | null>(null);
 
   const toggleTab = (next: Exclude<InspectorTab, 'none'>) => {
     setTab(next);
@@ -453,31 +481,21 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
       );
     }
 
-    // 2. Test PD Meter (live meter readout only — isolation/bypass valves have their own popups)
+    // 2. Test PD Meter (Reset Counter button only — details are in Details tab)
     if (id.startsWith('test_pd_')) {
-      const meterFlowing = sim.testPdUpOpen && sim.testPdDownOpen && sim.testPdRateM3h > 0.1;
       return (
-        <div className="space-y-2.5">
-          <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-3 text-xs font-mono-num space-y-2">
-            <div className="flex justify-between">
-              <span className="text-stone-400">معدل الجريان عبر العداد</span>
-              <span className="font-bold text-emerald-300">{sim.testPdRateM3h.toFixed(1)} m³/h</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-stone-400">القراءة التراكمية</span>
-              <span className="font-bold text-amber-300">{Math.round(sim.testPdTotalM3)} m³</span>
-            </div>
-            <div className="flex justify-between border-t border-stone-800 pt-2">
-              <span className="text-stone-400">حالة القياس</span>
-              <span className={`font-bold ${meterFlowing ? 'text-emerald-300' : 'text-amber-300'}`}>
-                {sim.testPdBypassOpen && (!sim.testPdUpOpen || !sim.testPdDownOpen)
-                  ? 'معزول (الجريان عبر Bypass)'
-                  : meterFlowing
-                    ? 'يقيس الجريان'
-                    : 'متوقف'}
-              </span>
-            </div>
-          </div>
+        <div className="space-y-2.5 text-xs">
+          <button
+            type="button"
+            onClick={() => onUpdateSim((p) => ({ ...p, testPdTotalM3: 0 }))}
+            className="flex w-full min-h-[42px] items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-2 font-bold text-stone-950 hover:bg-amber-400 cursor-pointer transition-colors"
+          >
+            <RotateCcw className="h-4 w-4" />
+            <span>تصفير العداد</span>
+          </button>
+          <p className="text-[11px] text-stone-400 text-center">
+            باقي قراءات الجريان والتفاصيل موجودة في تبويب «التفاصيل».
+          </p>
         </div>
       );
     }
@@ -635,14 +653,69 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
               'معزولة',
             )}
 
-          {renderToggleRow(
-            'صماما العزل قبل وبعد مبين المستوى (Gauge Glass)',
-            'يفتحان لقراءة المستوى ويغلقان لتنظيف الزجاجة',
-            s.gaugeGlassOpen,
-            () => updateSep({ gaugeGlassOpen: !s.gaugeGlassOpen }),
-            'مفتوحان',
-            'معزول',
-          )}
+          <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 space-y-2 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-stone-100">مبين المستوى الزجاجي (Gauge Glass)</span>
+              <span className="font-mono-num text-[11px] font-bold text-amber-300">
+                {s.gaugeGlassLevel.toFixed(1)}/60
+              </span>
+            </div>
+            {s.gaugeGlassDrainWarningActive && (
+              <div className="flex items-start gap-1.5 rounded-lg border border-red-500/80 bg-red-950/75 p-2 text-[11px] text-red-200 animate-pulse">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-red-400 mt-0.5" />
+                <span>
+                  تحذير: أغلق الصمامين العلوي والسفلي أولاً قبل فتح الـ Drain وإلا سيتسرب النفط وتفرغ العازلة!
+                </span>
+              </div>
+            )}
+            <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateSim((p) =>
+                    setSeparatorGaugeGlassValve(p, sepKey, 'top', !s.gaugeGlassTopValveOpen),
+                  )
+                }
+                className={`rounded-lg border py-1.5 font-bold cursor-pointer ${
+                  s.gaugeGlassTopValveOpen
+                    ? 'border-emerald-700 bg-emerald-950/70 text-emerald-200'
+                    : 'border-red-700 bg-red-950/70 text-red-200'
+                }`}
+              >
+                علوي: {s.gaugeGlassTopValveOpen ? 'مفتوح' : 'مغلق'}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateSim((p) =>
+                    setSeparatorGaugeGlassValve(p, sepKey, 'bottom', !s.gaugeGlassBottomValveOpen),
+                  )
+                }
+                className={`rounded-lg border py-1.5 font-bold cursor-pointer ${
+                  s.gaugeGlassBottomValveOpen
+                    ? 'border-emerald-700 bg-emerald-950/70 text-emerald-200'
+                    : 'border-red-700 bg-red-950/70 text-red-200'
+                }`}
+              >
+                سفلي: {s.gaugeGlassBottomValveOpen ? 'مفتوح' : 'مغلق'}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateSim((p) =>
+                    setSeparatorGaugeGlassValve(p, sepKey, 'drain', !s.gaugeGlassDrainOpen),
+                  )
+                }
+                className={`rounded-lg border py-1.5 font-bold cursor-pointer ${
+                  s.gaugeGlassDrainOpen
+                    ? 'border-amber-500 bg-amber-950/80 text-amber-200'
+                    : 'border-stone-700 bg-stone-800 text-stone-300'
+                }`}
+              >
+                Drain: {s.gaugeGlassDrainOpen ? 'مفتوح' : 'مغلق'}
+              </button>
+            </div>
+          </div>
 
           {renderToggleRow(
             'صماما عزل الطوافة (Float Isolation Valves)',
@@ -881,29 +954,85 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
     }
 
     if (id === 'export_metering_pd') {
-      const exportOpen = (sim.manualValves.export_line_valve ?? 1) > 0.04;
       return (
-        <div className="space-y-2.5">
-          <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-3 text-xs font-mono-num space-y-1.5">
-            <div className="flex justify-between">
-              <span className="text-stone-400">معدل التصدير الفعلي</span>
-              <span className="font-bold text-emerald-300">{sim.exportRateM3h.toFixed(1)} m³/h</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-stone-400">صمام خط التصدير</span>
-              <span className={`font-bold ${exportOpen ? 'text-emerald-300' : 'text-red-300'}`}>
-                {exportOpen ? 'مفتوح' : 'مغلق'}
-              </span>
-            </div>
-          </div>
+        <div className="space-y-2.5 text-xs">
+          <button
+            type="button"
+            onClick={() => onUpdateSim((p) => ({ ...p, exportTotalM3: 0 }))}
+            className="flex w-full min-h-[42px] items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-2 font-bold text-stone-950 hover:bg-amber-400 cursor-pointer transition-colors"
+          >
+            <RotateCcw className="h-4 w-4" />
+            <span>تصفير العداد</span>
+          </button>
+          <p className="text-[11px] text-stone-400 text-center">
+            باقي قراءات التصدير والتفاصيل موجودة في تبويب «التفاصيل».
+          </p>
         </div>
       );
     }
 
     if (id === 'roher_pump') {
+      const ruhr = sim.switchgear.ruhr;
+      const suctionOpen = (sim.manualValves.roher_suction_valve ?? 1) > 0.1;
+      const gasValSwitched = (sim.manualValves.ruhr_gas_air_valve ?? 0) >= 0.5;
       return (
-        <div className="rounded-xl border border-amber-800/70 bg-amber-950/40 p-3 text-xs text-amber-200 leading-relaxed">
-          مضخة روهر الكهربائية (Roher) موضوعة خارج الخدمة ومعزولة ميكانيكياً وكهربائياً (LOTO).
+        <div className="space-y-2.5 text-xs">
+          <div className="grid grid-cols-2 gap-2 rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 font-mono-num">
+            <div>
+              <div className="text-[10px] text-stone-400">الحالة</div>
+              <div className={`font-bold ${ruhr.motorRunning ? 'text-emerald-300' : 'text-stone-300'}`}>
+                {ruhr.motorRunning ? 'تعمل (380V)' : 'متوقفة'}
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] text-stone-400">التيار</div>
+              <div className="font-bold text-amber-300">
+                {ruhr.motorRunning ? `${ruhr.currentA[0].toFixed(1)} A` : '0.0 A'}
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] text-stone-400">ضغط الطرد</div>
+              <div className="font-bold text-sky-300">{ruhr.dischargePressureBar.toFixed(1)} bar</div>
+            </div>
+            <div>
+              <div className="text-[10px] text-stone-400">صمام الغازيات</div>
+              <div className={`font-bold ${gasValSwitched ? 'text-cyan-300' : 'text-amber-300'}`}>
+                {gasValSwitched ? 'نحو الروهر' : 'مسار الغازيات'}
+              </div>
+            </div>
+          </div>
+
+          {renderToggleRow(
+            'صمام سحب مضخة الروهر',
+            'تغذية السحب للمضخة من مجمع السحب في العازلة الثالثة',
+            suctionOpen,
+            () =>
+              onUpdateSim((p) =>
+                setManualValveOpening(p, 'roher_suction_valve', suctionOpen ? 0 : 1),
+              ),
+            'مفتوح',
+            'مغلق',
+          )}
+
+          {onOpenRuhrModal && (
+            <button
+              type="button"
+              onClick={() => onOpenRuhrModal('steps')}
+              className="flex w-full min-h-[44px] items-center justify-center gap-2 rounded-xl border border-cyan-500/80 bg-cyan-950/90 px-3 py-2 text-xs font-bold text-cyan-100 hover:bg-cyan-900 cursor-pointer"
+            >
+              <span>معلومات وخطوات تشغيل ودائرة مضخة الروهر</span>
+            </button>
+          )}
+
+          {onOpenControlWindow && (
+            <button
+              type="button"
+              onClick={onOpenControlWindow}
+              className="flex w-full min-h-[44px] items-center justify-center gap-2 rounded-xl border border-amber-500/75 bg-amber-500 px-3 py-2 text-xs font-extrabold text-stone-950 hover:bg-amber-400 cursor-pointer"
+            >
+              <span>فتح نافذة التحكم ببنل الروهر والسويج گير</span>
+            </button>
+          )}
         </div>
       );
     }
@@ -951,10 +1080,37 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
       const hasGen = sim.generatorsRunning.a || sim.generatorsRunning.b;
       return (
         <div className="space-y-2.5">
+          {onEnterElectricalRoom && (
+            <button
+              type="button"
+              onClick={onEnterElectricalRoom}
+              className="flex w-full min-h-[44px] items-center justify-center gap-2 rounded-xl bg-amber-500 px-3 py-2 text-xs font-bold text-stone-950 hover:bg-amber-400 cursor-pointer transition-colors shadow"
+            >
+              <span>دخول البناية (السويج گير + بنل الروهر)</span>
+            </button>
+          )}
+          {onOpenControlWindow && (
+            <button
+              type="button"
+              onClick={onOpenControlWindow}
+              className="flex w-full min-h-[44px] items-center justify-center gap-2 rounded-xl border border-sky-500/70 bg-sky-950/90 px-3 py-2 text-xs font-bold text-sky-100 hover:bg-sky-900 cursor-pointer transition-colors"
+            >
+              <span>التحكم من النافذة (اللوحات مباشرة)</span>
+            </button>
+          )}
+          {onOpenRuhrModal && (
+            <button
+              type="button"
+              onClick={() => onOpenRuhrModal('info')}
+              className="flex w-full min-h-[44px] items-center justify-center gap-2 rounded-xl border border-cyan-500/70 bg-cyan-950/85 px-3 py-2 text-xs font-bold text-cyan-100 hover:bg-cyan-900 cursor-pointer transition-colors"
+            >
+              <span>دليل ودائرة مضخة الروهر</span>
+            </button>
+          )}
           <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 text-xs flex justify-between">
             <span className="text-stone-400">حالة التغذية الكهربائية</span>
-            <span className={`font-bold ${sim.powerOk && hasGen ? 'text-emerald-300' : 'text-red-300'}`}>
-              {sim.powerOk && hasGen ? 'الكهرباء متوفرة في المحطة' : 'الكهرباء منقطعة'}
+            <span className={`font-bold ${sim.powerOk || hasGen ? 'text-emerald-300' : 'text-red-300'}`}>
+              {sim.powerOk || hasGen ? 'الكهرباء متوفرة في المحطة' : 'الكهرباء منقطعة'}
             </span>
           </div>
           {renderToggleRow(
@@ -1085,6 +1241,183 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
           <div className="rounded-xl border border-sky-800/60 bg-sky-950/30 p-2.5 text-[11px] text-sky-200 leading-relaxed">
             يمكنك فتح أو غلق صمام التصريف السفلي (Drain) وصمام تغذية هواء الأجهزة مباشرةً بالنقر عليهما بجانب الخزان في المشهد ثلاثي الأبعاد.
           </div>
+        </div>
+      );
+    }
+
+    if (id === 'power_station') {
+      const sg = sim.switchgear;
+      const busUp =
+        sg.sourceSelector === 'utility'
+          ? sim.powerOk && sg.utilityBreakerClosed && !sg.faults.utilityLoss
+          : sim.generatorsRunning.a || sim.generatorsRunning.b;
+      const psLive = busUp && sim.powerStationBreakerClosed;
+      return (
+        <div className="space-y-2.5 text-xs">
+          <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 flex justify-between">
+            <span className="text-stone-400">تغذية مضخات الخزانات</span>
+            <span className={`font-bold ${psLive ? 'text-emerald-300' : 'text-red-300'}`}>
+              {psLive ? '380V موصولة' : busUp ? 'القاطع مفصول' : 'انقطاع من بناية الكهرباء'}
+            </span>
+          </div>
+          {renderToggleRow(
+            'قاطع تغذية مضخات الخزانات (Power Station)',
+            'توصيل أو فصل التغذية الكهربائية عن P-101A/B وP-102A/B وصمامات MOV',
+            sim.powerStationBreakerClosed,
+            () => onUpdateSim((p) => setPowerStationBreaker(p, !p.powerStationBreakerClosed)),
+            'مغلق (ON)',
+            'مفتوح (OFF)',
+          )}
+        </div>
+      );
+    }
+
+    if (id === 'inst_building') {
+      return (
+        <div className="space-y-2.5 text-xs">
+          {onEnterPlcRoom && (
+            <button
+              type="button"
+              onClick={onEnterPlcRoom}
+              className="flex w-full min-h-[42px] items-center justify-center gap-2 rounded-xl bg-amber-500 px-3 py-2 font-bold text-stone-950 hover:bg-amber-400 cursor-pointer"
+            >
+              <span>دخول غرفة PLC (الطابق الثاني)</span>
+            </button>
+          )}
+          {onOpenPlcWindow && (
+            <button
+              type="button"
+              onClick={onOpenPlcWindow}
+              className="flex w-full min-h-[42px] items-center justify-center gap-2 rounded-xl border border-sky-500/75 bg-sky-950/90 px-3 py-2 font-bold text-sky-100 hover:bg-sky-900 cursor-pointer"
+            >
+              <span>فتح شاشة MISSAN OIL COMPANY PLC مباشرة</span>
+            </button>
+          )}
+        </div>
+      );
+    }
+
+    if (id === 'flow_tank_a' || id === 'flow_tank_b') {
+      const isA = id === 'flow_tank_a';
+      const lvl = isA ? sim.flowTankALevel : sim.flowTankBLevel;
+      return (
+        <div className="space-y-2.5 text-xs">
+          <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 flex justify-between font-mono-num">
+            <span className="text-stone-400 font-sans">المستوى الحي للخزان</span>
+            <span className="font-bold text-emerald-300">{lvl.toFixed(1)}%</span>
+          </div>
+          {onOpenPlcWindow && (
+            <button
+              type="button"
+              onClick={onOpenPlcWindow}
+              className="flex w-full min-h-[40px] items-center justify-center gap-2 rounded-xl border border-sky-500/75 bg-sky-950/90 px-3 py-2 font-bold text-sky-100 hover:bg-sky-900 cursor-pointer"
+            >
+              <span>فتح شاشة PLC لمضخات الخزانات</span>
+            </button>
+          )}
+        </div>
+      );
+    }
+
+    if (id === 'water_seal_drum') {
+      return (
+        <div className="space-y-2.5 text-xs">
+          <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 flex justify-between font-mono-num">
+            <span className="text-stone-400 font-sans">منسوب حاجز الماء المانع لرجوع الشعلة</span>
+            <span className="font-bold text-sky-300">{Math.round(sim.waterSealLevelPct)}%</span>
+          </div>
+        </div>
+      );
+    }
+
+    if (id === 'p101a' || id === 'p101b' || id === 'p102a' || id === 'p102b') {
+      const pState = sim.plc.pumps[id];
+      return (
+        <div className="space-y-2.5 text-xs">
+          {plcNotice && (
+            <div className="rounded-xl border border-amber-500/70 bg-amber-950/75 p-2 text-[11px] font-bold text-amber-200">
+              {plcNotice}
+            </div>
+          )}
+          <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 font-mono-num space-y-1">
+            <div className="flex justify-between">
+              <span className="text-stone-400 font-sans">الحالة</span>
+              <span className={`font-bold font-sans ${pState.running ? 'text-emerald-300' : 'text-red-300'}`}>
+                {pState.running ? 'تعمل' : 'متوقفة'}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-stone-400 font-sans">التيار</span>
+              <span className="font-bold text-amber-300">{pState.currentA.toFixed(1)} A</span>
+            </div>
+          </div>
+          {renderToggleRow(
+            `تشغيل / إيقاف ${info.tagCode}`,
+            'يخضع لشروط الإنترلوك وتغذية Power Station ووضع شاشة PLC',
+            pState.running,
+            () =>
+              onUpdateSim((p) => {
+                const res = operatePlcControl(p, {
+                  type: 'set_pump',
+                  id,
+                  run: !p.plc.pumps[id].running,
+                });
+                setPlcNotice(res.blockedReason ?? null);
+                return res.next;
+              }),
+            'تشغيل',
+            'إيقاف',
+          )}
+          {onOpenPlcWindow && (
+            <button
+              type="button"
+              onClick={onOpenPlcWindow}
+              className="flex w-full min-h-[40px] items-center justify-center gap-2 rounded-xl border border-sky-500/75 bg-sky-950/90 px-3 py-2 font-bold text-sky-100 hover:bg-sky-900 cursor-pointer"
+            >
+              <span>فتح شاشة PLC الكاملة</span>
+            </button>
+          )}
+        </div>
+      );
+    }
+
+    if (/^mov_00[1-9]$/.test(id)) {
+      const movId = id as keyof SimulationState['plc']['movs'];
+      const mv = sim.plc.movs[movId];
+      const isOpen = mv.position === 'open';
+      return (
+        <div className="space-y-2.5 text-xs">
+          {plcNotice && (
+            <div className="rounded-xl border border-amber-500/70 bg-amber-950/75 p-2 text-[11px] font-bold text-amber-200">
+              {plcNotice}
+            </div>
+          )}
+          {renderToggleRow(
+            `صمام ${info.tagCode} الآلي`,
+            'تحكم عن بعد من غرفة PLC في بناية الدقيقة (يتطلب تغذية Power Station)',
+            isOpen,
+            () =>
+              onUpdateSim((p) => {
+                const res = operatePlcControl(p, {
+                  type: 'set_mov',
+                  id: movId,
+                  open: p.plc.movs[movId].position !== 'open',
+                });
+                setPlcNotice(res.blockedReason ?? null);
+                return res.next;
+              }),
+            'مفتوح (OPEN)',
+            'مغلق (CLOSED)',
+          )}
+          {onOpenPlcWindow && (
+            <button
+              type="button"
+              onClick={onOpenPlcWindow}
+              className="flex w-full min-h-[40px] items-center justify-center gap-2 rounded-xl border border-sky-500/75 bg-sky-950/90 px-3 py-2 font-bold text-sky-100 hover:bg-sky-900 cursor-pointer"
+            >
+              <span>فتح شاشة PLC الكاملة</span>
+            </button>
+          )}
         </div>
       );
     }
@@ -1267,6 +1600,10 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
                       ))}
                     </dl>
                   </div>
+                )}
+
+                {resolveControllerManualByEquipmentId(info.id) && (
+                  <ControllerAnnotatedDiagram equipmentId={info.id} />
                 )}
               </>
             )}

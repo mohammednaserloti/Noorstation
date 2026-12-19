@@ -1,12 +1,16 @@
 import * as THREE from 'three';
 import { getPipeFlowRate } from '../simulation/stationSimulation';
 import { updatePDMeterFaceReadout } from './materials';
+import { SwitchgearRoomHandles } from './switchgearBuilder';
+import { TankPumpsDynamicHandles } from './tankPumpsBuilder';
 import { FluidType, PipePathRecord, SeparatorId, SimulationState } from './types';
 
 export interface PumpPistonRef {
   id: 'a' | 'b' | 'c';
   pistonRod: THREE.Mesh;
   baseX: number;
+  baseZ?: number;
+  axis?: 'x' | 'z';
 }
 
 export interface LiveGaugeRef {
@@ -93,6 +97,12 @@ export interface DynamicStationHandles {
   texsteamBody?: THREE.Mesh;
   dieselGroup?: THREE.Group;
   genExhaustOrigins?: Partial<Record<'a' | 'b', { x: number; y: number; z: number }>>;
+  windsockArm?: THREE.Group;
+  elecExteriorShell?: THREE.Group;
+  elecRoom?: SwitchgearRoomHandles;
+  instExteriorShell?: THREE.Group;
+  tankPumpsDynamic?: TankPumpsDynamicHandles;
+  roherRotor?: THREE.Mesh;
   pipePaths: PipePathRecord[];
 }
 
@@ -132,6 +142,10 @@ export class StationFlowVisualizer {
     points: THREE.Points;
     origin: { x: number; y: number; z: number };
   }[] = [];
+  private h2sCloud: THREE.Points | null = null;
+  private h2sOrigin = { x: 31.2, y: 0.75, z: 2.6 };
+  private windAngleRad = (225 * Math.PI) / 180; // Default SW downwind
+  private windSpeedMs = 4.5;
   private lastCarrySignature = '';
 
   // Fault visual pools (Carry Over black oil slugs in gas/flare pipes & Gas Blow-by bubbles in oil pipe)
@@ -301,6 +315,27 @@ export class StationFlowVisualizer {
         this.genSmokeSystems.push({ id: genId, points, origin });
       });
     }
+
+    // Toxic H2S yellow-green gas cloud around Reciprocating Pump B during H2S leak fault
+    const h2sCount = 65;
+    const h2sPos = new Float32Array(h2sCount * 3);
+    for (let i = 0; i < h2sCount; i++) {
+      h2sPos[i * 3] = this.h2sOrigin.x + (Math.random() - 0.5) * 2.2;
+      h2sPos[i * 3 + 1] = this.h2sOrigin.y + Math.random() * 2.4;
+      h2sPos[i * 3 + 2] = this.h2sOrigin.z + (Math.random() - 0.5) * 2.2;
+    }
+    const h2sGeo = new THREE.BufferGeometry();
+    h2sGeo.setAttribute('position', new THREE.BufferAttribute(h2sPos, 3));
+    const h2sMat = new THREE.PointsMaterial({
+      color: 0xa3e635,
+      size: 0.58,
+      transparent: true,
+      opacity: 0.68,
+      depthWrite: false,
+    });
+    this.h2sCloud = new THREE.Points(h2sGeo, h2sMat);
+    this.h2sCloud.visible = false;
+    parent.add(this.h2sCloud);
   }
 
   private samplePath(
@@ -329,6 +364,13 @@ export class StationFlowVisualizer {
       }
       rem -= len;
     }
+  }
+
+  public setWind(windDirectionDeg: number, windSpeedMs: number): void {
+    // Wind direction deg is meteorological "coming from"; downwind blows +180 deg
+    const downwindDeg = (windDirectionDeg + 180) % 360;
+    this.windAngleRad = (downwindDeg * Math.PI) / 180;
+    this.windSpeedMs = Math.max(0.4, windSpeedMs);
   }
 
   public update(
@@ -466,9 +508,11 @@ export class StationFlowVisualizer {
       const st = sim.separators[sepId];
       if (!dyn || !st) return;
 
-      const ratio = Math.max(0.03, Math.min(0.98, st.level / 60));
+      const gLvl = st.gaugeGlassLevel ?? st.level;
+      const ratio = Math.max(0.015, Math.min(0.98, gLvl / 60));
       dyn.liqCol.scale.y = ratio;
       dyn.liqCol.position.y = dyn.lgBaseY + (dyn.lgH * ratio) * 0.5;
+      dyn.liqCol.visible = gLvl > 0.3;
       dyn.liqMat.color.setHex(0xff1e1e);
       dyn.liqMat.emissive.setHex(0xef4444);
       dyn.liqMat.emissiveIntensity = 0.95;
@@ -575,7 +619,16 @@ export class StationFlowVisualizer {
         this.pumpPhases[p.id] += dt * (1.8 + Math.min(1.6, effectiveGasDrive) * 11.5);
       }
       const stroke = active ? Math.sin(this.pumpPhases[p.id]) * 0.14 : 0;
-      p.pistonRod.position.x = p.baseX + stroke;
+      if (p.axis === 'z') {
+        p.pistonRod.position.z = (p.baseZ ?? p.pistonRod.position.z) + stroke;
+      } else {
+        p.pistonRod.position.x = p.baseX + stroke;
+      }
+    }
+
+    // Electric Roher Pump shaft/rotor spin when running from Switchgear/Ruhr panel
+    if (this.handles.roherRotor && sim.switchgear.ruhr.motorRunning && dt > 0) {
+      this.handles.roherRotor.rotation.x += dt * 16;
     }
 
     // Sump Pit (المُعدة) level & sump pump pulse
@@ -601,12 +654,12 @@ export class StationFlowVisualizer {
       sep_2_ti: sim.separators.sep_2.temp,
       sep_3_ti: sim.separators.sep_3.temp,
       air_tank_pi: sim.airTankBar,
-      lc_test_2503_sup: airSupplyBarPsi,
-      lc_test_2503_out: sim.separators.sep_test.levelSignalPsi,
-      lc_sep1_2502_sup: airSupplyBarPsi,
-      lc_sep1_2502_out: sim.separators.sep_1.levelSignalPsi,
-      lc_sep2_2503_sup: airSupplyBarPsi,
-      lc_sep2_2503_out: sim.separators.sep_2.levelSignalPsi,
+      lc_test_2502_sup: airSupplyBarPsi,
+      lc_test_2502_out: sim.separators.sep_test.levelSignalPsi,
+      lc_sep1_2503_sup: airSupplyBarPsi,
+      lc_sep1_2503_out: sim.separators.sep_1.levelSignalPsi,
+      lc_sep2_2502_sup: airSupplyBarPsi,
+      lc_sep2_2502_out: sim.separators.sep_2.levelSignalPsi,
       lc_sep3_12813_sup: airSupplyBarPsi,
       lc_sep3_12813_out: sim.pumpsGasSignalPsi,
       pc_test_4150k_sup: airSupplyBarPsi,
@@ -630,10 +683,12 @@ export class StationFlowVisualizer {
       const rate = pdRef.id === 'test_pd_meter' ? sim.testPdRateM3h : sim.exportRateM3h;
       const sweepRatio = ((total % 100) / 100);
       pdRef.needlePivot.rotation.z = -sweepRatio * Math.PI * 2;
+      const resetHappened = total < pdRef.lastTotal;
       if (
         !skipCanvasUpdates &&
-        elapsed - pdRef.lastUpdateElapsed >= 1.25 &&
-        (Math.abs(total - pdRef.lastTotal) >= 0.05 || Math.abs(rate - pdRef.lastRate) >= 0.1)
+        (resetHappened ||
+          (elapsed - pdRef.lastUpdateElapsed >= 1.25 &&
+            (Math.abs(total - pdRef.lastTotal) >= 0.05 || Math.abs(rate - pdRef.lastRate) >= 0.1)))
       ) {
         pdRef.lastTotal = total;
         pdRef.lastRate = rate;
@@ -685,6 +740,79 @@ export class StationFlowVisualizer {
         }
         attr.needsUpdate = true;
       }
+    }
+
+    // Tank Pumps Skid (MOV-001..009, P-101A/B, P-102A/B), Flow Tanks A/B, Power Station & PLC Monitor
+    const tp = this.handles.tankPumpsDynamic;
+    if (tp) {
+      const ratioA = Math.max(0.03, Math.min(0.98, sim.flowTankALevel / 100));
+      tp.tankALevelBar.scale.y = ratioA;
+      tp.tankALevelBar.position.y = tp.tankABaseY + (tp.tankAMaxH * ratioA) * 0.5;
+
+      const ratioB = Math.max(0.03, Math.min(0.98, sim.flowTankBLevel / 100));
+      tp.tankBLevelBar.scale.y = ratioB;
+      tp.tankBLevelBar.position.y = tp.tankBBaseY + (tp.tankBMaxH * ratioB) * 0.5;
+
+      for (const [mid, mRef] of Object.entries(tp.movRefs)) {
+        if (!mRef) continue;
+        const mState = sim.plc.movs[mid as keyof typeof sim.plc.movs];
+        if (!mState) continue;
+        mRef.stem.position.y = mRef.baseStemY + mState.opening * 0.08;
+        const isOpen = mState.position === 'open';
+        mRef.beaconMat.color.setHex(isOpen ? 0x22c55e : 0xef4444);
+        mRef.beaconMat.emissive.setHex(isOpen ? 0x22c55e : 0xef4444);
+      }
+
+      for (const [pid, pRef] of Object.entries(tp.pumpRotors)) {
+        if (!pRef) continue;
+        const pState = sim.plc.pumps[pid as keyof typeof sim.plc.pumps];
+        if (!pState) continue;
+        if (pState.running && dt > 0) {
+          pRef.rotor.rotation.x += dt * (pState.speedPct * 0.22 + 4);
+        }
+        const hex = pState.faultTrip ? 0xef4444 : pState.running ? 0x22c55e : 0x64748b;
+        pRef.beaconMat.color.setHex(hex);
+        pRef.beaconMat.emissive.setHex(hex);
+      }
+
+      const psOk = sim.powerStationBreakerClosed && sim.powerOk;
+      tp.powerStationBeaconMat.color.setHex(psOk ? 0x22c55e : 0xef4444);
+      tp.powerStationBeaconMat.emissive.setHex(psOk ? 0x22c55e : 0xef4444);
+      tp.powerStationBreakerLever.rotation.x = sim.powerStationBreakerClosed ? -0.35 : 0.45;
+    }
+
+    // Toxic H2S gas cloud drifting with live wind vector
+    const wx = Math.sin(this.windAngleRad);
+    const wz = -Math.cos(this.windAngleRad);
+    const wMag = Math.min(3.0, 0.8 + this.windSpeedMs * 0.14);
+
+    if (this.h2sCloud) {
+      const leakActive = sim.activeFault === 'h2s_pump_leak' && !sim.faultResolvedReport;
+      this.h2sCloud.visible = leakActive;
+      if (leakActive && dt > 0) {
+        const attr = this.h2sCloud.geometry.attributes.position as THREE.BufferAttribute;
+        for (let i = 0; i < attr.count; i++) {
+          let x = attr.getX(i) + wx * dt * 1.45 * wMag;
+          let y = attr.getY(i) + dt * 0.55;
+          let z = attr.getZ(i) + wz * dt * 1.45 * wMag;
+          if (y > this.h2sOrigin.y + 3.4 || Math.hypot(x - this.h2sOrigin.x, z - this.h2sOrigin.z) > 8.5) {
+            x = this.h2sOrigin.x + (Math.random() - 0.5) * 1.2;
+            y = this.h2sOrigin.y + Math.random() * 0.5;
+            z = this.h2sOrigin.z + (Math.random() - 0.5) * 1.2;
+          }
+          attr.setXYZ(i, x, y, z);
+        }
+        attr.needsUpdate = true;
+      }
+    }
+
+    // Windsock responds smoothly to real-world wind direction & speed
+    if (this.handles.windsockArm) {
+      const flutterFreq = 1.8 + Math.min(5, this.windSpeedMs * 0.35);
+      const droop = Math.max(-0.35, -0.35 + Math.min(0.32, this.windSpeedMs * 0.03));
+      this.handles.windsockArm.rotation.y =
+        -Math.atan2(wz, wx) + Math.sin(elapsed * flutterFreq) * 0.09;
+      this.handles.windsockArm.rotation.z = droop + Math.sin(elapsed * flutterFreq * 1.7) * 0.05;
     }
   }
 }

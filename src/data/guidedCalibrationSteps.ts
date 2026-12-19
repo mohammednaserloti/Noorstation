@@ -47,15 +47,15 @@ export function resolveLevelContext(
 ): { sepKey: SeparatorId; floatId: string; lcId: string } {
   const id = deviceId || modTargetId || 'sep_1';
   if (id.includes('test')) {
-    return { sepKey: 'sep_test', floatId: 'sep_test_float', lcId: 'lc_test_2503' };
+    return { sepKey: 'sep_test', floatId: 'sep_test_float', lcId: 'lc_test_2502' };
   }
   if (id.includes('sep_2') || id.includes('sep2')) {
-    return { sepKey: 'sep_2', floatId: 'sep_2_float', lcId: 'lc_sep2_2503' };
+    return { sepKey: 'sep_2', floatId: 'sep_2_float', lcId: 'lc_sep2_2502' };
   }
   if (id.includes('sep_3') || id.includes('sep3') || id.includes('12813')) {
     return { sepKey: 'sep_3', floatId: 'sep_3_float', lcId: 'lc_sep3_12813' };
   }
-  return { sepKey: 'sep_1', floatId: 'sep_1_float', lcId: 'lc_sep1_2502' };
+  return { sepKey: 'sep_1', floatId: 'sep_1_float', lcId: 'lc_sep1_2503' };
 }
 
 export function resolvePcId(deviceId: string | undefined): string {
@@ -315,15 +315,15 @@ export function buildGuidedCalibrationSteps(
   const zeroHint =
     moduleId === 'masoneilan_12813'
       ? 'حرّك Micrometer #12 (Zero) وReset حتى يقرأ الخرج 3.0 psi (السبان مقفل عند 0%).'
-      : moduleId === 'level_2503'
-        ? 'عدّل Hex Nut #4 (Zero) وReset حتى يقرأ الخرج 3.0 psi (السبان مقفل عند 0%).'
-        : 'اضبط Nozzle #8 (Zero) وReset حتى يقرأ الخرج 3.0 psi (السبان مقفل عند 0%).';
+      : moduleId === 'wet_cal_2502'
+        ? 'عدّل Hex Nut #4 وAlignment Screw #3 وRAISE LEVEL #6 (Zero) حتى يقرأ الخرج 3.0 psi (السبان مقفل عند 0%).'
+        : 'اضبط Nozzle #8 (Zero) وReset #4 حتى يقرأ الخرج 3.0 psi (السبان مقفل عند 0%).';
   const spanHint =
     moduleId === 'masoneilan_12813'
       ? 'اضبط Span عند 100% (15.0 psi — الزيرو مقفل عند 100%) ثم بدّل إلى 0% لضبط Zero وReset معاً.'
-      : moduleId === 'level_2503'
-        ? 'حرّك Level Arm #2 (Span) لـ 15.0 psi (الزيرو مقفل عند 100%) ثم بدّل إلى 0% لتعديل Zero وReset معاً.'
-        : 'اضبط Span عند 100% لـ 15.0 psi (الزيرو مقفل عند 100%) ثم بدّل إلى 0% لتعديل Zero وReset بنفس النافذة.';
+      : moduleId === 'wet_cal_2502'
+        ? 'حرّك Level Arm #2 (Span) لـ 15.0 psi (الزيرو مقفل عند 100%) ثم بدّل إلى 0% لتعديل Zero معاً.'
+        : 'اضبط Span #9 عند 100% لـ 15.0 psi (الزيرو مقفل عند 100%) ثم بدّل إلى 0% لتعديل Zero وReset بنفس النافذة.';
 
   return [
     {

@@ -21,6 +21,7 @@ import {
   buildGuidedCalibrationSteps,
   GuidedCalibrationSession,
 } from '../data/guidedCalibrationSteps';
+import { CONTROLLER_MANUALS } from '../data/controllerManuals';
 import { ControlValveId, SeparatorId, SimulationState } from '../scene/types';
 import {
   applyPositionerTuning,
@@ -71,15 +72,15 @@ function resolveLevelContext(
 ): { sepKey: SeparatorId; floatId: string; lcId: string } {
   const id = deviceId || modTargetId;
   if (id.includes('test')) {
-    return { sepKey: 'sep_test', floatId: 'sep_test_float', lcId: 'lc_test_2503' };
+    return { sepKey: 'sep_test', floatId: 'sep_test_float', lcId: 'lc_test_2502' };
   }
   if (id.includes('sep_2') || id.includes('sep2')) {
-    return { sepKey: 'sep_2', floatId: 'sep_2_float', lcId: 'lc_sep2_2503' };
+    return { sepKey: 'sep_2', floatId: 'sep_2_float', lcId: 'lc_sep2_2502' };
   }
   if (id.includes('sep_3') || id.includes('sep3') || id.includes('12813')) {
     return { sepKey: 'sep_3', floatId: 'sep_3_float', lcId: 'lc_sep3_12813' };
   }
-  return { sepKey: 'sep_1', floatId: 'sep_1_float', lcId: 'lc_sep1_2502' };
+  return { sepKey: 'sep_1', floatId: 'sep_1_float', lcId: 'lc_sep1_2503' };
 }
 
 function resolvePcId(deviceId: string | undefined): string {
@@ -328,15 +329,15 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
     const zeroHint =
       mod.id === 'masoneilan_12813'
         ? 'حرّك برغي Alignment Micrometer (#12) على Masoneilan 12813 حتى يقرأ مقياس الخرج 3.0 psi.'
-        : mod.id === 'level_2503'
-          ? 'عدّل Hex Nut (#4) وAlignment Screw (#3) على Fisher 2500/2503 حتى يقرأ الخرج 3.0 psi.'
-          : 'اضبط Nozzle (#8) على Fisher 2502 (PB=0) حتى يقرأ مقياس الخرج 3.0 psi.';
+        : mod.id === 'wet_cal_2502'
+          ? 'عدّل Hex Nut (#4) وAlignment Screw (#3) وRAISE LEVEL (#6) على Fisher 2502 حتى يقرأ الخرج 3.0 psi.'
+          : 'اضبط Nozzle (#8) على Fisher 2500/2503 (PB=0) حتى يقرأ مقياس الخرج 3.0 psi.';
     const spanHint =
       mod.id === 'masoneilan_12813'
         ? 'اضبط Control Setting Knob على 2.5 وPB على 10–25% حتى يقرأ الخرج 15.0 psi.'
-        : mod.id === 'level_2503'
+        : mod.id === 'wet_cal_2502'
           ? 'حرّك ذراع Level Set Arm (#2) حتى يقرأ الخرج 15.0 psi ثم شد البراغي.'
-          : 'اضبط Span على Fisher 2502 حتى يقرأ مقياس الخرج 15.0 psi ثم أرجع PB=200% وReset=0.05.';
+          : 'اضبط Span (#9) على Fisher 2500/2503 حتى يقرأ مقياس الخرج 15.0 psi ثم أرجع PB=200% وReset=0.05.';
 
     return [
       {
@@ -607,56 +608,62 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
   const activeSep = sim?.separators[levelCtx.sepKey];
   const isLevelMod =
     mod.id === 'wet_cal_2502' || mod.id === 'level_2503' || mod.id === 'masoneilan_12813';
+  const isControllerModule = mod.id !== 'positioner_3582';
+  const manualDoc = CONTROLLER_MANUALS[mod.id];
 
   return (
     <div className="space-y-3 text-xs">
-      {contextNoteAr && (
+      {!isControllerModule && contextNoteAr && (
         <div className="rounded-xl border border-sky-800/70 bg-sky-950/50 p-2.5 text-sky-200 leading-relaxed">
           {contextNoteAr}
         </div>
       )}
 
-      {/* Disclaimer */}
-      <div className="flex items-start gap-2 rounded-xl border border-amber-800/60 bg-amber-950/40 p-2.5 text-[11px] text-amber-200">
-        <BookOpen className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
-        <span>{CALIBRATION_DISCLAIMER_AR}</span>
-      </div>
+      {/* Disclaimer (only for non-controller calibration panels) */}
+      {!isControllerModule && (
+        <div className="flex items-start gap-2 rounded-xl border border-amber-800/60 bg-amber-950/40 p-2.5 text-[11px] text-amber-200">
+          <BookOpen className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
+          <span>{CALIBRATION_DISCLAIMER_AR}</span>
+        </div>
+      )}
 
-      {/* Sub-mode switcher */}
-      <div className="flex items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => setSubTab('calibrate')}
-          className={`flex-1 rounded-lg py-2 text-xs font-bold cursor-pointer ${
-            subTab === 'calibrate'
-              ? 'bg-amber-500 text-stone-950'
-              : 'bg-stone-800 text-stone-300 hover:bg-stone-700'
-          }`}
-        >
-          خطوات المعايرة والأجهزة
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setSubTab('faults');
-            setLiveGuidedActive(false);
-            setInputPct(50);
-            setZeroShift(0);
-            setSpanScale(1);
-            setSupplyPsi(20);
-          }}
-          className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold cursor-pointer ${
-            subTab === 'faults'
-              ? 'bg-amber-500 text-stone-950'
-              : 'bg-stone-800 text-stone-300 hover:bg-stone-700'
-          }`}
-        >
-          <Wrench className="h-3.5 w-3.5" />
-          <span>تشخيص الأعطال</span>
-        </button>
-      </div>
+      {/* Sub-mode switcher (Positioner 3582 only) */}
+      {!isControllerModule && (
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSubTab('calibrate')}
+            className={`flex-1 rounded-lg py-2 text-xs font-bold cursor-pointer ${
+              subTab === 'calibrate'
+                ? 'bg-amber-500 text-stone-950'
+                : 'bg-stone-800 text-stone-300 hover:bg-stone-700'
+            }`}
+          >
+            خطوات المعايرة والأجهزة
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSubTab('faults');
+              setLiveGuidedActive(false);
+              setInputPct(50);
+              setZeroShift(0);
+              setSpanScale(1);
+              setSupplyPsi(20);
+            }}
+            className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold cursor-pointer ${
+              subTab === 'faults'
+                ? 'bg-amber-500 text-stone-950'
+                : 'bg-stone-800 text-stone-300 hover:bg-stone-700'
+            }`}
+          >
+            <Wrench className="h-3.5 w-3.5" />
+            <span>تشخيص الأعطال</span>
+          </button>
+        </div>
+      )}
 
-      {subTab === 'calibrate' ? (
+      {isControllerModule || subTab === 'calibrate' ? (
         <>
           {singleModuleOnly ? (
             deviceHeaderAr && (
@@ -682,9 +689,9 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
                   >
                     <div className="font-bold text-[11px] truncate">
                       {m.id === 'wet_cal_2502'
-                        ? 'Fisher 2502 (S1)'
+                        ? 'Fisher 2502 (Test/S2)'
                         : m.id === 'level_2503'
-                          ? 'Fisher 2500/2503 (Test/S2)'
+                          ? 'Fisher 2500/2503 (S1)'
                           : m.id === 'masoneilan_12813'
                             ? 'Masoneilan 12813 (S3)'
                             : m.id === 'pressure_4150k'
@@ -926,8 +933,45 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
             </div>
           )}
 
-          {/* Step pills */}
-          <div className="rounded-xl border border-stone-800 bg-stone-950/60 p-2.5">
+          {isControllerModule ? (
+            <div className="space-y-2.5 rounded-xl border border-amber-600/50 bg-stone-950/75 p-3 text-xs">
+              <div className="flex items-center justify-between gap-2 border-b border-stone-800 pb-2">
+                <div className="font-bold text-amber-300">{manualDoc.readOnlyTitleAr}</div>
+                <span className="shrink-0 rounded-md border border-sky-700/70 bg-sky-950/70 px-2 py-0.5 text-[10px] font-bold text-sky-200">
+                  للقراءة فقط
+                </span>
+              </div>
+              <p className="text-[11px] text-stone-300 leading-relaxed">{manualDoc.summaryAr}</p>
+              <div className="space-y-2">
+                {manualDoc.readOnlySections.map((sec, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-xl border border-stone-800 bg-stone-900/80 p-2.5 space-y-1.5"
+                  >
+                    <div className="font-bold text-emerald-300 text-[11px]">{sec.headingAr}</div>
+                    <ul className="list-disc list-inside space-y-1 text-[11px] text-stone-200 leading-relaxed">
+                      {sec.bullets.map((b, bIdx) => (
+                        <li key={bIdx}>{b}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+              {manualDoc.operatingNotesAr.length > 0 && (
+                <div className="rounded-xl border border-amber-800/60 bg-amber-950/30 p-2.5 space-y-1">
+                  <div className="font-bold text-amber-300 text-[11px]">ملاحظات مهمة للمشغل</div>
+                  <ul className="list-disc list-inside space-y-1 text-[11px] text-amber-100/90 leading-relaxed">
+                    {manualDoc.operatingNotesAr.map((n, nIdx) => (
+                      <li key={nIdx}>{n}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              {/* Step pills */}
+              <div className="rounded-xl border border-stone-800 bg-stone-950/60 p-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="font-bold text-stone-100">{mod.titleAr}</span>
               <div className="flex items-center gap-1 shrink-0">
@@ -1102,7 +1146,7 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
                   <span className="text-stone-400 truncate">
                     {mod.id === 'pressure_4150k'
                       ? 'Span (#5)'
-                      : mod.id === 'level_2503'
+                      : mod.id === 'wet_cal_2502'
                         ? 'Span (#2)'
                         : 'المدى (Span)'}
                   </span>
@@ -1273,6 +1317,8 @@ export const CalibrationPanel: React.FC<CalibrationPanelProps> = ({
               فحص وتثبيت الخطوة
             </button>
           </div>
+            </>
+          )}
         </>
       ) : (
         <div className="space-y-2.5">

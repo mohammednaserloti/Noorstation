@@ -6,6 +6,7 @@ import {
   Flame,
   Gauge,
   PowerOff,
+  ShieldAlert,
   Square,
   Wind,
   X,
@@ -22,6 +23,7 @@ interface FaultSimulationModalProps {
   onStopSimulation: () => void;
   onFocusFault: (scenario: Exclude<ActiveFaultScenario, 'none'>) => void;
   onFocusCarryOverSep?: (sepId: SeparatorId) => void;
+  onFocusMusterPoint?: () => void;
 }
 
 const SEP_NAMES_AR: Record<SeparatorId, string> = {
@@ -99,6 +101,16 @@ const FAULT_SCENARIOS: {
       'للمعالجة: افتح غرفة الكهرباء والمولدات أو ضاغط الديزل الاحتياطي وأعد تشغيل المولد/الكهرباء أو ضاغط الديزل.',
     icon: <Zap className="h-5 w-5 text-yellow-400" />,
   },
+  {
+    id: 'h2s_pump_leak',
+    titleAr: 'تسرب غاز H₂S السام عند المضخات (H₂S Gas Leak)',
+    titleEn: 'Toxic H2S Leak at Pump B',
+    effectAr:
+      'تسرّب غاز كبريتيد الهيدروجين السام (H₂S) من حشوة المضخة الترددية B مع انتشار سحابة صفراء مخضرّة في منطقة المضخات.',
+    hintAr:
+      'للطوارئ: اهرب فوراً بإتجاه الهواء نحو نقطة التجمع (أسفل خلف المولدات ≥ 200م). ولإيقاف التسرب: أغلق صمام السحب اليدوي للمضخة B (0%) وصمام عزل غاز المضخات (BV1/BV2).',
+    icon: <ShieldAlert className="h-5 w-5 text-lime-400" />,
+  },
 ];
 
 export const FaultSimulationModal: React.FC<FaultSimulationModalProps> = ({
@@ -110,6 +122,7 @@ export const FaultSimulationModal: React.FC<FaultSimulationModalProps> = ({
   onStopSimulation,
   onFocusFault,
   onFocusCarryOverSep,
+  onFocusMusterPoint,
 }) => {
   // 1. Resolution Report Dialog when user successfully fixed the fault from 3D elements
   if (sim.faultResolvedReport) {
@@ -170,6 +183,16 @@ export const FaultSimulationModal: React.FC<FaultSimulationModalProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {activeMeta.id === 'h2s_pump_leak' && onFocusMusterPoint && (
+              <button
+                type="button"
+                onClick={onFocusMusterPoint}
+                className="rounded-lg border border-emerald-500/80 bg-emerald-950/85 px-2 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-900 cursor-pointer"
+                title="التوجه لنقطة التجمع الآمنة (+200 م خلف المولدات)"
+              >
+                نقطة التجمع
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onFocusFault(activeMeta.id)}
@@ -366,6 +389,55 @@ export const FaultSimulationModal: React.FC<FaultSimulationModalProps> = ({
           {sim.pumpsTrippedByLowLevel
             ? 'انخفض مستوى S3 مع إغلاق صمامات العازلات اللاحقة تدريجياً فتوقفت المضخات وانطفأت الشعلة تلقائياً. أغلق صمام الباي باص المفتوح لاستعادة التوازن أو اضغط إعادة ضبط.'
             : 'فرغت العازلة نتيجة فتح صمام الـ Bypass؛ العازلات التالية تغلق صماماتها تدريجياً للحفاظ على مستواها.'}
+        </p>
+      </div>
+    );
+  }
+
+  // 2D. Un-isolated Gauge Glass Drain Warning Alert
+  const liveGaugeWarnSep = (['sep_test', 'sep_1', 'sep_2', 'sep_3'] as SeparatorId[]).find(
+    (sid) => sim.separators[sid].gaugeGlassDrainWarningActive,
+  );
+  if (
+    sim.activeFault === 'none' &&
+    !liveCarrySep &&
+    !liveEmptySep &&
+    !sim.pumpsTrippedByLowLevel &&
+    liveGaugeWarnSep &&
+    !isOpen
+  ) {
+    return (
+      <div
+        className={`pointer-events-auto absolute z-20 rounded-2xl border border-red-500/90 bg-red-950/95 shadow-2xl transition-all ${
+          inspectorOpen
+            ? 'top-[58px] inset-x-2.5 px-2.5 py-1.5 md:top-[68px] md:left-4 md:right-auto md:w-[325px] lg:w-[370px] md:p-3'
+            : 'top-16 md:top-[68px] left-1/2 -translate-x-1/2 md:translate-x-0 md:left-4 w-[calc(100%-1.25rem)] max-w-xl md:w-[370px] p-3'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0 text-xs sm:text-sm font-bold text-red-200 animate-pulse">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-red-400" />
+            <span className="truncate">
+              تحذير: Drain مبين {SEP_NAMES_AR[liveGaugeWarnSep]} مفتوح قبل العزل!
+            </span>
+          </div>
+
+          {onFocusCarryOverSep && (
+            <button
+              type="button"
+              onClick={() => onFocusCarryOverSep(liveGaugeWarnSep)}
+              className="shrink-0 rounded-lg border border-red-400/60 bg-stone-900 px-2 py-1 text-[11px] font-bold text-amber-300 hover:bg-stone-800 cursor-pointer"
+            >
+              الكاميرا للعازلة
+            </button>
+          )}
+        </div>
+        <p
+          className={`mt-1.5 text-[11px] sm:text-xs text-red-100 leading-relaxed ${
+            inspectorOpen ? 'hidden md:block' : ''
+          }`}
+        >
+          أغلق الصمامين العلوي والسفلي لمبين المستوى أولاً وإلا سيتسرب النفط وتفرغ العازلة (لا يتأثر مسيطر الطوافة بعزل المبين).
         </p>
       </div>
     );

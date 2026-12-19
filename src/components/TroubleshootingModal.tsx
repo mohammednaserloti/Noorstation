@@ -1,18 +1,28 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { BookOpen, ChevronDown, MapPin, Wrench, X } from 'lucide-react';
 import { TROUBLESHOOTING_ITEMS, TroubleshootingItem } from '../data/troubleshootingData';
 import { CameraPresetId } from '../scene/types';
 
 interface TroubleshootingModalProps {
+  initialExpandedId?: string | null;
   onClose: () => void;
   onShowLocation: (preset: CameraPresetId, equipmentId: string) => void;
 }
 
 export const TroubleshootingModal: React.FC<TroubleshootingModalProps> = ({
+  initialExpandedId,
   onClose,
   onShowLocation,
 }) => {
-  const [expandedId, setExpandedId] = useState<string>(TROUBLESHOOTING_ITEMS[0].id);
+  const [expandedId, setExpandedId] = useState<string>(
+    initialExpandedId || TROUBLESHOOTING_ITEMS[0].id,
+  );
+
+  useEffect(() => {
+    if (initialExpandedId) {
+      setExpandedId(initialExpandedId);
+    }
+  }, [initialExpandedId]);
 
   const handleSelectShowMe = (item: TroubleshootingItem) => {
     onShowLocation(item.cameraPreset, item.targetEquipmentId);

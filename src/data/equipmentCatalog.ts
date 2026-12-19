@@ -1,4 +1,5 @@
 import { EquipmentInfo, SeparatorId, SimulationState } from '../scene/types';
+import { evaluateRuhrPanel, isRuhrBaySupplied } from './ruhrPanelModel';
 
 export interface LiveEquipmentContext {
   flareLit: boolean;
@@ -18,11 +19,11 @@ const STATIC_CATALOG: Record<string, EquipmentInfo> = {
     functionAr:
       'عازلة أفقية ثلاثية الطور تُستخدم لقياس إنتاج بئر محدد من المني فولد بدقة عبر عداد PD Meter (PMS) قبل دمج التدفق إلى العازلة الأولى S1.',
     howItWorksAr:
-      'يدخل الخليط من أعلى العازلة ليصطدم بعاكس الدخول، فيصعد الغاز للأعلى عبر مستخلص الرذاذ ليتوزع بين السكربر والفلير العالي (High Flare)، ويستقر الماء في القاع للتصريف اليدوي نحو المُعدة، بينما يخرج النفط من الأسفل نحو عداد PMS ثم صمام السيطرة Fisher 2503.',
+      'يدخل الخليط من أعلى العازلة ليصطدم بعاكس الدخول، فيصعد الغاز للأعلى عبر مستخلص الرذاذ ليتوزع بين السكربر والفلير العالي (High Flare)، ويستقر الماء في القاع للتصريف اليدوي نحو المُعدة، بينما يخرج النفط من الأسفل نحو عداد PMS ثم صمام السيطرة Fisher 2502.',
     specs: [
       { label: 'ضغط التشغيل', value: '10 kg/cm²' },
       { label: 'المستوى الاعتيادي', value: '35 / 60 (Gauge Glass)' },
-      { label: 'مسيطر المستوى', value: 'Fisher 2503 (ATO)' },
+      { label: 'مسيطر المستوى', value: 'Fisher 2502 (ATO)' },
       { label: 'صمام الأمان PSV', value: '12 kg/cm²' },
     ],
   },
@@ -38,11 +39,11 @@ const STATIC_CATALOG: Record<string, EquipmentInfo> = {
     functionAr:
       'المرحلة الأولى الأساسية لعزل النفط الخام القادم من المني فولد (أو من عازلة الاختبار Test) عن الغاز المصاحب والماء الحر عند ضغط عالٍ.',
     howItWorksAr:
-      'يدخل النفط من المني فولد مباشرةً إلى أعلى العازلة بدون صمام سيطرة على الدخول. ينفصل الغاز من أعلى العازلة عبر صمام Fisher 4150K ليتوزع بين السكربر والفلير العالي، ويخرج النفط من الأسفل عبر صمام Fisher 2502 متجهاً إلى مدخل S2 العلوي.',
+      'يدخل النفط من المني فولد مباشرةً إلى أعلى العازلة بدون صمام سيطرة على الدخول. ينفصل الغاز من أعلى العازلة عبر صمام Fisher 4150K ليتوزع بين السكربر والفلير العالي، ويخرج النفط من الأسفل عبر صمام Fisher 2503 متجهاً إلى مدخل S2 العلوي.',
     specs: [
       { label: 'ضغط التشغيل', value: '10 kg/cm²' },
       { label: 'المستوى الاعتيادي', value: '35 / 60 (Gauge Glass)' },
-      { label: 'مسيطر المستوى', value: 'Fisher 2502 (ATO)' },
+      { label: 'مسيطر المستوى', value: 'Fisher 2500 / 2503 (ATO)' },
       { label: 'صمام الأمان PSV', value: '12 kg/cm²' },
     ],
   },
@@ -58,11 +59,11 @@ const STATIC_CATALOG: Record<string, EquipmentInfo> = {
     functionAr:
       'المرحلة الثانية للعزل عند ضغط متوسط (5 kg/cm²) لتحرير الغازات الخفيفة الإضافية من النفط القادم من S1 ورفع كفاءة الاستقرار.',
     howItWorksAr:
-      'عند دخول النفط من أعلى العازلة S2 ينخفض الضغط إلى 5 kg/cm² فيتحرر الغاز المتبقي للأعلى ليتوزع بين السكربر والفلير العالي، ثم يُدفع النفط من الأسفل عبر صمام Fisher 2503 ليصعد إلى المدخل العلوي للعازلة S3.',
+      'عند دخول النفط من أعلى العازلة S2 ينخفض الضغط إلى 5 kg/cm² فيتحرر الغاز المتبقي للأعلى ليتوزع بين السكربر والفلير العالي، ثم يُدفع النفط من الأسفل عبر صمام Fisher 2502 ليصعد إلى المدخل العلوي للعازلة S3.',
     specs: [
       { label: 'ضغط التشغيل', value: '5 kg/cm²' },
       { label: 'المستوى الاعتيادي', value: '35 / 60 (Gauge Glass)' },
-      { label: 'مسيطر المستوى', value: 'Fisher 2503 (ATO)' },
+      { label: 'مسيطر المستوى', value: 'Fisher 2502 (ATO)' },
       { label: 'صمام الأمان PSV', value: '7 kg/cm²' },
     ],
   },
@@ -219,20 +220,21 @@ const STATIC_CATALOG: Record<string, EquipmentInfo> = {
   },
   roher_pump: {
     id: 'roher_pump',
-    nameAr: 'مضخة روهر (Roher Pump)',
-    nameEn: 'Electric Roher Pump',
-    tagCode: 'P-102 · OOS',
+    nameAr: 'مضخة روهر الكهربائية (Ruhr Pump)',
+    nameEn: 'Electric Centrifugal Ruhr Pump',
+    tagCode: 'P-102 · 380V',
     category: 'pump',
     cutawayType: 'roher_pump',
-    statusLabel: 'خارج الخدمة (Out of Service)',
-    statusTone: 'off',
+    statusLabel: 'جاهزة للتشغيل من بناية الكهرباء',
+    statusTone: 'standby',
     functionAr:
-      'مضخة كهربائية إضافية في سقيفة المضخات ولكنها معزولة وخارج الخدمة حالياً.',
+      'مضخة كهربائية طاردة مركزية في سقيفة المضخات (380V)، تعمل عبر بنل الروهر في بناية الكهرباء لضخ النفط الخام من العازلة S3 نحو التصدير بالتوازي أو كبديل للغازيات.',
     howItWorksAr:
-      'معزولة ميكانيكياً بصمام سحب مغلق ولا تشارك في الضخ الحالي.',
+      'تستمد التغذية من قسم الروهر في السويج گير داخل بناية الكهرباء، وتُشغّل وفق تسلسل بنل الروهر (السلكتر الأخضر، Silent، Reset، صمام هواء الغازيات، ثم بوش التشغيل I في وضع Remote 2).',
     specs: [
-      { label: 'النوع', value: 'كهربائية' },
-      { label: 'الحالة', value: 'خارج الخدمة' },
+      { label: 'النوع', value: 'مضخة طاردة مركزية كهربائية 380V' },
+      { label: 'التحكم', value: 'بنل الروهر + قسم السويج گير' },
+      { label: 'القدرة التصميمية', value: '28 m³/h عند فتح السحب' },
     ],
   },
   elec_building: {
@@ -416,6 +418,26 @@ const STATIC_CATALOG: Record<string, EquipmentInfo> = {
       { label: 'التفريغ', value: 'مضخة المُعدة' },
     ],
   },
+  muster_point: {
+    id: 'muster_point',
+    nameAr: 'نقطة التجمع الآمنة (Muster Point)',
+    nameEn: 'Emergency Assembly & Muster Point',
+    tagCode: 'MUSTER · +200m',
+    category: 'safety',
+    cutawayType: 'muster_point',
+    statusLabel: 'منطقة تجمع آمنة · أسفل خلف المولدات (مسافة 212 م)',
+    statusTone: 'active',
+    functionAr:
+      'نقطة التجمع المعتمدة لإخلاء العاملين في حالات الطوارئ وتسرب الغازات السامة (H₂S) أو الحريق في المحطة، مزودة بكمّ رياح (Windsock) ومظلة جلوس ولوحة إرشادية.',
+    howItWorksAr:
+      'عند سماع إنذار تسرب الغاز (H₂S) أو وجود خطر في المحطة، يجب على المشغل الهروب فوراً بإتجاه الهواء ومراقبة كمّ الرياح متجهاً إلى نقطة التجمع التي تبعد أكثر من 200 متر أسفل خلف المولدات.',
+    specs: [
+      { label: 'الموقع', value: 'أسفل خلف المولدات الكهربائية' },
+      { label: 'مسافة الأمان', value: '≥ 200 متر (212 م فعلياً)' },
+      { label: 'مؤشر الاتجاه', value: 'كمّ رياح (Windsock)' },
+      { label: 'تعليمات الطوارئ', value: 'الهروب بإتجاه الهواء عند تسرب الغاز' },
+    ],
+  },
   pumps_gas_cv: {
     id: 'pumps_gas_cv',
     nameAr: 'صمام سيطرة غاز المضخات',
@@ -557,6 +579,26 @@ export function getEquipmentInfo(
         statusTone: running ? 'active' : 'off',
       };
     }
+    if (sim && rawId === 'roher_pump') {
+      const sucOpen = (sim.manualValves.roher_suction_valve ?? 1) > 0.04;
+      const ruhr = sim.switchgear.ruhr;
+      const ruhrEv = evaluateRuhrPanel(ruhr, sim.simTimeSec, isRuhrBaySupplied(sim));
+      const running = ruhr.motorRunning;
+      const pumpingNow = running && sucOpen && sim.separators.sep_3.level > 2.2;
+      return {
+        ...base,
+        statusLabel: pumpingNow
+          ? `تعمل الآن (${Math.round(ruhr.currentA[0])} A · ${Math.round(ruhr.dischargePressureBar)} bar) وتضخ للتصدير`
+          : running
+            ? `تعمل بدون ضخ (${!sucOpen ? 'صمام السحب مغلق' : 'مستوى S3 منخفض'})`
+            : ruhrEv.ready
+              ? 'جاهزة للتشغيل (Ready) من بنل الروهر'
+              : ruhrEv.power24V
+                ? 'مغذّاة 24V · بانتظار Reset / تصفير الحماية'
+                : 'متوقفة · مغذّاة من قسم الروهر بالسويج گير',
+        statusTone: pumpingNow ? 'active' : running || ruhrEv.ready ? 'standby' : 'off',
+      };
+    }
     if (sim && (rawId === 'comp_a' || rawId === 'comp_b')) {
       const compKey = rawId === 'comp_a' ? 'a' : 'b';
       const isDuty = sim.activeElecComp === compKey;
@@ -627,6 +669,275 @@ export function getEquipmentInfo(
     return base;
   }
 
+  // Flow Tanks A & B
+  if (rawId === 'flow_tank_a' || rawId === 'flow_tank_b') {
+    const isA = rawId === 'flow_tank_a';
+    const lvl = sim ? (isA ? sim.flowTankALevel : sim.flowTankBLevel) : 64;
+    const toTanksOpen = sim ? (sim.manualValves.pumps_to_tanks_valve ?? 0) > 0.05 : false;
+    return {
+      id: rawId,
+      nameAr: isA ? 'خزان الجريان A' : 'خزان الجريان B',
+      nameEn: isA ? 'Crude Flow Tank A' : 'Crude Flow Tank B',
+      tagCode: isA ? 'TK-101A' : 'TK-101B',
+      category: 'flow_tank',
+      cutawayType: 'flow_tank',
+      statusLabel: `المستوى الحي: ${fmt(lvl, 1)}%${toTanksOpen ? ' · يتغذى من المضخات الترددية' : ''}`,
+      statusTone: lvl < 15 ? 'off' : lvl > 88 ? 'standby' : 'active',
+      functionAr:
+        'استلام النفط الخام المحوّل من المضخات الترددية أو خط الإرجاع MOV-005، وتوفيره كمخزون مستقر لسحب مضخات الخزانات نحو خط بزركان–فاو.',
+      howItWorksAr:
+        'يدخل النفط عبر مجمع التغذية العلوي ويُقاس المستوى باستمرار عبر مرسلات المستوى المتصلة بغرفة PLC، ليُسحب عبر صمامات MOV-001 وMOV-003 نحو المصافي.',
+      specs: [
+        { label: 'المستوى الحالي', value: `${fmt(lvl, 1)} %` },
+        { label: 'الربط الكهربائي/السيطرة', value: 'بناية الدقيقة (PLC)' },
+        { label: 'مخرج السحب', value: isA ? 'MOV-001 -> Strainer A' : 'MOV-003 -> Strainer B' },
+      ],
+    };
+  }
+
+  // Booster & Main Tank Pumps (P-101A/B Red Booster, P-102A/B Yellow Main)
+  if (rawId === 'p101a' || rawId === 'p101b' || rawId === 'p102a' || rawId === 'p102b') {
+    const isBooster = rawId.startsWith('p101');
+    const unit = rawId.toUpperCase().replace('P', 'P-');
+    const pState = sim?.plc.pumps[rawId];
+    const running = pState?.running ?? false;
+    const faultTrip = pState?.faultTrip ?? false;
+    return {
+      id: rawId,
+      nameAr: isBooster
+        ? `مضخة التعزيز ${unit} (Booster Pump · أحمر)`
+        : `المضخة الرئيسية ${unit} (Main Pump · أصفر)`,
+      nameEn: isBooster ? `Booster Pump ${unit}` : `Main Export Pump ${unit}`,
+      tagCode: unit,
+      category: 'tank_pump',
+      cutawayType: 'tank_pump',
+      statusLabel: faultTrip
+        ? `متوقفة بعطل حماية (${pState?.faultKind ?? 'TRIP'})`
+        : running
+          ? `تعمل · ${fmt(pState?.currentA ?? 45, 1)} A · ${Math.round(pState?.speedPct ?? 80)}%`
+          : `متوقفة · وضع ${pState?.remote ? 'REMOTE' : 'LOCAL'}`,
+      statusTone: faultTrip ? 'off' : running ? 'active' : 'standby',
+      functionAr: isBooster
+        ? 'رفع ضغط النفط المسحوب من الخزانات عبر السترينر قبل دخوله إلى المضخات الرئيسية لمنع التكهف (Cavitation).'
+        : 'ضخ النفط الخام بعد التعزيز إلى خط التصدير الرئيسي بزركان–فاو بالتوازي مع خط الإرجاع MOV-005.',
+      howItWorksAr: isBooster
+        ? 'تعمل بجهد 380V من جملون Power Station، وتشترط فتح صمامات السحب والطرد الخاصة بها عبر شاشة PLC في بناية الدقيقة.'
+        : 'تعمل بجهد 380V من Power Station وتشترط عمل إحدى مضخات البوستر أولاً مع فتح MOV-006/007 أو MOV-008/009.',
+      specs: [
+        { label: 'اللون المميز', value: isBooster ? 'أحمر (Booster)' : 'أصفر (Main)' },
+        { label: 'التيار الحي', value: `${fmt(pState?.currentA ?? 0, 1)} A` },
+        { label: 'التغذية', value: 'Power Station (380V)' },
+      ],
+    };
+  }
+
+  // Strainers A & B (PDT-001A/B)
+  if (rawId === 'strainer_a' || rawId === 'strainer_b') {
+    const isA = rawId === 'strainer_a';
+    const pdt = sim ? (isA ? sim.plc.pdt001a : sim.plc.pdt001b) : 0.18;
+    const clogged = sim ? (isA ? sim.plc.faults.strainerAClog : sim.plc.faults.strainerBClog) : false;
+    return {
+      id: rawId,
+      nameAr: isA ? 'مصفاة سحب الخزانات A (Strainer A)' : 'مصفاة سحب الخزانات B (Strainer B)',
+      nameEn: isA ? 'Suction Strainer A (PDT-001A)' : 'Suction Strainer B (PDT-001B)',
+      tagCode: isA ? 'PDT-001A' : 'PDT-001B',
+      category: 'strainer',
+      cutawayType: 'strainer',
+      statusLabel: clogged
+        ? `إنذار انسداد! فرق الضغط ${fmt(pdt, 2)} bar`
+        : `نظيف · فرق الضغط ${fmt(pdt, 2)} bar`,
+      statusTone: clogged ? 'off' : 'active',
+      functionAr:
+        'ترشيح النفط الخام القادم من خزانات الجريان وحجز الشوائب والرواسب الصلبة قبل دخولها إلى مضخات البوستر P-101A/B.',
+      howItWorksAr:
+        'يقيس مرسل فرق الضغط PDT-001A/B الفرق بين ضغط الدخول والخروج؛ ارتفاعه يشير إلى انسداد الشبكة الداخلية وحاجتها للتبديل والتنظيف.',
+      specs: [
+        { label: 'فرق الضغط (PDT)', value: `${fmt(pdt, 2)} bar` },
+        { label: 'صمام الدخول', value: isA ? 'MOV-001' : 'MOV-003' },
+      ],
+    };
+  }
+
+  // Motorized Valves MOV-001..MOV-009
+  if (/^mov_00[1-9]$/.test(rawId)) {
+    const movKey = rawId as keyof SimulationState['plc']['movs'];
+    const mv = sim?.plc.movs[movKey];
+    const tag = rawId.toUpperCase().replace('_', '-');
+    const isOpen = mv ? mv.position === 'open' : rawId !== 'mov_005';
+    const roleMap: Record<string, string> = {
+      mov_001: 'صمام سحب من الخزانات إلى Strainer A ومضخة P-101A',
+      mov_002: 'صمام خروج مضخة التعزيز P-101A نحو خط Main Pumps',
+      mov_003: 'صمام سحب من الخزانات إلى Strainer B ومضخة P-101B',
+      mov_004: 'صمام خروج مضخة التعزيز P-101B نحو خط Main Pumps',
+      mov_005: 'صمام الإرجاع (Recirculation) لإعادة النفط نحو خزانات الجريان',
+      mov_006: 'صمام سحب المضخة الرئيسية P-102A',
+      mov_007: 'صمام تصدير المضخة الرئيسية P-102A نحو خط بزركان–فاو',
+      mov_008: 'صمام سحب المضخة الرئيسية P-102B',
+      mov_009: 'صمام تصدير المضخة الرئيسية P-102B نحو خط بزركان–فاو',
+    };
+    return {
+      id: rawId,
+      nameAr: `صمام آلي ${tag} (Motor Operated Valve)`,
+      nameEn: `Motorized Valve ${tag}`,
+      tagCode: tag,
+      category: 'mov',
+      cutawayType: 'mov',
+      statusLabel: `${isOpen ? 'مفتوح' : 'مغلق'} (${Math.round((mv?.opening ?? 1) * 100)}%) · ${mv?.remote ?? true ? 'REMOTE' : 'LOCAL'}`,
+      statusTone: isOpen ? 'active' : 'standby',
+      functionAr: roleMap[rawId] ?? 'صمام تحكم آلي على شبكة مضخات الخزانات.',
+      howItWorksAr:
+        'جسم صمام أصفر مزود بمشغل كهربائي أحمر يتحكم به نظام PLC في بناية الدقيقة أو يدوياً في موقع الصمام عند التحويل إلى Local.',
+      specs: [
+        { label: 'الحالة الحالية', value: isOpen ? 'OPEN' : 'CLOSED' },
+        { label: 'التحكم', value: 'شاشة PLC · بناية الدقيقة' },
+      ],
+    };
+  }
+
+  // Water Seal Drum / Gravel Bottle Chamber
+  if (rawId === 'water_seal_drum') {
+    const lvl = sim?.waterSealLevelPct ?? 68;
+    return {
+      id: rawId,
+      nameAr: 'غرفة الحصى وعازل الماء للفلير (بطل مدفون بالأرض)',
+      nameEn: 'Buried Gravel & Water Seal Bottle Chamber',
+      tagCode: 'V-WSD-401',
+      category: 'water_seal',
+      cutawayType: 'water_seal',
+      statusLabel: `في الخدمة · منسوب حاجز الماء ${Math.round(lvl)}%`,
+      statusTone: 'active',
+      functionAr:
+        'منع رجوع شعلة الفلير (Flashback) عبر خط الغاز إلى العازلات والسكربر بتمرير الغاز داخل خزانات بشكل بطل مدفونة بالأرض ومملوءة بطبقة حصى وماء، مع صمام مانع رجوع إضافي قبل الدخول.',
+      howItWorksAr:
+        'يمر الغاز أولاً عبر صمام مانع رجوع (Check Valve) ثم يغوص داخل البطل الأرضي عبر طبقتي الماء والحصى لمنع ارتداد اللهب أو الهواء نحو المحطة.',
+      specs: [
+        { label: 'منسوب الماء', value: `${Math.round(lvl)}%` },
+        { label: 'الوسائط المانعة للرجوع', value: 'حصى + ماء + صمام مانع رجوع' },
+        { label: 'الموقع', value: 'خط الغاز قبل الفليرات العالي والمنخفض' },
+      ],
+    };
+  }
+
+  // Flare Inline Check Valve
+  if (rawId === 'flare_check_valve') {
+    return {
+      id: rawId,
+      nameAr: 'صمام مانع رجوع للفلير (Check Valve)',
+      nameEn: 'Flare Line Non-Return Check Valve',
+      tagCode: 'NRV-FLR',
+      category: 'valve',
+      cutawayType: 'gate_valve',
+      statusLabel: 'في الخدمة · يمنع الارتداد نحو العازلات',
+      statusTone: 'active',
+      functionAr:
+        'حماية إضافية مركبة على خطي الفلير العالي والمنخفض قبل غرفة الحصى مباشرةً لمنع رجوع الغاز أو الشعلة بالاتجاه المعاكس.',
+      howItWorksAr:
+        'يفتح تلقائياً تحت ضغط الغاز المتجه نحو الفلير، ويُغلق ميكانيكياً فوراً عند هبوط الضغط أو حدوث أي ارتداد معاكس.',
+      specs: [
+        { label: 'النوع', value: 'Swing Check Valve (Flanged)' },
+        { label: 'الموقع', value: 'قبل غرفة الحصى (خطي High & Low Flare)' },
+      ],
+    };
+  }
+
+  // Power Station Truss Shed
+  if (rawId === 'power_station') {
+    const sg = sim?.switchgear;
+    const busUp = sim
+      ? sg?.sourceSelector === 'utility'
+        ? sim.powerOk && sg.utilityBreakerClosed && !sg.faults.utilityLoss
+        : sim.generatorsRunning.a || sim.generatorsRunning.b
+      : true;
+    const live = busUp && (sim?.powerStationBreakerClosed ?? true);
+    return {
+      id: rawId,
+      nameAr: 'محطة الطاقة (Power Station · 15×30 م)',
+      nameEn: 'Tank Pumps Power Station (15×30 m Truss)',
+      tagCode: 'PWR-STN',
+      category: 'power_station',
+      cutawayType: 'power_station',
+      statusLabel: live
+        ? 'مغذّاة · توصل الكهرباء إلى مضخات الخزانات وMOV'
+        : busUp
+          ? 'القاطع مفصول من داخل الجملون!'
+          : 'انقطاع التغذية من بناية الكهرباء!',
+      statusTone: live ? 'active' : 'off',
+      functionAr:
+        'مبنى مغلق بالكامل بمساحة 15×30 متر بجملون فولاذي يضم محولي كهرباء خارج الطرف الغربي و6 خزائن سويج گير داخلية تغذي مضخات الخزانات P-101A/B وP-102A/B ومشغلات MOV-001..009.',
+      howItWorksAr:
+        'يستلم الجهد من بناية الكهرباء عبر المحولين الخارجيين وتوصيلات البسبار المغلقة، ويوزعه عبر خزائن السويج گير والقاطع الرئيسي للمنطقة الجنوبية.',
+      specs: [
+        { label: 'الأبعاد', value: '15 م × 30 م (بناء مغلق بجملون)' },
+        { label: 'المعدات', value: 'محولا كهرباء + سويج گير داخلي' },
+        { label: 'حالة القاطع', value: sim?.powerStationBreakerClosed ? 'مغلق (ON)' : 'مفتوح (OFF)' },
+      ],
+    };
+  }
+
+  // 2-Story Instrumentation Building & Satellite Facility Buildings
+  if (
+    rawId === 'inst_building' ||
+    rawId === 'admin_building' ||
+    rawId === 'fire_bldg' ||
+    rawId === 'entrance_gate' ||
+    rawId === 'telecom_tower'
+  ) {
+    const bMeta: Record<
+      string,
+      { nameAr: string; nameEn: string; tag: string; func: string; how: string }
+    > = {
+      inst_building: {
+        nameAr: 'بناية الدقيقة (طابقين · جملون مثلث · غرفة PLC)',
+        nameEn: 'Instrumentation & PLC Building',
+        tag: 'PLC-BLDG',
+        func: 'مبنى من طابقين مغطى بجملون مثلث؛ الطابق الأرضي يضم غرف الأجهزة والخدمة، والطابق الثاني محاط بالشبابيك من كل الجوانب وفي وسطه شاشة PLC بحجم حاسوب بجانبها بنل PLC وUPS.',
+        how: 'اضغط على البناية للدخول إلى غرفة PLC في الطابق الثاني أو فتح شاشة MISSAN OIL COMPANY (MOC) مباشرة.',
+      },
+      admin_building: {
+        nameAr: 'بناية الإنتاج (طابقين)',
+        nameEn: 'Production Building (2-Story)',
+        tag: 'PROD-BLDG',
+        func: 'بناية الإنتاج الرئيسية من طابقين، تقع على بعد 150 متر جنوب العازلات ومقابل بناية الإطفاء عبر الشارع.',
+        how: 'مقر إدارة الإنتاج والتشغيل اليومي للحقل بمحاذاة جملون Power Station.',
+      },
+      fire_bldg: {
+        nameAr: 'بناية الإطفاء',
+        nameEn: 'Fire Fighting Station',
+        tag: 'FIRE-STN',
+        func: 'محطة الاستجابة السريعة لحالات الحريق والطوارئ، تقع في الجهة المقابلة من الشارع يسار بناية الإنتاج.',
+        how: 'مجهزة ببوابات الإطفاء وخزان مياه الحريق القريب من نقطة التجمع مع تغذية كهربائية مستقلة من السويج گير.',
+      },
+      entrance_gate: {
+        nameAr: 'بوابة الدخول الرئيسية',
+        nameEn: 'Station Main Entrance Gate',
+        tag: 'MAIN-GATE',
+        func: 'البوابة الأمنية الرئيسية على السياج الغربي BRC لتفتيش ودخول الكوادر والمركبات.',
+        how: 'فتحة الدخول المعتمدة عبر سياج المحطة المحيط الموسّع.',
+      },
+      telecom_tower: {
+        nameAr: 'برج وبناية الاتصالات',
+        nameEn: 'Telecom Tower & Shelter',
+        tag: 'TELECOM',
+        func: 'ربط اتصالات المحطة والبيانات مع مركز الشركة في ميسان.',
+        how: 'يقع في الجهة الغربية بمحاذاة بناية الكهرباء وبوابة الدخول.',
+      },
+    };
+    const bm = bMeta[rawId];
+    return {
+      id: rawId,
+      nameAr: bm.nameAr,
+      nameEn: bm.nameEn,
+      tagCode: bm.tag,
+      category: 'building',
+      cutawayType: 'building',
+      statusLabel: rawId === 'inst_building' ? 'غرفة PLC في الطابق الثاني جاهزة' : 'في الخدمة',
+      statusTone: 'active',
+      functionAr: bm.func,
+      howItWorksAr: bm.how,
+      specs: [{ label: 'الرمز الهندسي', value: bm.tag }],
+    };
+  }
+
   // Float Chamber (طوافة)
   if (rawId.endsWith('_float')) {
     const sepKey = rawId.replace('_float', '') as SeparatorId;
@@ -653,17 +964,22 @@ export function getEquipmentInfo(
       specs: [
         { label: 'مستوى الطوافة', value: `${fmt(floatLvl, 1)} / 60` },
         { label: 'الصمامات', value: 'عزل علوي + عزل سفلي + Drain' },
-        { label: 'المسيطر المعلق بأعلاها', value: sepKey === 'sep_3' ? 'Masoneilan 12813' : sepKey === 'sep_1' ? 'Fisher 2502' : 'Fisher 2503' },
+        { label: 'المسيطر المعلق بأعلاها', value: sepKey === 'sep_3' ? 'Masoneilan 12813' : sepKey === 'sep_1' ? 'Fisher 2500 / 2503' : 'Fisher 2502' },
         { label: 'المعايرة', value: 'معايرة المستوى بالگاز (الديزل)' },
       ],
     };
   }
 
-  // Gauge Glass on separators (no alarms/sensors!)
+  // Gauge Glass on separators (strictly independent from Float Chamber & Level Controller)
   if (rawId.endsWith('_gauge_glass')) {
     const sepKey = rawId.replace('_gauge_glass', '') as SeparatorId;
-    const liveLvl = sim?.separators[sepKey]?.level ?? (sepKey === 'sep_3' ? 15 : 35);
-    const glassOpen = sim?.separators[sepKey]?.gaugeGlassOpen ?? true;
+    const st = sim?.separators[sepKey];
+    const glassLvl = st?.gaugeGlassLevel ?? (sepKey === 'sep_3' ? 15 : 35);
+    const topOpen = st?.gaugeGlassTopValveOpen ?? true;
+    const botOpen = st?.gaugeGlassBottomValveOpen ?? true;
+    const drainOpen = st?.gaugeGlassDrainOpen ?? false;
+    const warnActive = st?.gaugeGlassDrainWarningActive ?? false;
+    const isolated = !topOpen && !botOpen;
     return {
       id: rawId,
       nameAr: `مبين المستوى الزجاجي (Gauge Glass · ${sepKey.toUpperCase()})`,
@@ -671,19 +987,23 @@ export function getEquipmentInfo(
       tagCode: `LG-${sepKey.toUpperCase()}`,
       category: 'gauge',
       cutawayType: 'gauge_glass',
-      statusLabel: glassOpen
-        ? `مفتوح · القراءة الحالية: ${fmt(liveLvl, 1)} / 60`
-        : 'معزول (صماما العزل قبل/بعد مغلقان)',
-      statusTone: glassOpen ? 'active' : 'standby',
+      statusLabel: warnActive
+        ? `تحذير! الـ Drain مفتوح قبل غلق الصمامين العلوي والسفلي!`
+        : isolated
+          ? `معزول (صماما العزل مغلقان) · الزجاجة: ${fmt(glassLvl, 1)} / 60`
+          : drainOpen
+            ? `الـ Drain مفتوح · القراءة: ${fmt(glassLvl, 1)} / 60`
+            : `في الخدمة · القراءة الحية: ${fmt(glassLvl, 1)} / 60`,
+      statusTone: warnActive ? 'off' : isolated ? 'standby' : 'active',
       functionAr:
-        'عرض مستوى السائل الفعلي داخل العازلة بصرياً على مسطرة مدرجة من 0 إلى 60، ومزود بصمام عزل يدوي قبله وصمام عزل يدوي بعده وصمام Drain للتنظيف.',
+        'عرض مستوى السائل داخل العازلة بصرياً على مسطرة مدرجة من 0 إلى 60، ومزود بصمام عزل علوي وصمام عزل سفلي وصمام Drain للتنظيف، وهو منفصل تماماً عن طوافة ومسيطر العازلة.',
       howItWorksAr:
-        'يتصل أنبوب الزجاج بالوعاء من الأعلى والأسفل عبر صمامي عزل يدويين؛ فيتساوى سطح السائل داخل الزجاجة مع مستوى النفط داخل العازلة. يُفتح صمام Drain لتنظيف الزجاجة عند اتساخها.',
+        'عند فتح صمامي العزل العلوي والسفلي يتساوى السائل مع العازلة. لتفريغ الزجاجة عبر الـ Drain يجب غلق الصمامين العلوي والسفلي أولاً لمنع خروج النفط وتفريغ العازلة، ولا يتأثر مسيطر المستوى أو الصمام لأن الطوافة تقيس من العازلة مباشرة.',
       specs: [
         { label: 'التدريج', value: '0 – 60' },
-        { label: 'القراءة الحية', value: `${fmt(liveLvl, 1)}` },
-        { label: 'المستوى الاعتيادي', value: sepKey === 'sep_3' ? '15' : '35' },
-        { label: 'الملحقات', value: 'صمام قبل + صمام بعد + Drain' },
+        { label: 'القراءة الحية بالزجاجة', value: `${fmt(glassLvl, 1)} / 60` },
+        { label: 'الصمام العلوي / السفلي', value: `${topOpen ? 'مفتوح' : 'مغلق'} / ${botOpen ? 'مفتوح' : 'مغلق'}` },
+        { label: 'الربط مع المسيطر', value: 'منفصل كلياً (المسيطر على الطوافة)' },
       ],
     };
   }
@@ -1082,16 +1402,34 @@ export function getManualValveMeta(
       locationAr: 'على خط السحب أمام المضخة الترددية C في سقيفة المضخات',
     },
     roher_suction_valve: {
-      titleAr: 'صمام السحب لمضخة روهر (خارج الخدمة)',
-      tagCode: 'MV-ROHER-OOS',
-      whatItDoesAr: 'صمام عزل سحب مضخة روهر الكهربائية المعزولة خارج الخدمة.',
-      locationAr: 'أمام مضخة روهر في سقيفة المضخات',
+      titleAr: 'صمام السحب لمضخة الروهر',
+      tagCode: 'MV-ROHER-SUC',
+      whatItDoesAr: 'يفتح أو يعزل خط سحب النفط القادم من أسفل العازلة S3 إلى مضخة الروهر الكهربائية.',
+      locationAr: 'أمام مضخة الروهر في سقيفة المضخات',
+    },
+    ruhr_gas_air_valve: {
+      titleAr: 'صمام تحويل هواء الغازيات ع الروهر',
+      tagCode: 'HV-AIR-RUHR',
+      whatItDoesAr: 'صمام يدوي على خط إشارة الهواء لصمام سيطرة غاز المضخات (من S3 12813)؛ الوضع الافتراضي (0%) لتشغيل الغازيات، وتحويله (100%) يوجّه المسار نحو تشغيل مضخة الروهر.',
+      locationAr: 'بجوار صمام سيطرة غاز المضخات الترددية (ATO) في مدخل سقيفة المضخات',
     },
     export_line_valve: {
-      titleAr: 'صمام خط التصدير الرئيسي',
+      titleAr: 'صمام مخرج المضخات الترددية الرئيسي',
       tagCode: 'MV-EXPORT',
-      whatItDoesAr: 'يتحكم بتمرير أو إغلاق النفط المعزول الخارج من منظومة القياس إلى خط التصدير النهائي.',
-      locationAr: 'بعد منظومة قياس التصدير (Export Metering) باتجاه خط التصدير',
+      whatItDoesAr: 'يتحكم بإيصال النفط المدفوع من المضخات الترددية نحو نقطة التفرع بين منظومة العدادات والخزانات.',
+      locationAr: 'مخرج مجمع دفع المضخات الترددية قبل صمامي التحويل',
+    },
+    pumps_to_meter_valve: {
+      titleAr: 'صمام مسار العدادات (التصدير المباشر)',
+      tagCode: 'MV-TO-METER',
+      whatItDoesAr: 'يوجه نفط المضخات الترددية مباشرةً شمالاً نحو منظومة العدادات وخط التصدير المباشر.',
+      locationAr: 'نقطة التفرع المزدوج شمال سقيفة المضخات الترددية',
+    },
+    pumps_to_tanks_valve: {
+      titleAr: 'صمام مسار الخزانات (Flow Tanks)',
+      tagCode: 'MV-TO-TANKS',
+      whatItDoesAr: 'يحوّل نفط المضخات الترددية شرقاً وجنوباً لملء خزانات الجريان A وB بدلاً من التصدير المباشر أو بالتوازي معه.',
+      locationAr: 'نقطة التفرع المزدوج شرق سقيفة المضخات الترددية',
     },
   };
 
@@ -1147,5 +1485,120 @@ export function getManualValveMeta(
     locationAr: 'شبكة أنابيب المحطة',
     openingPct,
   };
+}
+
+export interface SearchableEquipmentEntry {
+  id: string;
+  nameAr: string;
+  tagCode: string;
+  functionAr: string;
+  keywords: string;
+}
+
+const SEARCHABLE_EQUIPMENT_IDS: string[] = [
+  'sep_test',
+  'sep_1',
+  'sep_2',
+  'sep_3',
+  'scrubber',
+  'manifold',
+  'test_pd_meter',
+  'export_metering_pd',
+  'pump_a',
+  'pump_b',
+  'pump_c',
+  'roher_pump',
+  'elec_building',
+  'gen_a',
+  'gen_b',
+  'comp_a',
+  'comp_b',
+  'comp_diesel',
+  'air_tank',
+  'high_flare',
+  'low_flare',
+  'sump_pit',
+  'muster_point',
+  'lc_test_2502',
+  'lc_sep1_2503',
+  'lc_sep2_2502',
+  'lc_sep3_12813',
+  'pc_test_4150k',
+  'pc_sep1_4150k',
+  'pc_sep2_4150k',
+  'test_oil_train_cv',
+  'sep1_oil_train_cv',
+  'sep2_oil_train_cv',
+  'sep_test_gas_train_cv',
+  'sep_1_gas_train_cv',
+  'sep_2_gas_train_cv',
+  'pumps_gas_cv',
+  'sep_test_float',
+  'sep_1_float',
+  'sep_2_float',
+  'sep_3_float',
+  'sep_test_gauge_glass',
+  'sep_1_gauge_glass',
+  'sep_2_gauge_glass',
+  'sep_3_gauge_glass',
+  'sep_test_psv',
+  'sep_1_psv',
+  'sep_2_psv',
+  'sep_3_psv',
+  'air_header_valve',
+  'air_tank_drain_valve',
+  'scrubber_drain_valve',
+  'export_line_valve',
+  'pumps_to_meter_valve',
+  'pumps_to_tanks_valve',
+  'pump_a_suction_valve',
+  'pump_b_suction_valve',
+  'pump_c_suction_valve',
+  'roher_suction_valve',
+  'ruhr_gas_air_valve',
+  'manifold_to_test_valve',
+  'manifold_to_sep1_valve',
+  'sep1_oil_train_bypass',
+  'sep1_oil_train_bv2',
+  'sep_1_gas_train_bv2',
+  'pumps_gas_train_bv1',
+  'flow_tank_a',
+  'flow_tank_b',
+  'p101a',
+  'p101b',
+  'p102a',
+  'p102b',
+  'strainer_a',
+  'strainer_b',
+  'mov_001',
+  'mov_002',
+  'mov_003',
+  'mov_004',
+  'mov_005',
+  'mov_006',
+  'mov_007',
+  'mov_008',
+  'mov_009',
+  'water_seal_drum',
+  'flare_check_valve',
+  'power_station',
+  'inst_building',
+  'admin_building',
+  'fire_bldg',
+  'entrance_gate',
+  'telecom_tower',
+];
+
+export function getAllSearchableEquipment(sim?: SimulationState): SearchableEquipmentEntry[] {
+  return SEARCHABLE_EQUIPMENT_IDS.map((id) => {
+    const info = getEquipmentInfo(id, { flareLit: true, sim });
+    return {
+      id,
+      nameAr: info.nameAr,
+      tagCode: info.tagCode,
+      functionAr: info.functionAr,
+      keywords: `${info.nameAr} ${info.nameEn} ${info.tagCode} ${info.functionAr} ${info.howItWorksAr}`.toLowerCase(),
+    };
+  });
 }
 

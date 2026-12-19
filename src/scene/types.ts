@@ -20,8 +20,15 @@ export type CameraPresetId =
   | 'scrubber'
   | 'manifold'
   | 'pumps_sump'
+  | 'metering'
+  | 'tank_pumps'
+  | 'flow_tanks'
   | 'flare'
-  | 'electrical_air';
+  | 'electrical_air'
+  | 'power_station'
+  | 'inst_building'
+  | 'entrance_gate'
+  | 'muster_point';
 
 export interface CameraPreset {
   id: CameraPresetId;
@@ -97,7 +104,15 @@ export type EquipmentCategory =
   | 'meter'
   | 'sump'
   | 'float'
-  | 'gauge';
+  | 'gauge'
+  | 'safety'
+  | 'tank_pump'
+  | 'mov'
+  | 'strainer'
+  | 'flow_tank'
+  | 'water_seal'
+  | 'power_station'
+  | 'building';
 
 export interface EquipmentTag {
   id: string;
@@ -127,7 +142,15 @@ export type CutawayDiagramType =
   | 'flare'
   | 'sump_texsteam'
   | 'float_chamber'
-  | 'gauge_glass';
+  | 'gauge_glass'
+  | 'muster_point'
+  | 'tank_pump'
+  | 'mov'
+  | 'strainer'
+  | 'flow_tank'
+  | 'water_seal'
+  | 'power_station'
+  | 'building';
 
 export interface EquipmentInfo {
   id: string;
@@ -209,6 +232,12 @@ export interface SeparatorSimState {
   levelSetpoint: number;  // default 35 (15 for sep_3)
   pressureSetpoint: number; // default 10, 10, 5, 0
   gaugeGlassOpen: boolean;
+  gaugeGlassTopValveOpen: boolean;
+  gaugeGlassBottomValveOpen: boolean;
+  gaugeGlassDrainOpen: boolean;
+  gaugeGlassLevel: number;
+  gaugeGlassDrainWarnSec: number;
+  gaugeGlassDrainWarningActive: boolean;
   floatIsolated: boolean;
   floatTopValveOpen: boolean;
   floatBottomValveOpen: boolean;
@@ -229,7 +258,8 @@ export type ActiveFaultScenario =
   | 'air_loss'
   | 'overpressure_psv'
   | 'pump_export_block'
-  | 'power_blackout';
+  | 'power_blackout'
+  | 'h2s_pump_leak';
 
 export interface FaultResolutionReport {
   scenario: Exclude<ActiveFaultScenario, 'none'>;
@@ -237,6 +267,161 @@ export interface FaultResolutionReport {
   resultTitleAr: string;
   causeAr: string;
   fixSummaryAr: string;
+}
+
+export type SwitchgearBayId =
+  | 'overview'
+  | 'bay_utility'
+  | 'bay_comp_a'
+  | 'bay_lighting_ab'
+  | 'bay_comp_b'
+  | 'bay_feeders_left'
+  | 'bay_feeders_right'
+  | 'bay_ro'
+  | 'bay_ruhr_left'
+  | 'bay_ruhr_right';
+
+export type FeederBreakerId =
+  | 'prod_inst'
+  | 'elec_ctrl_room'
+  | 'cathodic_prot'
+  | 'liquefaction_telecom'
+  | 'safety_caravans'
+  | 'fire_bldg'
+  | 'metering_bldg'
+  | 'telecom_tower'
+  | 'canteen_bldg';
+
+export interface RoUnitState {
+  powerOn: boolean;
+  runCmd: boolean;
+  running: boolean;
+  faultActive: boolean;
+  emergencyLatched: boolean;
+  voltageV: number;
+  currentA: [number, number, number];
+}
+
+export interface RuhrPanelFaults {
+  suctionPs: boolean;
+  dischargePs: boolean;
+  mcc: boolean;
+  esd: boolean;
+  spareTrip: boolean;
+}
+
+export interface RuhrPanelState {
+  greenSelectorOn: boolean;
+  modeSelector: '2' | '0' | '1';
+  resetLatched: boolean;
+  runCmd: boolean;
+  motorRunning: boolean;
+  buzzerLatched: boolean;
+  buzzerSilenced: boolean;
+  lampTestUntilSec: number;
+  sparePressCount: number;
+  suctionPressureBar: number;
+  dischargePressureBar: number;
+  emkoTemps: number[];
+  emkoTempOverrides: (number | null)[];
+  voltageV: number;
+  currentA: [number, number, number];
+  faults: RuhrPanelFaults;
+}
+
+export interface SwitchgearFaults {
+  utilityLoss: boolean;
+  extLightingTrip: boolean;
+  compAFault: boolean;
+  compBFault: boolean;
+  feederFaults: Partial<Record<FeederBreakerId, boolean>>;
+}
+
+export interface SwitchgearState {
+  sourceSelector: 'utility' | 'generator';
+  utilityBreakerClosed: boolean;
+  extLightingOn: boolean;
+  compSelector: 'a' | 'b';
+  compARunCmd: boolean;
+  compBRunCmd: boolean;
+  feeders: Record<FeederBreakerId, boolean>;
+  ro: RoUnitState;
+  ruhr: RuhrPanelState;
+  faults: SwitchgearFaults;
+}
+
+export type PlcMovId =
+  | 'mov_001'
+  | 'mov_002'
+  | 'mov_003'
+  | 'mov_004'
+  | 'mov_005'
+  | 'mov_006'
+  | 'mov_007'
+  | 'mov_008'
+  | 'mov_009';
+
+export type PlcPumpId = 'p101a' | 'p101b' | 'p102a' | 'p102b';
+
+export type PlcMode = 'auto' | 'manual' | 'off';
+
+export interface PlcMovState {
+  position: 'open' | 'closed';
+  opening: number; // 0..1 continuous actuator travel
+  remote: boolean;
+  fault: boolean;
+}
+
+export interface PlcPumpState {
+  running: boolean;
+  remote: boolean;
+  faultTrip: boolean;
+  faultKind: 'none' | 'winding_hh' | 'seal_leak' | 'interlock';
+  currentA: number;
+  speedPct: number;
+}
+
+export interface PlcAlarmEntry {
+  id: string;
+  tag: string;
+  message: string;
+  severity: 'HH' | 'H' | 'ALM';
+  active: boolean;
+  acked: boolean;
+  timestampSec: number;
+}
+
+export interface PlcFaultFlags {
+  strainerAClog: boolean;
+  strainerBClog: boolean;
+  p101aWindingHH: boolean;
+  p102bSealLeak: boolean;
+}
+
+export interface PlcState {
+  mode: PlcMode;
+  transferActive: boolean;
+  recircActive: boolean;
+  soundOn: boolean;
+  movs: Record<PlcMovId, PlcMovState>;
+  pumps: Record<PlcPumpId, PlcPumpState>;
+  sic010a: number;
+  sic010b: number;
+  fic010a: number;
+  fic010b: number;
+  pdt001a: number;
+  pdt001b: number;
+  pt010: number;
+  pt012: number;
+  pt014: number;
+  pt016: number;
+  pt019a: number;
+  pt019b: number;
+  ft010a: number;
+  ft010b: number;
+  buzrganTotalM3: number;
+  faults: PlcFaultFlags;
+  alarms: PlcAlarmEntry[];
 }
 
 export interface SimulationState {
@@ -276,11 +461,17 @@ export interface SimulationState {
   highFlareLoad: number;
   lowFlareLoad: number;
   sumpLevel: number;
+  flowTankALevel: number;
+  flowTankBLevel: number;
+  powerStationBreakerClosed: boolean;
+  waterSealLevelPct: number;
+  plc: PlcState;
   valveTrains: Record<
     'test_oil' | 'sep1_oil' | 'sep2_oil' | 'test_gas' | 'sep1_gas' | 'sep2_gas' | 'pumps_gas',
     ValveTrainManualState
   >;
   separators: Record<SeparatorId, SeparatorSimState>;
+  switchgear: SwitchgearState;
   activeFault: ActiveFaultScenario;
   faultResolvedReport: FaultResolutionReport | null;
 }

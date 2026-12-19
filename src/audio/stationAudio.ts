@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { evaluateRuhrPanel, isRuhrBaySupplied } from '../data/ruhrPanelModel';
 import { EquipmentTag, SimulationState } from '../scene/types';
 
 const _targetVec = new THREE.Vector3();
@@ -27,6 +28,7 @@ export class StationAudioEngine {
 
   private initializedNodes = false;
   private lastAlarmTime = -10;
+  private lastRuhrBuzzTime = -10;
   private lastVentTime = -10;
   private pumpCyclePhase = 0;
   private lastAudioElapsed = 0;
@@ -322,19 +324,21 @@ export class StationAudioEngine {
       return;
     }
 
-    // 2. Electrical building / generators / motors -> breaker snap + pulse
+    // 2. Electrical building / generators / motors / Ruhr controls -> breaker snap + pulse
     if (
       equipmentId === 'elec_building' ||
       equipmentId.startsWith('gen_') ||
-      equipmentId === 'roher_pump'
+      equipmentId === 'roher_pump' ||
+      equipmentId.startsWith('ruhr_')
     ) {
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
       osc.type = 'square';
-      osc.frequency.setValueAtTime(320, now);
-      osc.frequency.exponentialRampToValueAtTime(110, now + 0.11);
+      const isPush = equipmentId.startsWith('ruhr_btn_');
+      osc.frequency.setValueAtTime(isPush ? 620 : 320, now);
+      osc.frequency.exponentialRampToValueAtTime(isPush ? 240 : 110, now + (isPush ? 0.065 : 0.11));
       g.gain.setValueAtTime(0.24, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      g.gain.exponentialRampToValueAtTime(0.001, now + (isPush ? 0.075 : 0.12));
       osc.connect(g);
       g.connect(this.masterGain);
       osc.start(now);
@@ -496,6 +500,28 @@ export class StationAudioEngine {
     scheduleTone(now + 0.2, 660, 0.22);
   }
 
+  public playRuhrBuzzerSound(): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.appPaused) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const lp = ctx.createBiquadFilter();
+    const g = ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(2450, now);
+    lp.type = 'lowpass';
+    lp.frequency.value = 3400;
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.11, now + 0.015);
+    g.gain.setValueAtTime(0.11, now + 0.2);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.27);
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.29);
+  }
+
   public playCvVentSound(intensity = 0.6): void {
     if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted || this.appPaused) return;
     const now = this.ctx.currentTime;
@@ -646,6 +672,21 @@ export class StationAudioEngine {
       }
     } else {
       this.lastAlarmTime = -10;
+    }
+
+    // 1b. Ruhr Panel Flashing Buzzer (-H15) cadence when active and not silenced
+    const ruhrEval = evaluateRuhrPanel(
+      sim.switchgear.ruhr,
+      sim.simTimeSec,
+      isRuhrBaySupplied(sim),
+    );
+    if (ruhrEval.buzzerSounding) {
+      if (elapsed - this.lastRuhrBuzzTime >= 0.65) {
+        this.lastRuhrBuzzTime = elapsed;
+        this.playRuhrBuzzerSound();
+      }
+    } else {
+      this.lastRuhrBuzzTime = -10;
     }
 
     // 2. Proximity-based Machine Ambience

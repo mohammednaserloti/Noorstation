@@ -341,6 +341,91 @@ export const EquipmentCutawaySVG: React.FC<EquipmentCutawaySVGProps> = ({
         </svg>
       )}
 
+      {type === 'muster_point' && (
+        <svg viewBox="0 0 320 155" className="w-full h-36">
+          <rect x="20" y="18" width="280" height="118" rx="10" fill="#0c0a09" stroke="#22c55e" strokeWidth="2" />
+          {/* Safe green pad */}
+          <rect x="175" y="48" width="108" height="72" rx="6" fill="#14532d" stroke="#4ade80" strokeWidth="2" />
+          <text x="229" y="78" fill="#dcfce7" fontSize="10" textAnchor="middle" fontWeight="bold">نقطة التجمع</text>
+          <text x="229" y="94" fill="#86efac" fontSize="8.5" textAnchor="middle">MUSTER POINT</text>
+          <text x="229" y="110" fill="#bbf7d0" fontSize="8" textAnchor="middle">≥ 200 m خلف المولدات</text>
+
+          {/* Windsock pole & cone */}
+          <line x1="66" y1="36" x2="66" y2="122" stroke="#cbd5e1" strokeWidth="3" />
+          <polygon points="66,40 116,46 116,54 66,58" fill="#f97316" className="anim-bob" />
+          <polygon points="82,42 96,43 96,55 82,56" fill="#f8fafc" className="anim-bob" />
+          <text x="88" y="30" fill="#fdba74" fontSize="8.5" textAnchor="middle">اتجاه الهواء (Windsock)</text>
+
+          {/* Wind-aligned evacuation arrow */}
+          <line x1="40" y1="92" x2="162" y2="92" stroke="#4ade80" strokeWidth="4" strokeDasharray="8 5" className="anim-flow" />
+          <polygon points="160,85 173,92 160,99" fill="#4ade80" />
+          <text x="102" y="110" fill="#86efac" fontSize="8.5" textAnchor="middle">اهرب بإتجاه الهواء</text>
+        </svg>
+      )}
+
+      {type === 'tank_pump' && (
+        <svg viewBox="0 0 320 155" className="w-full h-36">
+          <line x1="18" y1="88" x2="92" y2="88" stroke="#16a34a" strokeWidth="5" strokeDasharray="8 6" className="anim-flow" />
+          <rect x="92" y="54" width="66" height="58" rx="8" fill={tagCode.includes('101') ? '#b91c1c' : '#ca8a04'} stroke="#fef08a" strokeWidth="2" />
+          <circle cx="125" cy="83" r="18" fill="#1e293b" stroke="#e2e8f0" strokeWidth="2" strokeDasharray="5 4" className="anim-spin" />
+          <rect x="166" y="62" width="68" height="44" rx="6" fill="#1e3a8a" stroke="#93c5fd" strokeWidth="2" />
+          <line x1="125" y1="54" x2="125" y2="20" stroke="#22c55e" strokeWidth="4" strokeDasharray="6 4" className="anim-flow-up" />
+          <text x="125" y="132" fill="#fde047" fontSize="9.5" textAnchor="middle">{tagCode}</text>
+          <text x="200" y="88" fill="#dbeafe" fontSize="9" textAnchor="middle">380V</text>
+        </svg>
+      )}
+
+      {type === 'mov' && (
+        <svg viewBox="0 0 320 155" className="w-full h-36">
+          <line x1="28" y1="104" x2="292" y2="104" stroke="#16a34a" strokeWidth="6" strokeDasharray="8 6" className="anim-flow" />
+          <circle cx="160" cy="104" r="18" fill="#eab308" stroke="#fef08a" strokeWidth="2" />
+          <rect x="155" y="60" width="10" height="28" fill="#cbd5e1" />
+          <rect x="132" y="28" width="56" height="34" rx="6" fill="#dc2626" stroke="#fca5a5" strokeWidth="2" />
+          <text x="160" y="49" fill="#fff" fontSize="9" fontWeight="bold" textAnchor="middle">MOV</text>
+          <text x="160" y="140" fill="#fde047" fontSize="9.5" textAnchor="middle">{tagCode}</text>
+        </svg>
+      )}
+
+      {type === 'strainer' && (
+        <svg viewBox="0 0 320 155" className="w-full h-36">
+          <line x1="24" y1="82" x2="112" y2="82" stroke="#16a34a" strokeWidth="5" strokeDasharray="8 6" className="anim-flow" />
+          <rect x="112" y="44" width="96" height="74" rx="8" fill="#475569" stroke="#cbd5e1" strokeWidth="2.5" />
+          <rect x="134" y="54" width="52" height="54" fill="none" stroke="#38bdf8" strokeWidth="2" strokeDasharray="3 3" />
+          <line x1="208" y1="82" x2="296" y2="82" stroke="#22c55e" strokeWidth="5" strokeDasharray="8 6" className="anim-flow" />
+          <text x="160" y="34" fill="#38bdf8" fontSize="9.5" textAnchor="middle">PDT Differential Mesh</text>
+        </svg>
+      )}
+
+      {type === 'flow_tank' && (
+        <svg viewBox="0 0 320 155" className="w-full h-36">
+          <rect x="78" y="34" width="164" height="96" rx="4" fill="#1e293b" stroke="#cbd5e1" strokeWidth="2.5" />
+          <rect x="82" y="64" width="156" height="63" fill="#14532d" opacity="0.88" />
+          <line x1="18" y1="54" x2="78" y2="54" stroke="#4ade80" strokeWidth="4.5" strokeDasharray="7 5" className="anim-flow" />
+          <line x1="242" y1="112" x2="302" y2="112" stroke="#22c55e" strokeWidth="5" strokeDasharray="7 5" className="anim-flow" />
+          <text x="160" y="96" fill="#dcfce7" fontSize="10" textAnchor="middle">خزان جريان النفط</text>
+        </svg>
+      )}
+
+      {type === 'water_seal' && (
+        <svg viewBox="0 0 320 155" className="w-full h-36">
+          <rect x="70" y="42" width="180" height="86" rx="8" fill="#1c1917" stroke="#94a3b8" strokeWidth="2.5" />
+          <rect x="74" y="84" width="172" height="40" fill="#0e7490" opacity="0.82" />
+          <path d="M 32 54 L 122 54 L 122 108" fill="none" stroke="#facc15" strokeWidth="4.5" strokeDasharray="7 5" className="anim-flow" />
+          <path d="M 196 64 L 222 64 L 222 18" fill="none" stroke="#fb923c" strokeWidth="4.5" strokeDasharray="7 5" className="anim-flow-up" />
+          <text x="160" y="108" fill="#e0f2fe" fontSize="9.5" textAnchor="middle">حاجز الماء المانع لرجوع الشعلة</text>
+        </svg>
+      )}
+
+      {(type === 'power_station' || type === 'building') && (
+        <svg viewBox="0 0 320 155" className="w-full h-36">
+          <rect x="65" y="42" width="190" height="86" rx="6" fill="#1e293b" stroke="#94a3b8" strokeWidth="2" />
+          <rect x="92" y="58" width="46" height="32" rx="3" fill="#0ea5e9" opacity="0.35" stroke="#38bdf8" />
+          <rect x="182" y="58" width="46" height="32" rx="3" fill="#0ea5e9" opacity="0.35" stroke="#38bdf8" />
+          <rect x="145" y="88" width="30" height="40" fill="#334155" stroke="#cbd5e1" />
+          <text x="160" y="30" fill="#fbbf24" fontSize="10" textAnchor="middle">{tagCode}</text>
+        </svg>
+      )}
+
       <div className="mt-1 flex items-center justify-between px-1 text-[10px] text-stone-400">
         <span>مقطع توضيحي لطريقة العمل</span>
         <span className="font-mono-num text-amber-400">{tagCode}</span>

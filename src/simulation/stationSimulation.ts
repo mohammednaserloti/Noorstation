@@ -2,11 +2,29 @@ import {
   ActiveFaultScenario,
   ControlValveId,
   CvControllerSettings,
+  FeederBreakerId,
   FluidType,
   ManifoldWellState,
+  PlcAlarmEntry,
+  PlcFaultFlags,
+  PlcMode,
+  PlcMovId,
+  PlcMovState,
+  PlcPumpId,
+  PlcPumpState,
+  PlcState,
+  RuhrPanelFaults,
+  RuhrPanelState,
   SeparatorId,
   SimulationState,
+  SwitchgearFaults,
+  SwitchgearState,
 } from '../scene/types';
+import {
+  evaluateRuhrPanel,
+  isRuhrBaySupplied,
+  RUHR_EMKO_CHANNELS,
+} from '../data/ruhrPanelModel';
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -47,7 +65,10 @@ function createInitialManualValves(): Record<string, number> {
     pump_a_suction_valve: 1.0,
     pump_b_suction_valve: 1.0,
     pump_c_suction_valve: 1.0,
-    roher_suction_valve: 0.0,
+    roher_suction_valve: 1.0,
+    ruhr_gas_air_valve: 0.0,
+    pumps_to_meter_valve: 1.0,
+    pumps_to_tanks_valve: 1.0,
     export_line_valve: 1.0,
     scrubber_drain_valve: 0.0,
     sep_test_drain_valve: 0.0,
@@ -150,6 +171,145 @@ function createInitialCvMotion(): Record<ControlValveId, number> {
   };
 }
 
+function createInitialRuhrState(): RuhrPanelState {
+  return {
+    greenSelectorOn: false,
+    modeSelector: '2',
+    resetLatched: false,
+    runCmd: false,
+    motorRunning: false,
+    buzzerLatched: false,
+    buzzerSilenced: false,
+    lampTestUntilSec: -1,
+    sparePressCount: 0,
+    suctionPressureBar: 2.1,
+    dischargePressureBar: 2.1,
+    emkoTemps: RUHR_EMKO_CHANNELS.map((c) => c.ambientC),
+    emkoTempOverrides: RUHR_EMKO_CHANNELS.map(() => null),
+    voltageV: 0,
+    currentA: [0, 0, 0],
+    faults: {
+      suctionPs: false,
+      dischargePs: false,
+      mcc: false,
+      esd: false,
+      spareTrip: false,
+    },
+  };
+}
+
+function createInitialSwitchgearState(): SwitchgearState {
+  return {
+    sourceSelector: 'utility',
+    utilityBreakerClosed: true,
+    extLightingOn: true,
+    compSelector: 'a',
+    compARunCmd: true,
+    compBRunCmd: false,
+    feeders: {
+      prod_inst: true,
+      elec_ctrl_room: true,
+      cathodic_prot: true,
+      liquefaction_telecom: true,
+      safety_caravans: true,
+      fire_bldg: true,
+      metering_bldg: true,
+      telecom_tower: true,
+      canteen_bldg: true,
+    },
+    ro: {
+      powerOn: true,
+      runCmd: false,
+      running: false,
+      faultActive: false,
+      emergencyLatched: false,
+      voltageV: 381,
+      currentA: [0, 0, 0],
+    },
+    ruhr: createInitialRuhrState(),
+    faults: {
+      utilityLoss: false,
+      extLightingTrip: false,
+      compAFault: false,
+      compBFault: false,
+      feederFaults: {},
+    },
+  };
+}
+
+function createInitialPlcState(): PlcState {
+  const mkMov = (open: boolean): PlcMovState => ({
+    position: open ? 'open' : 'closed',
+    opening: open ? 1 : 0,
+    remote: true,
+    fault: false,
+  });
+  const mkPump = (running: boolean, amp: number): PlcPumpState => ({
+    running,
+    remote: true,
+    faultTrip: false,
+    faultKind: 'none',
+    currentA: running ? amp : 0,
+    speedPct: running ? 96 : 0,
+  });
+
+  return {
+    mode: 'auto',
+    transferActive: true,
+    recircActive: false,
+    soundOn: true,
+    movs: {
+      mov_001: mkMov(true),
+      mov_002: mkMov(true),
+      mov_003: mkMov(false),
+      mov_004: mkMov(false),
+      mov_005: mkMov(false),
+      mov_006: mkMov(true),
+      mov_007: mkMov(true),
+      mov_008: mkMov(false),
+      mov_009: mkMov(false),
+    },
+    pumps: {
+      p101a: mkPump(true, 18.4),
+      p101b: mkPump(false, 0),
+      p102a: mkPump(true, 64.2),
+      p102b: mkPump(false, 0),
+    },
+    sic010a: 100,
+    sic010b: 0,
+    fic010a: 86,
+    fic010b: 0,
+    pdt001a: 0.14,
+    pdt001b: 0.02,
+    pt010: 0.21,
+    pt012: 0.11,
+    pt014: 2.8,
+    pt016: 0.19,
+    pt019a: 7.98,
+    pt019b: 0.35,
+    ft010a: 42.0,
+    ft010b: 0.0,
+    buzrganTotalM3: 96420,
+    faults: {
+      strainerAClog: false,
+      strainerBClog: false,
+      p101aWindingHH: false,
+      p102bSealLeak: false,
+    },
+    alarms: [
+      {
+        id: 'alm_p102b_init',
+        tag: 'LT_102B_B_BRN_ALM',
+        message: 'PUMP_102B_PUMP_SEAL_LEAKAGE_HIHI (جاهز للاستعداد)',
+        severity: 'ALM',
+        active: false,
+        acked: true,
+        timestampSec: 0,
+      },
+    ],
+  };
+}
+
 export function createInitialSimulationState(): SimulationState {
   return {
     running: true,
@@ -188,6 +348,11 @@ export function createInitialSimulationState(): SimulationState {
     highFlareLoad: 0.72,
     lowFlareLoad: 0.65,
     sumpLevel: 0.35,
+    flowTankALevel: 62.0,
+    flowTankBLevel: 58.0,
+    powerStationBreakerClosed: true,
+    waterSealLevelPct: 68.0,
+    plc: createInitialPlcState(),
     valveTrains: {
       test_oil: { upBlockOpen: true, downBlockOpen: true, bypassOpen: false, manualCvOverride: null },
       sep1_oil: { upBlockOpen: true, downBlockOpen: true, bypassOpen: false, manualCvOverride: null },
@@ -213,6 +378,12 @@ export function createInitialSimulationState(): SimulationState {
         levelSetpoint: 35.0,
         pressureSetpoint: 10.0,
         gaugeGlassOpen: true,
+        gaugeGlassTopValveOpen: true,
+        gaugeGlassBottomValveOpen: true,
+        gaugeGlassDrainOpen: false,
+        gaugeGlassLevel: 35.0,
+        gaugeGlassDrainWarnSec: 0,
+        gaugeGlassDrainWarningActive: false,
         floatIsolated: false,
         floatTopValveOpen: true,
         floatBottomValveOpen: true,
@@ -240,6 +411,12 @@ export function createInitialSimulationState(): SimulationState {
         levelSetpoint: 35.0,
         pressureSetpoint: 10.0,
         gaugeGlassOpen: true,
+        gaugeGlassTopValveOpen: true,
+        gaugeGlassBottomValveOpen: true,
+        gaugeGlassDrainOpen: false,
+        gaugeGlassLevel: 35.0,
+        gaugeGlassDrainWarnSec: 0,
+        gaugeGlassDrainWarningActive: false,
         floatIsolated: false,
         floatTopValveOpen: true,
         floatBottomValveOpen: true,
@@ -267,6 +444,12 @@ export function createInitialSimulationState(): SimulationState {
         levelSetpoint: 35.0,
         pressureSetpoint: 5.0,
         gaugeGlassOpen: true,
+        gaugeGlassTopValveOpen: true,
+        gaugeGlassBottomValveOpen: true,
+        gaugeGlassDrainOpen: false,
+        gaugeGlassLevel: 35.0,
+        gaugeGlassDrainWarnSec: 0,
+        gaugeGlassDrainWarningActive: false,
         floatIsolated: false,
         floatTopValveOpen: true,
         floatBottomValveOpen: true,
@@ -294,6 +477,12 @@ export function createInitialSimulationState(): SimulationState {
         levelSetpoint: 15.0,
         pressureSetpoint: 0.0,
         gaugeGlassOpen: true,
+        gaugeGlassTopValveOpen: true,
+        gaugeGlassBottomValveOpen: true,
+        gaugeGlassDrainOpen: false,
+        gaugeGlassLevel: 15.0,
+        gaugeGlassDrainWarnSec: 0,
+        gaugeGlassDrainWarningActive: false,
         floatIsolated: false,
         floatTopValveOpen: true,
         floatBottomValveOpen: true,
@@ -307,6 +496,7 @@ export function createInitialSimulationState(): SimulationState {
         emptyAlarmActive: false,
       },
     },
+    switchgear: createInitialSwitchgearState(),
     activeFault: 'none',
     faultResolvedReport: null,
   };
@@ -344,7 +534,13 @@ export function saveSimulationState(sim: SimulationState): void {
       testPdTotalM3: sim.testPdTotalM3,
       exportTotalM3: sim.exportTotalM3,
       sumpLevel: sim.sumpLevel,
+      flowTankALevel: sim.flowTankALevel,
+      flowTankBLevel: sim.flowTankBLevel,
+      powerStationBreakerClosed: sim.powerStationBreakerClosed,
+      waterSealLevelPct: sim.waterSealLevelPct,
+      plc: sim.plc,
       separators: sim.separators,
+      switchgear: sim.switchgear,
       speed: sim.speed,
     };
     window.localStorage.setItem(STATION_STORAGE_KEY, JSON.stringify(payload));
@@ -415,7 +611,77 @@ export function loadSimulationState(): SimulationState {
       testPdTotalM3: typeof parsed.testPdTotalM3 === 'number' ? parsed.testPdTotalM3 : base.testPdTotalM3,
       exportTotalM3: typeof parsed.exportTotalM3 === 'number' ? parsed.exportTotalM3 : base.exportTotalM3,
       sumpLevel: typeof parsed.sumpLevel === 'number' ? clamp(parsed.sumpLevel, 0.05, 0.95) : base.sumpLevel,
+      flowTankALevel:
+        typeof parsed.flowTankALevel === 'number' ? clamp(parsed.flowTankALevel, 4, 96) : base.flowTankALevel,
+      flowTankBLevel:
+        typeof parsed.flowTankBLevel === 'number' ? clamp(parsed.flowTankBLevel, 4, 96) : base.flowTankBLevel,
+      powerStationBreakerClosed:
+        parsed.powerStationBreakerClosed ?? base.powerStationBreakerClosed,
+      waterSealLevelPct:
+        typeof parsed.waterSealLevelPct === 'number'
+          ? clamp(parsed.waterSealLevelPct, 15, 95)
+          : base.waterSealLevelPct,
+      plc: parsed.plc
+        ? {
+            ...base.plc,
+            ...parsed.plc,
+            movs: { ...base.plc.movs, ...(parsed.plc.movs || {}) },
+            pumps: { ...base.plc.pumps, ...(parsed.plc.pumps || {}) },
+            faults: { ...base.plc.faults, ...(parsed.plc.faults || {}) },
+            alarms: Array.isArray(parsed.plc.alarms) ? parsed.plc.alarms : base.plc.alarms,
+          }
+        : base.plc,
       separators: mergedSeps,
+      switchgear: parsed.switchgear
+        ? {
+            ...base.switchgear,
+            ...parsed.switchgear,
+            feeders: {
+              ...base.switchgear.feeders,
+              ...(parsed.switchgear.feeders || {}),
+            },
+            ro: {
+              ...base.switchgear.ro,
+              ...(parsed.switchgear.ro || {}),
+              currentA: parsed.switchgear.ro?.currentA
+                ? ([...parsed.switchgear.ro.currentA] as [number, number, number])
+                : base.switchgear.ro.currentA,
+            },
+            ruhr: {
+              ...base.switchgear.ruhr,
+              ...(parsed.switchgear.ruhr || {}),
+              emkoTemps:
+                Array.isArray(parsed.switchgear.ruhr?.emkoTemps) &&
+                parsed.switchgear.ruhr.emkoTemps.length === RUHR_EMKO_CHANNELS.length
+                  ? parsed.switchgear.ruhr.emkoTemps.map((v, idx) =>
+                      typeof v === 'number' && Number.isFinite(v)
+                        ? v
+                        : base.switchgear.ruhr.emkoTemps[idx],
+                    )
+                  : [...base.switchgear.ruhr.emkoTemps],
+              emkoTempOverrides:
+                Array.isArray(parsed.switchgear.ruhr?.emkoTempOverrides) &&
+                parsed.switchgear.ruhr.emkoTempOverrides.length === RUHR_EMKO_CHANNELS.length
+                  ? [...parsed.switchgear.ruhr.emkoTempOverrides]
+                  : [...base.switchgear.ruhr.emkoTempOverrides],
+              currentA: parsed.switchgear.ruhr?.currentA
+                ? ([...parsed.switchgear.ruhr.currentA] as [number, number, number])
+                : ([...base.switchgear.ruhr.currentA] as [number, number, number]),
+              faults: {
+                ...base.switchgear.ruhr.faults,
+                ...(parsed.switchgear.ruhr?.faults || {}),
+              },
+            },
+            faults: {
+              ...base.switchgear.faults,
+              ...(parsed.switchgear.faults || {}),
+              feederFaults: {
+                ...base.switchgear.faults.feederFaults,
+                ...(parsed.switchgear.faults?.feederFaults || {}),
+              },
+            },
+          }
+        : base.switchgear,
       speed: parsed.speed === 2 || parsed.speed === 4 ? parsed.speed : 1,
     };
 
@@ -484,6 +750,41 @@ export function setSeparatorFloatValve(
         floatBottomValveOpen,
         floatDrainOpen,
         floatIsolated,
+      },
+    },
+  };
+}
+
+/**
+ * Independent Gauge Glass (مبين المستوى) valve control.
+ * Never affects float chamber, level controller, or control valves.
+ */
+export function setSeparatorGaugeGlassValve(
+  prev: SimulationState,
+  sepId: SeparatorId,
+  valve: 'top' | 'bottom' | 'drain',
+  open: boolean,
+): SimulationState {
+  const s = prev.separators[sepId];
+  const gaugeGlassTopValveOpen = valve === 'top' ? open : s.gaugeGlassTopValveOpen;
+  const gaugeGlassBottomValveOpen = valve === 'bottom' ? open : s.gaugeGlassBottomValveOpen;
+  const gaugeGlassDrainOpen = valve === 'drain' ? open : s.gaugeGlassDrainOpen;
+  const gaugeGlassOpen = gaugeGlassTopValveOpen || gaugeGlassBottomValveOpen;
+  const unisolatedDrain =
+    gaugeGlassDrainOpen && (gaugeGlassTopValveOpen || gaugeGlassBottomValveOpen);
+
+  return {
+    ...prev,
+    separators: {
+      ...prev.separators,
+      [sepId]: {
+        ...s,
+        gaugeGlassOpen,
+        gaugeGlassTopValveOpen,
+        gaugeGlassBottomValveOpen,
+        gaugeGlassDrainOpen,
+        gaugeGlassDrainWarnSec: unisolatedDrain ? s.gaugeGlassDrainWarnSec : 0,
+        gaugeGlassDrainWarningActive: unisolatedDrain,
       },
     },
   };
@@ -741,14 +1042,764 @@ export function injectFaultScenario(
     base.separators.sep_3.carryOverActive = true;
     base.lowFlareLoad = 1.35;
   } else if (scenario === 'power_blackout') {
-    // Main electrical switchgear / Generator A trips off -> electric compressors stop and air pressure fails!
+    // Main electrical switchgear / Utility supply trips off -> electric compressors stop and air pressure fails!
     base.powerOk = false;
     base.generatorsRunning = { a: false, b: false };
     base.dieselRunning = false;
     base.airTankBar = 1.05;
+    base.switchgear.utilityBreakerClosed = false;
+    base.switchgear.ro.powerOn = false;
+    base.switchgear.ro.running = false;
+    base.switchgear.ro.runCmd = false;
+    base.switchgear.ro.voltageV = 0;
+    base.switchgear.ro.currentA = [0, 0, 0];
+    base.switchgear.ruhr.motorRunning = false;
+    base.switchgear.ruhr.runCmd = false;
+    base.switchgear.ruhr.voltageV = 0;
+    base.switchgear.ruhr.currentA = [0, 0, 0];
+  } else if (scenario === 'h2s_pump_leak') {
+    // Toxic H2S gas leak from Reciprocating Pump B packing/gland under operating pressure!
+    base = setManualValveOpening(base, 'pump_b_suction_valve', 1.0);
+    base = setManualValveOpening(base, 'pumps_gas_train_bv1', 1.0);
+    base = setManualValveOpening(base, 'pumps_gas_train_bv2', 1.0);
   }
 
   return base;
+}
+
+export function operateSwitchgearControl(
+  prev: SimulationState,
+  controlId: string,
+): { next: SimulationState; blockedReason?: string } {
+  const sg: SwitchgearState = {
+    ...prev.switchgear,
+    feeders: { ...prev.switchgear.feeders },
+    ro: {
+      ...prev.switchgear.ro,
+      currentA: [...prev.switchgear.ro.currentA] as [number, number, number],
+    },
+    ruhr: {
+      ...prev.switchgear.ruhr,
+      emkoTemps: [...prev.switchgear.ruhr.emkoTemps],
+      emkoTempOverrides: [...prev.switchgear.ruhr.emkoTempOverrides],
+      currentA: [...prev.switchgear.ruhr.currentA] as [number, number, number],
+      faults: { ...prev.switchgear.ruhr.faults },
+    },
+    faults: {
+      ...prev.switchgear.faults,
+      feederFaults: { ...(prev.switchgear.faults?.feederFaults || {}) },
+    },
+  };
+  let activeElecComp = prev.activeElecComp;
+  let powerOk = prev.powerOk;
+  let generatorsRunning = { ...prev.generatorsRunning };
+  let blockedReason: string | undefined;
+
+  if (controlId === 'sg_source_selector') {
+    sg.sourceSelector = sg.sourceSelector === 'utility' ? 'generator' : 'utility';
+  } else if (controlId === 'sg_utility_breaker') {
+    if (!sg.utilityBreakerClosed && sg.faults.utilityLoss) {
+      blockedReason = 'يوجد عطل/انقطاع في خط الوطنية — أزل العطل أو حوّل السلكتر للمولدات.';
+    } else {
+      sg.utilityBreakerClosed = !sg.utilityBreakerClosed;
+      if (sg.utilityBreakerClosed && sg.sourceSelector === 'utility') {
+        powerOk = true;
+      }
+    }
+  } else if (controlId === 'sg_ext_lighting') {
+    if (!sg.extLightingOn && sg.faults.extLightingTrip) {
+      blockedReason = 'قاطع الإنارة الخارجية مفصول بسبب عطل (Trip) — أزل العطل أولاً.';
+    } else {
+      sg.extLightingOn = !sg.extLightingOn;
+    }
+  } else if (controlId === 'sg_comp_ab_selector') {
+    sg.compSelector = sg.compSelector === 'a' ? 'b' : 'a';
+    activeElecComp = sg.compSelector;
+    if (sg.compSelector === 'a' && !sg.faults.compAFault) {
+      sg.compARunCmd = true;
+    } else if (sg.compSelector === 'b' && !sg.faults.compBFault) {
+      sg.compBRunCmd = true;
+    }
+  } else if (controlId === 'sg_comp_a_on') {
+    if (sg.faults.compAFault) {
+      blockedReason = 'الضاغطة A متوقفة بسبب عطل حماية حراري (Fault) — أزل العطل أولاً.';
+    } else {
+      sg.compARunCmd = true;
+      sg.compSelector = 'a';
+      activeElecComp = 'a';
+    }
+  } else if (controlId === 'sg_comp_a_off') {
+    sg.compARunCmd = false;
+    if (sg.compSelector === 'a' && sg.compBRunCmd && !sg.faults.compBFault) {
+      activeElecComp = 'b';
+    }
+  } else if (controlId === 'sg_comp_b_on') {
+    if (sg.faults.compBFault) {
+      blockedReason = 'الضاغطة B متوقفة بسبب عطل حماية حراري (Fault) — أزل العطل أولاً.';
+    } else {
+      sg.compBRunCmd = true;
+      sg.compSelector = 'b';
+      activeElecComp = 'b';
+    }
+  } else if (controlId === 'sg_comp_b_off') {
+    sg.compBRunCmd = false;
+    if (sg.compSelector === 'b' && sg.compARunCmd && !sg.faults.compAFault) {
+      activeElecComp = 'a';
+    }
+  } else if (controlId.startsWith('sg_feeder_')) {
+    const feederKey = controlId.replace('sg_feeder_', '') as FeederBreakerId;
+    if (feederKey in sg.feeders) {
+      if (!sg.feeders[feederKey] && sg.faults.feederFaults[feederKey]) {
+        blockedReason = 'هذا المغذي مفصول بعطل قصر/حمل زائد — أزل العطل أولاً قبل إعادة التوصيل.';
+      } else {
+        sg.feeders[feederKey] = !sg.feeders[feederKey];
+      }
+    }
+  } else if (controlId === 'ro_btn_emergency') {
+    sg.ro.emergencyLatched = !sg.ro.emergencyLatched;
+    if (sg.ro.emergencyLatched) {
+      sg.ro.runCmd = false;
+      sg.ro.running = false;
+      sg.ro.currentA = [0, 0, 0];
+    }
+  } else if (controlId === 'ro_btn_on') {
+    if (!sg.ro.powerOn) {
+      blockedReason = 'لا توجد تغذية كهربائية (لمبة POWER مطفأة) — تأكد من القاطع الرئيسي أو المولدة.';
+    } else if (sg.ro.emergencyLatched) {
+      blockedReason = 'زر EMERGENCY مضغوط — حرّر زر الطوارئ أولاً ثم اضغط ON من جديد.';
+    } else if (sg.ro.faultActive) {
+      blockedReason = 'يوجد عطل نشط (FAULT) في منظومة الروهر — أزل العطل أولاً قبل إعادة التشغيل.';
+    } else {
+      sg.ro.runCmd = true;
+      sg.ro.running = true;
+      sg.ro.currentA = [14.2, 14.5, 14.1];
+    }
+  } else if (controlId === 'ro_btn_off') {
+    sg.ro.runCmd = false;
+    sg.ro.running = false;
+    sg.ro.currentA = [0, 0, 0];
+  }
+
+  // Evaluate RO bus feed to Ruhr Pump Panel first
+  const busUp =
+    sg.sourceSelector === 'utility'
+      ? powerOk && sg.utilityBreakerClosed && !sg.faults.utilityLoss
+      : generatorsRunning.a || generatorsRunning.b;
+  sg.ro.powerOn = busUp;
+  sg.ro.voltageV = busUp ? 381 : 0;
+  sg.ro.running = sg.ro.powerOn && sg.ro.runCmd && !sg.ro.emergencyLatched && !sg.ro.faultActive;
+  if (!sg.ro.running) {
+    sg.ro.currentA = [0, 0, 0];
+  }
+
+  const roSupplied = busUp && sg.ro.running && !sg.ro.emergencyLatched && !sg.ro.faultActive;
+  const ruhr = sg.ruhr;
+
+  if (controlId === 'ruhr_green_selector') {
+    ruhr.greenSelectorOn = !ruhr.greenSelectorOn;
+    if (ruhr.greenSelectorOn) {
+      if (roSupplied) {
+        ruhr.resetLatched = false;
+        ruhr.buzzerLatched = true;
+        ruhr.buzzerSilenced = false;
+      } else {
+        blockedReason =
+          'لا توجد تغذية 220/380V لبنل الروهر — شغّل قسم الروهر في السويج گير (زر ON) أولاً.';
+      }
+    } else {
+      ruhr.resetLatched = false;
+      ruhr.runCmd = false;
+      ruhr.motorRunning = false;
+      ruhr.buzzerLatched = false;
+      ruhr.buzzerSilenced = false;
+      ruhr.currentA = [0, 0, 0];
+    }
+  } else if (controlId === 'ruhr_mode_selector') {
+    const order: ('2' | '0' | '1')[] = ['2', '0', '1'];
+    const idx = order.indexOf(ruhr.modeSelector);
+    ruhr.modeSelector = order[(idx + 1) % order.length];
+    if (ruhr.modeSelector === '0') {
+      ruhr.runCmd = false;
+      ruhr.motorRunning = false;
+      ruhr.currentA = [0, 0, 0];
+    }
+  } else if (controlId === 'ruhr_btn_silent') {
+    if (!roSupplied || !ruhr.greenSelectorOn) {
+      blockedReason = 'لا يوجد جهد سيطرة 24V — فعّل قسم الروهر (ON) ثم السلكتر الأخضر أولاً.';
+    } else {
+      ruhr.buzzerSilenced = true;
+    }
+  } else if (controlId === 'ruhr_btn_reset') {
+    if (!roSupplied || !ruhr.greenSelectorOn) {
+      blockedReason = 'لا يوجد جهد سيطرة 24V — فعّل قسم الروهر (ON) ثم السلكتر الأخضر أولاً.';
+    } else {
+      const ev = evaluateRuhrPanel(ruhr, prev.simTimeSec, roSupplied);
+      if (ev.anyTripCondition) {
+        blockedReason =
+          'يوجد عطل أو قفل حماية نشط (ESD / MCC / P.S. / حرارة HH) — عالج السبب أولاً قبل الضغط على Reset.';
+      } else {
+        ruhr.resetLatched = true;
+        ruhr.buzzerLatched = false;
+        ruhr.buzzerSilenced = false;
+      }
+    }
+  } else if (controlId === 'ruhr_btn_ltest') {
+    if (!roSupplied || !ruhr.greenSelectorOn) {
+      blockedReason = 'لا يوجد جهد سيطرة 24V — شغّل السلكتر الأخضر لاختبار اللمبات.';
+    } else {
+      ruhr.lampTestUntilSec = prev.simTimeSec + 3.0;
+    }
+  } else if (controlId === 'ruhr_btn_spare_green') {
+    ruhr.sparePressCount += 1;
+  } else if (controlId === 'ruhr_btn_start') {
+    const ev = evaluateRuhrPanel(ruhr, prev.simTimeSec, roSupplied);
+    if (!roSupplied) {
+      blockedReason = 'لا توجد تغذية كهربائية من قسم الروهر — اضغط ON في السويج گير أولاً.';
+    } else if (!ruhr.greenSelectorOn) {
+      blockedReason = 'شغّل السلكتر سويج الأخضر في بنل مضخة الروهر أولاً لتجهيز 24V.';
+    } else if (ruhr.modeSelector === '0') {
+      blockedReason = 'مفتاح الاختيار الأسود على الوضع 0 (إيقاف) — حوّله إلى الوضع 2 (Remote) للتشغيل.';
+    } else if (ruhr.modeSelector !== '2') {
+      blockedReason =
+        'مفتاح الاختيار على الوضع 1 (Local) — التشغيل من زر I يعمل في وضع الريموت (2) فقط.';
+    } else if (!ruhr.resetLatched) {
+      blockedReason = 'البنل غير جاهز — اضغط Silent ثم Reset حتى تضيء لمبة Ready الخضراء.';
+    } else if (ev.anyTripCondition) {
+      blockedReason = 'يوجد فصل حماية نشط (Trip) يمنع إقلاع المضخة!';
+    } else {
+      ruhr.runCmd = true;
+      ruhr.motorRunning = true;
+      ruhr.currentA = [31.6, 32.1, 31.8];
+    }
+  } else if (controlId === 'ruhr_btn_stop') {
+    ruhr.runCmd = false;
+    ruhr.motorRunning = false;
+    ruhr.currentA = [0, 0, 0];
+  }
+
+  // Final sync of Ruhr running & voltages
+  if (!roSupplied || !ruhr.greenSelectorOn) {
+    ruhr.motorRunning = false;
+    ruhr.runCmd = false;
+    if (!roSupplied) {
+      ruhr.resetLatched = false;
+      ruhr.buzzerLatched = false;
+    }
+  }
+  const evAfter = evaluateRuhrPanel(ruhr, prev.simTimeSec, roSupplied);
+  if (evAfter.anyTripCondition || !evAfter.ready) {
+    ruhr.motorRunning = false;
+    if (evAfter.anyTripCondition) {
+      ruhr.runCmd = false;
+      ruhr.resetLatched = false;
+    }
+  }
+  ruhr.voltageV = roSupplied ? sg.ro.voltageV : 0;
+  if (!ruhr.motorRunning) {
+    ruhr.currentA = [0, 0, 0];
+  }
+
+  return {
+    next: {
+      ...prev,
+      activeElecComp,
+      powerOk,
+      generatorsRunning,
+      switchgear: sg,
+    },
+    blockedReason,
+  };
+}
+
+export function setRuhrModeSelector(
+  prev: SimulationState,
+  mode: '2' | '0' | '1',
+): SimulationState {
+  const ruhr: RuhrPanelState = {
+    ...prev.switchgear.ruhr,
+    emkoTemps: [...prev.switchgear.ruhr.emkoTemps],
+    emkoTempOverrides: [...prev.switchgear.ruhr.emkoTempOverrides],
+    currentA: [...prev.switchgear.ruhr.currentA] as [number, number, number],
+    faults: { ...prev.switchgear.ruhr.faults },
+    modeSelector: mode,
+  };
+  if (mode === '0') {
+    ruhr.runCmd = false;
+    ruhr.motorRunning = false;
+    ruhr.currentA = [0, 0, 0];
+  }
+  return {
+    ...prev,
+    switchgear: {
+      ...prev.switchgear,
+      ruhr,
+    },
+  };
+}
+
+export function setRuhrFaultFlag(
+  prev: SimulationState,
+  key: keyof RuhrPanelFaults,
+  val: boolean,
+): SimulationState {
+  const ruhr: RuhrPanelState = {
+    ...prev.switchgear.ruhr,
+    emkoTemps: [...prev.switchgear.ruhr.emkoTemps],
+    emkoTempOverrides: [...prev.switchgear.ruhr.emkoTempOverrides],
+    currentA: [...prev.switchgear.ruhr.currentA] as [number, number, number],
+    faults: {
+      ...prev.switchgear.ruhr.faults,
+      [key]: val,
+    },
+  };
+  if (val) {
+    ruhr.runCmd = false;
+    ruhr.motorRunning = false;
+    ruhr.resetLatched = false;
+    ruhr.currentA = [0, 0, 0];
+    if (ruhr.greenSelectorOn && isRuhrBaySupplied(prev)) {
+      ruhr.buzzerLatched = true;
+      ruhr.buzzerSilenced = false;
+    }
+  }
+  return {
+    ...prev,
+    switchgear: {
+      ...prev.switchgear,
+      ruhr,
+    },
+  };
+}
+
+export function setRuhrEmkoTempOverride(
+  prev: SimulationState,
+  index: number,
+  val: number | null,
+): SimulationState {
+  const nextOverrides = [...prev.switchgear.ruhr.emkoTempOverrides];
+  if (index >= 0 && index < nextOverrides.length) {
+    nextOverrides[index] = val;
+  }
+  const ruhr: RuhrPanelState = {
+    ...prev.switchgear.ruhr,
+    emkoTemps: [...prev.switchgear.ruhr.emkoTemps],
+    emkoTempOverrides: nextOverrides,
+    currentA: [...prev.switchgear.ruhr.currentA] as [number, number, number],
+    faults: { ...prev.switchgear.ruhr.faults },
+  };
+  const ch = RUHR_EMKO_CHANNELS[index];
+  if (ch && val !== null && val >= ch.highC && ruhr.greenSelectorOn && isRuhrBaySupplied(prev)) {
+    ruhr.buzzerLatched = true;
+    ruhr.buzzerSilenced = false;
+    if (val >= ch.highHighC) {
+      ruhr.runCmd = false;
+      ruhr.motorRunning = false;
+      ruhr.resetLatched = false;
+      ruhr.currentA = [0, 0, 0];
+    }
+  }
+  return {
+    ...prev,
+    switchgear: {
+      ...prev.switchgear,
+      ruhr,
+    },
+  };
+}
+
+export function triggerRoFault(prev: SimulationState): SimulationState {
+  return {
+    ...prev,
+    switchgear: {
+      ...prev.switchgear,
+      ro: {
+        ...prev.switchgear.ro,
+        faultActive: true,
+        runCmd: false,
+        running: false,
+        currentA: [0, 0, 0],
+      },
+      ruhr: {
+        ...prev.switchgear.ruhr,
+        runCmd: false,
+        motorRunning: false,
+        voltageV: 0,
+        currentA: [0, 0, 0],
+      },
+    },
+  };
+}
+
+export function clearRoFault(prev: SimulationState): SimulationState {
+  return {
+    ...prev,
+    switchgear: {
+      ...prev.switchgear,
+      ro: {
+        ...prev.switchgear.ro,
+        faultActive: false,
+      },
+    },
+  };
+}
+
+export function setSwitchgearSectionFault(
+  prev: SimulationState,
+  faultKey: keyof Omit<SwitchgearFaults, 'feederFaults'> | 'feeder',
+  active: boolean,
+  feederId?: FeederBreakerId,
+): SimulationState {
+  const sg = prev.switchgear;
+  const nextFaults: SwitchgearFaults = {
+    ...sg.faults,
+    feederFaults: { ...(sg.faults?.feederFaults || {}) },
+  };
+  const nextFeeders = { ...sg.feeders };
+  let utilityBreakerClosed = sg.utilityBreakerClosed;
+  let extLightingOn = sg.extLightingOn;
+  let compARunCmd = sg.compARunCmd;
+  let compBRunCmd = sg.compBRunCmd;
+
+  if (faultKey === 'utilityLoss') {
+    nextFaults.utilityLoss = active;
+    if (active) utilityBreakerClosed = false;
+  } else if (faultKey === 'extLightingTrip') {
+    nextFaults.extLightingTrip = active;
+    if (active) extLightingOn = false;
+  } else if (faultKey === 'compAFault') {
+    nextFaults.compAFault = active;
+    if (active) compARunCmd = false;
+  } else if (faultKey === 'compBFault') {
+    nextFaults.compBFault = active;
+    if (active) compBRunCmd = false;
+  } else if (faultKey === 'feeder' && feederId) {
+    nextFaults.feederFaults[feederId] = active;
+    if (active) nextFeeders[feederId] = false;
+  }
+
+  return {
+    ...prev,
+    switchgear: {
+      ...sg,
+      utilityBreakerClosed,
+      extLightingOn,
+      compARunCmd,
+      compBRunCmd,
+      feeders: nextFeeders,
+      faults: nextFaults,
+    },
+  };
+}
+
+export function clearAllSwitchgearFaults(prev: SimulationState): SimulationState {
+  return {
+    ...prev,
+    switchgear: {
+      ...prev.switchgear,
+      ro: {
+        ...prev.switchgear.ro,
+        faultActive: false,
+      },
+      ruhr: {
+        ...prev.switchgear.ruhr,
+        emkoTempOverrides: prev.switchgear.ruhr.emkoTempOverrides.map(() => null),
+        faults: {
+          suctionPs: false,
+          dischargePs: false,
+          mcc: false,
+          esd: false,
+          spareTrip: false,
+        },
+      },
+      faults: {
+        utilityLoss: false,
+        extLightingTrip: false,
+        compAFault: false,
+        compBFault: false,
+        feederFaults: {},
+      },
+    },
+  };
+}
+
+export type PlcAction =
+  | { type: 'set_mode'; mode: PlcMode }
+  | { type: 'set_mov'; id: PlcMovId; open: boolean }
+  | { type: 'toggle_mov_remote'; id: PlcMovId }
+  | { type: 'set_pump'; id: PlcPumpId; run: boolean }
+  | { type: 'toggle_pump_remote'; id: PlcPumpId }
+  | { type: 'set_transfer'; active: boolean }
+  | { type: 'set_recirc'; active: boolean }
+  | { type: 'toggle_sound' }
+  | { type: 'ack_all' }
+  | { type: 'reset_all' }
+  | { type: 'set_fault'; key: keyof PlcFaultFlags; active: boolean }
+  | { type: 'set_sic'; which: 'a' | 'b'; value: number }
+  | { type: 'set_fic'; which: 'a' | 'b'; value: number };
+
+function isPowerStationLive(sim: SimulationState): boolean {
+  const sg = sim.switchgear;
+  const utilityLive = sim.powerOk && sg.utilityBreakerClosed && !sg.faults.utilityLoss;
+  const generatorLive = sim.generatorsRunning.a || sim.generatorsRunning.b;
+  const busEnergized = sg.sourceSelector === 'utility' ? utilityLive : generatorLive;
+  return busEnergized && sim.powerStationBreakerClosed;
+}
+
+function clonePlc(plc: PlcState): PlcState {
+  const movs = { ...plc.movs };
+  (Object.keys(movs) as PlcMovId[]).forEach((k) => {
+    movs[k] = { ...movs[k] };
+  });
+  const pumps = { ...plc.pumps };
+  (Object.keys(pumps) as PlcPumpId[]).forEach((k) => {
+    pumps[k] = { ...pumps[k] };
+  });
+  return {
+    ...plc,
+    movs,
+    pumps,
+    faults: { ...plc.faults },
+    alarms: plc.alarms.map((a) => ({ ...a })),
+  };
+}
+
+function pushPlcAlarm(
+  alarms: PlcAlarmEntry[],
+  id: string,
+  tag: string,
+  message: string,
+  severity: 'HH' | 'H' | 'ALM',
+  active: boolean,
+  timestampSec: number,
+): PlcAlarmEntry[] {
+  const idx = alarms.findIndex((a) => a.id === id);
+  if (idx >= 0) {
+    const existing = alarms[idx];
+    const next = [...alarms];
+    next[idx] = {
+      ...existing,
+      active,
+      acked: active && !existing.active ? false : existing.acked,
+      timestampSec: active && !existing.active ? timestampSec : existing.timestampSec,
+    };
+    return next;
+  }
+  if (!active) return alarms;
+  return [
+    {
+      id,
+      tag,
+      message,
+      severity,
+      active,
+      acked: false,
+      timestampSec,
+    },
+    ...alarms,
+  ].slice(0, 12);
+}
+
+export function setPowerStationBreaker(
+  prev: SimulationState,
+  closed: boolean,
+): SimulationState {
+  const nextPlc = clonePlc(prev.plc);
+  if (!closed) {
+    (Object.keys(nextPlc.pumps) as PlcPumpId[]).forEach((pid) => {
+      nextPlc.pumps[pid].running = false;
+      nextPlc.pumps[pid].currentA = 0;
+      nextPlc.pumps[pid].speedPct = 0;
+    });
+  }
+  return {
+    ...prev,
+    powerStationBreakerClosed: closed,
+    plc: nextPlc,
+  };
+}
+
+export function operatePlcControl(
+  prev: SimulationState,
+  action: PlcAction,
+): { next: SimulationState; blockedReason?: string } {
+  const plc = clonePlc(prev.plc);
+  const pwrOk = isPowerStationLive(prev);
+  let blockedReason: string | undefined;
+
+  if (action.type === 'set_mode') {
+    plc.mode = action.mode;
+    if (action.mode === 'off') {
+      (Object.keys(plc.pumps) as PlcPumpId[]).forEach((pid) => {
+        plc.pumps[pid].running = false;
+        plc.pumps[pid].currentA = 0;
+        plc.pumps[pid].speedPct = 0;
+      });
+      plc.transferActive = false;
+      plc.recircActive = false;
+    }
+  } else if (action.type === 'toggle_sound') {
+    plc.soundOn = !plc.soundOn;
+  } else if (action.type === 'ack_all') {
+    plc.alarms = plc.alarms.map((a) => ({ ...a, acked: true }));
+  } else if (action.type === 'reset_all') {
+    plc.faults = {
+      strainerAClog: false,
+      strainerBClog: false,
+      p101aWindingHH: false,
+      p102bSealLeak: false,
+    };
+    (Object.keys(plc.pumps) as PlcPumpId[]).forEach((pid) => {
+      plc.pumps[pid].faultTrip = false;
+      plc.pumps[pid].faultKind = 'none';
+    });
+    plc.alarms = plc.alarms.map((a) => ({ ...a, active: false, acked: true }));
+  } else if (action.type === 'set_fault') {
+    plc.faults[action.key] = action.active;
+    if (action.key === 'p101aWindingHH' && action.active) {
+      plc.pumps.p101a.running = false;
+      plc.pumps.p101a.faultTrip = true;
+      plc.pumps.p101a.faultKind = 'winding_hh';
+      plc.pumps.p101a.currentA = 0;
+      plc.pumps.p101a.speedPct = 0;
+    }
+    if (action.key === 'p102bSealLeak' && action.active) {
+      plc.pumps.p102b.running = false;
+      plc.pumps.p102b.faultTrip = true;
+      plc.pumps.p102b.faultKind = 'seal_leak';
+      plc.pumps.p102b.currentA = 0;
+      plc.pumps.p102b.speedPct = 0;
+    }
+  } else if (action.type === 'toggle_mov_remote') {
+    plc.movs[action.id].remote = !plc.movs[action.id].remote;
+  } else if (action.type === 'toggle_pump_remote') {
+    plc.pumps[action.id].remote = !plc.pumps[action.id].remote;
+  } else if (action.type === 'set_mov') {
+    if (!pwrOk) {
+      blockedReason = 'لا توجد تغذية من Power Station — أغلق القاطع في جملون Power Station لتشغيل مشغلات MOV.';
+    } else if (plc.mode === 'off') {
+      blockedReason = 'لوحة PLC على الوضع OFF — حوّلها إلى AUTO أو MANUAL أولاً.';
+    } else {
+      plc.movs[action.id].position = action.open ? 'open' : 'closed';
+      // Snap halfway smoothly; stepSimulation finishes full stroke
+      if (action.open && plc.movs[action.id].opening < 0.55) {
+        plc.movs[action.id].opening = 0.6;
+      } else if (!action.open && plc.movs[action.id].opening > 0.45) {
+        plc.movs[action.id].opening = 0.4;
+      }
+      if (action.id === 'mov_005') {
+        plc.recircActive = action.open;
+      }
+    }
+  } else if (action.type === 'set_pump') {
+    const pid = action.id;
+    if (!action.run) {
+      plc.pumps[pid].running = false;
+      plc.pumps[pid].currentA = 0;
+      plc.pumps[pid].speedPct = 0;
+    } else if (!pwrOk) {
+      blockedReason = 'لا توجد تغذية من Power Station لمضخات الخزانات!';
+    } else if (plc.mode === 'off') {
+      blockedReason = 'مفتاح PLC على الوضع OFF — اختر AUTO أو MANUAL للتشغيل.';
+    } else if (!plc.pumps[pid].remote) {
+      blockedReason = `المضخة ${pid.toUpperCase()} على وضع LOCAL — حوّلها إلى REMOTE من نافذة PLC.`;
+    } else if (pid === 'p101a' && plc.faults.p101aWindingHH) {
+      blockedReason = 'عطل حرارة ملفات HH على P-101A — أزل العطل ثم Reset All أولاً.';
+    } else if (pid === 'p102b' && plc.faults.p102bSealLeak) {
+      blockedReason = 'عطل تسرب حشوة HH على P-102B — عالج العطل ثم Reset All أولاً.';
+    } else {
+      const tankSum = prev.flowTankALevel + prev.flowTankBLevel;
+      if (pid === 'p101a') {
+        if (tankSum <= 10) {
+          blockedReason = 'مستوى خزانات الجريان منخفض جداً (<10%).';
+        } else if (plc.movs.mov_001.opening < 0.5 || plc.movs.mov_002.opening < 0.5) {
+          blockedReason = 'إنترلوك: افتح صمامي MOV-001 و MOV-002 بالكامل قبل تشغيل P-101A.';
+        } else {
+          plc.pumps.p101a.running = true;
+          plc.pumps.p101a.faultTrip = false;
+          plc.pumps.p101a.faultKind = 'none';
+        }
+      } else if (pid === 'p101b') {
+        if (tankSum <= 10) {
+          blockedReason = 'مستوى خزانات الجريان منخفض جداً (<10%).';
+        } else if (plc.movs.mov_003.opening < 0.5 || plc.movs.mov_004.opening < 0.5) {
+          blockedReason = 'إنترلوك: افتح صمامي MOV-003 و MOV-004 بالكامل قبل تشغيل P-101B.';
+        } else {
+          plc.pumps.p101b.running = true;
+          plc.pumps.p101b.faultTrip = false;
+          plc.pumps.p101b.faultKind = 'none';
+        }
+      } else if (pid === 'p102a') {
+        if (!plc.pumps.p101a.running && !plc.pumps.p101b.running) {
+          blockedReason = 'إنترلوك: شغّل إحدى مضخات البوستر (P-101A أو P-101B) قبل المضخة الرئيسية P-102A.';
+        } else if (plc.movs.mov_006.opening < 0.5 || plc.movs.mov_007.opening < 0.5) {
+          blockedReason = 'إنترلوك: افتح صمامي MOV-006 و MOV-007 بالكامل قبل تشغيل P-102A.';
+        } else {
+          plc.pumps.p102a.running = true;
+          plc.pumps.p102a.faultTrip = false;
+          plc.pumps.p102a.faultKind = 'none';
+        }
+      } else if (pid === 'p102b') {
+        if (!plc.pumps.p101a.running && !plc.pumps.p101b.running) {
+          blockedReason = 'إنترلوك: شغّل إحدى مضخات البوستر (P-101A أو P-101B) قبل المضخة الرئيسية P-102B.';
+        } else if (plc.movs.mov_008.opening < 0.5 || plc.movs.mov_009.opening < 0.5) {
+          blockedReason = 'إنترلوك: افتح صمامي MOV-008 و MOV-009 بالكامل قبل تشغيل P-102B.';
+        } else {
+          plc.pumps.p102b.running = true;
+          plc.pumps.p102b.faultTrip = false;
+          plc.pumps.p102b.faultKind = 'none';
+        }
+      }
+    }
+  } else if (action.type === 'set_transfer') {
+    if (!pwrOk && action.active) {
+      blockedReason = 'أغلق قاطع Power Station أولاً لبدء الضخ.';
+    } else if (plc.mode === 'off' && action.active) {
+      blockedReason = 'حوّل وضع PLC من OFF إلى AUTO أو MANUAL لبدء التصدير.';
+    } else {
+      plc.transferActive = action.active;
+      if (action.active) {
+        plc.movs.mov_001.position = 'open';
+        plc.movs.mov_001.opening = 1;
+        plc.movs.mov_002.position = 'open';
+        plc.movs.mov_002.opening = 1;
+        plc.movs.mov_006.position = 'open';
+        plc.movs.mov_006.opening = 1;
+        plc.movs.mov_007.position = 'open';
+        plc.movs.mov_007.opening = 1;
+        if (!plc.faults.p101aWindingHH) {
+          plc.pumps.p101a.running = true;
+        }
+        plc.pumps.p102a.running = true;
+      } else {
+        plc.pumps.p102a.running = false;
+        plc.pumps.p102b.running = false;
+        plc.pumps.p101a.running = false;
+        plc.pumps.p101b.running = false;
+      }
+    }
+  } else if (action.type === 'set_recirc') {
+    if (!pwrOk && action.active) {
+      blockedReason = 'لا توجد تغذية من Power Station لتحريك صمام التدوير MOV-005.';
+    } else {
+      plc.recircActive = action.active;
+      plc.movs.mov_005.position = action.active ? 'open' : 'closed';
+      plc.movs.mov_005.opening = action.active ? 1 : 0;
+    }
+  } else if (action.type === 'set_sic') {
+    if (action.which === 'a') plc.sic010a = clamp(action.value, 0, 100);
+    else plc.sic010b = clamp(action.value, 0, 100);
+  } else if (action.type === 'set_fic') {
+    if (action.which === 'a') plc.fic010a = clamp(action.value, 0, 100);
+    else plc.fic010b = clamp(action.value, 0, 100);
+  }
+
+  return {
+    next: {
+      ...prev,
+      plc,
+    },
+    blockedReason,
+  };
 }
 
 export function stepSimulation(prev: SimulationState, rawDt: number): SimulationState {
@@ -787,14 +1838,169 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
       sep_2: { ...prev.separators.sep_2 },
       sep_3: { ...prev.separators.sep_3 },
     },
+    switchgear: {
+      ...prev.switchgear,
+      feeders: { ...prev.switchgear.feeders },
+      ro: {
+        ...prev.switchgear.ro,
+        currentA: [...prev.switchgear.ro.currentA] as [number, number, number],
+      },
+      ruhr: {
+        ...prev.switchgear.ruhr,
+        emkoTemps: [...prev.switchgear.ruhr.emkoTemps],
+        emkoTempOverrides: [...prev.switchgear.ruhr.emkoTempOverrides],
+        currentA: [...prev.switchgear.ruhr.currentA] as [number, number, number],
+        faults: { ...prev.switchgear.ruhr.faults },
+      },
+      faults: {
+        ...prev.switchgear.faults,
+        feederFaults: { ...(prev.switchgear.faults?.feederFaults || {}) },
+      },
+    },
+    plc: clonePlc(prev.plc),
   };
 
   const getValveOpen = (id: string, fallback = 1): number =>
     next.manualValves[id] !== undefined ? clamp(next.manualValves[id], 0, 1) : fallback;
 
-  // 1. Electrical & Instrument Air System (Air Tank Drain bleeds tank independently!)
-  const hasGridOrGen = prev.powerOk && (prev.generatorsRunning.a || prev.generatorsRunning.b);
-  const compRunning = prev.instrumentAirOk && (hasGridOrGen || prev.dieselRunning);
+  // 1. Electrical Switchgear, RO Unit & Instrument Air System
+  const sg = next.switchgear;
+  const utilityLive = prev.powerOk && sg.utilityBreakerClosed && !sg.faults.utilityLoss;
+  const generatorLive = prev.generatorsRunning.a || prev.generatorsRunning.b;
+  const busEnergized =
+    sg.sourceSelector === 'utility' ? utilityLive : generatorLive;
+
+  if (sg.faults.extLightingTrip) sg.extLightingOn = false;
+  if (sg.faults.compAFault) sg.compARunCmd = false;
+  if (sg.faults.compBFault) sg.compBRunCmd = false;
+  (Object.keys(sg.faults.feederFaults) as FeederBreakerId[]).forEach((fk) => {
+    if (sg.faults.feederFaults[fk]) sg.feeders[fk] = false;
+  });
+
+  const compARunning =
+    busEnergized &&
+    !sg.faults.compAFault &&
+    sg.compARunCmd &&
+    (sg.compSelector === 'a' || !sg.compBRunCmd || sg.faults.compBFault);
+  const compBRunning =
+    busEnergized &&
+    !sg.faults.compBFault &&
+    sg.compBRunCmd &&
+    (sg.compSelector === 'b' || !sg.compARunCmd || sg.faults.compAFault);
+  if (compARunning && !compBRunning) next.activeElecComp = 'a';
+  else if (compBRunning && !compARunning) next.activeElecComp = 'b';
+
+  // RO Section (Bay 7) live evaluation & trial readings
+  sg.ro.powerOn = busEnergized;
+  if (!sg.ro.powerOn || sg.ro.emergencyLatched || sg.ro.faultActive) {
+    sg.ro.running = false;
+    if (sg.ro.emergencyLatched || sg.ro.faultActive) {
+      sg.ro.runCmd = false;
+    }
+  } else {
+    sg.ro.running = sg.ro.runCmd;
+  }
+  const elecRipple = Math.sin(next.simTimeSec * 1.3);
+  sg.ro.voltageV = sg.ro.powerOn
+    ? Math.round((381 + elecRipple * 1.8) * 10) / 10
+    : 0;
+  sg.ro.currentA = sg.ro.running
+    ? [
+        Math.round((14.2 + Math.sin(next.simTimeSec * 1.7) * 0.25) * 10) / 10,
+        Math.round((14.5 + Math.cos(next.simTimeSec * 1.4) * 0.25) * 10) / 10,
+        Math.round((14.1 + Math.sin(next.simTimeSec * 1.1 + 1.2) * 0.22) * 10) / 10,
+      ]
+    : [0, 0, 0];
+
+  // 1B. Ruhr Pump 2-Door Panel live EMKO thermal & pressure evaluation
+  const prevRoSupplied = isRuhrBaySupplied(prev);
+  const roSupplied = isRuhrBaySupplied(next);
+  const evalPrevRuhr = evaluateRuhrPanel(prev.switchgear.ruhr, prev.simTimeSec, prevRoSupplied);
+  const ruhr = sg.ruhr;
+
+  if (!roSupplied) {
+    ruhr.motorRunning = false;
+    ruhr.runCmd = false;
+    ruhr.resetLatched = false;
+    ruhr.buzzerLatched = false;
+    ruhr.buzzerSilenced = false;
+  } else if (!ruhr.greenSelectorOn) {
+    ruhr.motorRunning = false;
+    ruhr.runCmd = false;
+    ruhr.resetLatched = false;
+    ruhr.buzzerLatched = false;
+    ruhr.buzzerSilenced = false;
+  }
+
+  // EMKO thermal dynamics for TE1..TE7
+  ruhr.emkoTemps = RUHR_EMKO_CHANNELS.map((ch, idx) => {
+    const targetC = ruhr.motorRunning ? ch.runningNominalC : ch.ambientC;
+    const rate = ruhr.motorRunning ? 0.14 : 0.09;
+    return Math.round(approach(ruhr.emkoTemps[idx] ?? ch.ambientC, targetC, rate, dt) * 10) / 10;
+  });
+
+  // Live Suction & Discharge Pressures (bar)
+  const roherSucOpen = getValveOpen('roher_suction_valve', 1);
+  const expOpenNow = getValveOpen('export_line_valve', 1);
+  const sep3HeadOk = prev.separators.sep_3.level > 2.2;
+  const targetSucBar =
+    roherSucOpen > 0.04 && sep3HeadOk
+      ? ruhr.motorRunning
+        ? 1.85 + Math.sin(next.simTimeSec * 1.1) * 0.05
+        : 2.15
+      : 0.22;
+  ruhr.suctionPressureBar =
+    Math.round(approach(ruhr.suctionPressureBar, targetSucBar, 2.2, dt) * 100) / 100;
+
+  const targetDisBar =
+    ruhr.motorRunning && roherSucOpen > 0.04 && sep3HeadOk
+      ? expOpenNow > 0.04
+        ? 11.4 + Math.sin(next.simTimeSec * 1.8) * 0.16
+        : 16.9
+      : ruhr.suctionPressureBar;
+  ruhr.dischargePressureBar =
+    Math.round(approach(ruhr.dischargePressureBar, targetDisBar, 2.4, dt) * 100) / 100;
+
+  // Automatic pressure switch trips if running dry or blocked discharge
+  if (ruhr.motorRunning && (roherSucOpen <= 0.04 || !sep3HeadOk)) {
+    ruhr.faults.suctionPs = true;
+  }
+  if (ruhr.motorRunning && expOpenNow <= 0.04 && ruhr.dischargePressureBar >= 15.2) {
+    ruhr.faults.dischargePs = true;
+  }
+
+  const evalNowRuhr = evaluateRuhrPanel(ruhr, next.simTimeSec, roSupplied);
+  if (evalNowRuhr.anyTripCondition || !evalNowRuhr.power24V) {
+    ruhr.motorRunning = false;
+    ruhr.runCmd = false;
+    if (evalNowRuhr.anyTripCondition) {
+      ruhr.resetLatched = false;
+    }
+  } else if (ruhr.runCmd && evalNowRuhr.ready && ruhr.modeSelector === '2') {
+    ruhr.motorRunning = true;
+  } else {
+    ruhr.motorRunning = false;
+  }
+
+  const wasAlarming = evalPrevRuhr.anyTripCondition || evalPrevRuhr.anyTempWarning;
+  const nowAlarming = evalNowRuhr.anyTripCondition || evalNowRuhr.anyTempWarning;
+  if (!wasAlarming && nowAlarming && evalNowRuhr.power24V) {
+    ruhr.buzzerLatched = true;
+    ruhr.buzzerSilenced = false;
+  } else if (!nowAlarming && evalNowRuhr.ready) {
+    ruhr.buzzerLatched = false;
+  }
+
+  ruhr.voltageV = roSupplied ? sg.ro.voltageV : 0;
+  ruhr.currentA = ruhr.motorRunning
+    ? [
+        Math.round((31.6 + Math.sin(next.simTimeSec * 1.9) * 0.45) * 10) / 10,
+        Math.round((32.1 + Math.cos(next.simTimeSec * 1.6) * 0.45) * 10) / 10,
+        Math.round((31.8 + Math.sin(next.simTimeSec * 1.3 + 0.9) * 0.4) * 10) / 10,
+      ]
+    : [0, 0, 0];
+
+  const compRunning = prev.instrumentAirOk && (compARunning || compBRunning || prev.dieselRunning);
   const airHeaderOpenAmt = getValveOpen('air_header_valve', prev.airHeaderValveOpen ? 1 : 0);
   const airDrainAmt = getValveOpen('air_tank_drain_valve', prev.airTankDrainOpen ? 1 : 0);
   next.airTankDrainOpen = airDrainAmt > 0.04;
@@ -883,6 +2089,44 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
     const posReset = ctrl.posResetTrim ?? 0;
     const sigPct = clamp(sigFrac * 100, 0, 100);
     return clamp(20 + (sigPct - 20) * posSpan + posZero * 10 + posReset * 8, 0, 100) / 100;
+  };
+
+  // Independent Gauge Glass level & safety drain check (never touches controllers or float!)
+  const updateGaugeGlass = (s: SimulationState['separators'][SeparatorId]): number => {
+    const topOpen = s.gaugeGlassTopValveOpen;
+    const botOpen = s.gaugeGlassBottomValveOpen;
+    const drainOpen = s.gaugeGlassDrainOpen;
+    s.gaugeGlassOpen = topOpen || botOpen;
+
+    if (!topOpen && !botOpen) {
+      // Properly isolated: warning clears and Drain lowers ONLY the glass tube safely!
+      s.gaugeGlassDrainWarningActive = false;
+      s.gaugeGlassDrainWarnSec = 0;
+      if (drainOpen) {
+        s.gaugeGlassLevel = Math.max(0, s.gaugeGlassLevel - 28.0 * dt);
+      }
+      return 0;
+    }
+
+    if (drainOpen) {
+      // Un-isolated Drain! Immediate warning; after 6s grace period crude leaks out & empties separator!
+      s.gaugeGlassDrainWarningActive = true;
+      s.gaugeGlassDrainWarnSec += dt;
+      s.gaugeGlassLevel = approach(s.gaugeGlassLevel, Math.max(0, s.level - 3.5), 3.0, dt);
+      if (s.gaugeGlassDrainWarnSec >= 6.0) {
+        return topOpen && botOpen ? 48.0 : 34.0;
+      }
+      return 0;
+    }
+
+    s.gaugeGlassDrainWarningActive = false;
+    s.gaugeGlassDrainWarnSec = 0;
+    if (topOpen && botOpen) {
+      s.gaugeGlassLevel = approach(s.gaugeGlassLevel, s.level, 6.5, dt);
+    } else if (botOpen) {
+      s.gaugeGlassLevel = approach(s.gaugeGlassLevel, s.level, 2.0, dt);
+    }
+    return 0;
   };
 
   // Helper to update a separator
@@ -1018,8 +2262,9 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
     const drainValveOpen = getValveOpen(`${id}_drain_valve`, s.drainOpen ? 1 : 0);
     const floatTopDrainLoss =
       s.floatDrainOpen && (s.floatTopValveOpen || s.floatBottomValveOpen) ? 2.2 : 0;
+    const gaugeGlassDrainLoss = updateGaugeGlass(s);
     s.drainOpen = drainValveOpen > 0.04;
-    const drainLoss = drainValveOpen * 4.5 + floatTopDrainLoss;
+    const drainLoss = drainValveOpen * 4.5 + floatTopDrainLoss + gaugeGlassDrainLoss;
 
     const pdPathOpenFactor =
       id === 'sep_test'
@@ -1040,6 +2285,9 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
     const levelFillRate = id === 'sep_test' ? 0.068 : 0.052;
     const netOil = s.oilInFlow - rawOutletDemand - drainLoss;
     s.level = clamp(s.level + netOil * levelFillRate * dt, 0.0, 59.0);
+    if (gaugeGlassDrainLoss > 0) {
+      s.level = Math.max(0.0, s.level - (gaugeGlassDrainLoss * 0.22) * dt);
+    }
 
     // If vessel empties (e.g. full oil bypass opened -> vessel drained!), liquid seal fails & clean downstream oil feed collapses!
     s.emptyAlarmActive = active && s.level <= 3.5;
@@ -1243,19 +2491,46 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
       ? (pumpAFactor + pumpBFactor + pumpCFactor) * clamp(0.2 + exportLineOpen * 0.8, 0, 1)
       : 0;
 
+  // Reciprocating Pumps Dual Path:
+  // Path 1 -> Metering Station (منظومة العدادات) -> Direct Export
+  // Path 2 -> Flow Tanks A & B (الخزانات)
+  const toMeterOpen = getValveOpen('pumps_to_meter_valve', 1);
+  const toTanksOpen = getValveOpen('pumps_to_tanks_valve', 1);
+  const pathSum = Math.max(0.001, toMeterOpen + toTanksOpen);
+  const anyRecipPathOpen = toMeterOpen > 0.04 || toTanksOpen > 0.04;
+  const recipOutFactor = anyRecipPathOpen ? clamp(Math.max(toMeterOpen, toTanksOpen), 0.25, 1.0) : 0;
+
   const effectivePumpFlow = hasGasDrive ? activePumpEquiv * 48.0 * effectivePumpGasOpen : 0;
-  sep3.oilOutFlow = sep3.level > 2.2 ? effectivePumpFlow : 0;
+  const roherSucAmt = getValveOpen('roher_suction_valve', 1);
+  const roherFlow =
+    sg.ruhr.motorRunning && roherSucAmt > 0.04 && exportLineOpen > 0.04
+      ? 28.0 * roherSucAmt * clamp(0.2 + exportLineOpen * 0.8, 0, 1)
+      : 0;
+  sep3.oilOutFlow = sep3.level > 2.2 ? (effectivePumpFlow + roherFlow) * recipOutFactor : 0;
+
+  const recipToMeterFlow =
+    anyRecipPathOpen && exportLineOpen > 0.04
+      ? sep3.oilOutFlow * (toMeterOpen / pathSum) * exportLineOpen
+      : 0;
+  const recipToTanksFlow =
+    anyRecipPathOpen && exportLineOpen > 0.04
+      ? sep3.oilOutFlow * (toTanksOpen / pathSum) * exportLineOpen
+      : 0;
 
   const sep3DrainAmt = getValveOpen('sep_3_drain_valve', sep3.drainOpen ? 1 : 0);
   const sep3FloatLoss =
     sep3.floatDrainOpen && (sep3.floatTopValveOpen || sep3.floatBottomValveOpen) ? 1.8 : 0;
+  const sep3GaugeLoss = updateGaugeGlass(sep3);
   sep3.drainOpen = sep3DrainAmt > 0.04;
-  const sep3DrainLoss = sep3DrainAmt * 3.2 + sep3FloatLoss;
+  const sep3DrainLoss = sep3DrainAmt * 3.2 + sep3FloatLoss + sep3GaugeLoss;
   sep3.level = clamp(
     sep3.level + (sep3.oilInFlow - sep3.oilOutFlow - sep3DrainLoss) * 0.048 * dt,
     0.0,
     59.0,
   );
+  if (sep3GaugeLoss > 0) {
+    sep3.level = Math.max(0.0, sep3.level - (sep3GaugeLoss * 0.22) * dt);
+  }
   sep3.emptyAlarmActive = sep3.level <= 2.6;
   sep3.carryOverActive = sep3.level >= 50.0;
   sep3.blowByActive = sep3.level <= 3.0 && activePumpEquiv > 0.1;
@@ -1270,9 +2545,194 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
   // Low-level / no-gas automatic stop flag for alarms (clears automatically when gas resumes)
   next.pumpsTrippedByLowLevel = !hasGasDrive && (sep3.level <= 2.6 || scrubberGasSupply <= 0.12);
 
-  // Export Metering
-  next.exportRateM3h = sep3.oilOutFlow * exportLineOpen;
+  // Direct Export Metering (Path 1 -> منظومة العدادات)
+  next.exportRateM3h = recipToMeterFlow;
   next.exportTotalM3 += (next.exportRateM3h / 3600) * dt;
+
+  // 2B. Flow Tanks + Tank Pumps (P-101A/B, P-102A/B, Strainers, MOV-001..009) & Water Seal Drum
+  const plc = next.plc;
+  const powerStationLive = isPowerStationLive(next);
+
+  // Smoothly actuate MOV-001..009 when Power Station is live
+  (Object.keys(plc.movs) as PlcMovId[]).forEach((mid) => {
+    const mov = plc.movs[mid];
+    const targetOpen = mov.position === 'open' ? 1.0 : 0.0;
+    if (powerStationLive && plc.mode !== 'off') {
+      mov.opening = clamp(approach(mov.opening, targetOpen, 2.4, dt), 0, 1);
+      if (Math.abs(mov.opening - targetOpen) < 0.02) mov.opening = targetOpen;
+    }
+  });
+  plc.recircActive = plc.movs.mov_005.opening > 0.4;
+
+  const tankSumNow = next.flowTankALevel + next.flowTankBLevel;
+  // Booster & Main Pump interlocks
+  if (!powerStationLive || plc.mode === 'off' || tankSumNow <= 8) {
+    plc.pumps.p101a.running = false;
+    plc.pumps.p101b.running = false;
+    plc.pumps.p102a.running = false;
+    plc.pumps.p102b.running = false;
+  }
+
+  if (plc.faults.p101aWindingHH) {
+    plc.pumps.p101a.running = false;
+    plc.pumps.p101a.faultTrip = true;
+    plc.pumps.p101a.faultKind = 'winding_hh';
+  }
+  if (plc.faults.p102bSealLeak) {
+    plc.pumps.p102b.running = false;
+    plc.pumps.p102b.faultTrip = true;
+    plc.pumps.p102b.faultKind = 'seal_leak';
+  }
+
+  if (plc.pumps.p101a.running && (plc.movs.mov_001.opening < 0.35 || plc.movs.mov_002.opening < 0.35)) {
+    plc.pumps.p101a.running = false;
+    plc.pumps.p101a.faultTrip = true;
+    plc.pumps.p101a.faultKind = 'interlock';
+  }
+  if (plc.pumps.p101b.running && (plc.movs.mov_003.opening < 0.35 || plc.movs.mov_004.opening < 0.35)) {
+    plc.pumps.p101b.running = false;
+    plc.pumps.p101b.faultTrip = true;
+    plc.pumps.p101b.faultKind = 'interlock';
+  }
+
+  const anyBoosterOn = plc.pumps.p101a.running || plc.pumps.p101b.running;
+  if (plc.pumps.p102a.running && (!anyBoosterOn || plc.movs.mov_006.opening < 0.35 || plc.movs.mov_007.opening < 0.35)) {
+    plc.pumps.p102a.running = false;
+    plc.pumps.p102a.faultTrip = true;
+    plc.pumps.p102a.faultKind = 'interlock';
+  }
+  if (plc.pumps.p102b.running && (!anyBoosterOn || plc.movs.mov_008.opening < 0.35 || plc.movs.mov_009.opening < 0.35)) {
+    plc.pumps.p102b.running = false;
+    plc.pumps.p102b.faultTrip = true;
+    plc.pumps.p102b.faultKind = 'interlock';
+  }
+
+  const trainAFlowFactor = plc.pumps.p101a.running
+    ? plc.movs.mov_001.opening * plc.movs.mov_002.opening * (plc.faults.strainerAClog ? 0.42 : 1.0)
+    : 0;
+  const trainBFlowFactor = plc.pumps.p101b.running
+    ? plc.movs.mov_003.opening * plc.movs.mov_004.opening * (plc.faults.strainerBClog ? 0.42 : 1.0)
+    : 0;
+
+  const targetPdtA = plc.faults.strainerAClog
+    ? 1.92 + Math.sin(next.simTimeSec * 1.4) * 0.05
+    : plc.pumps.p101a.running
+      ? 0.14 + Math.sin(next.simTimeSec * 1.1) * 0.02
+      : 0.02;
+  const targetPdtB = plc.faults.strainerBClog
+    ? 1.88 + Math.cos(next.simTimeSec * 1.4) * 0.05
+    : plc.pumps.p101b.running
+      ? 0.14 + Math.cos(next.simTimeSec * 1.1) * 0.02
+      : 0.02;
+  plc.pdt001a = Math.round(approach(plc.pdt001a, targetPdtA, 2.2, dt) * 100) / 100;
+  plc.pdt001b = Math.round(approach(plc.pdt001b, targetPdtB, 2.2, dt) * 100) / 100;
+
+  plc.pt010 = Math.round(
+    approach(plc.pt010, plc.movs.mov_001.opening > 0.3 ? (plc.faults.strainerAClog ? 0.08 : 0.21) : 0.04, 2.5, dt) * 100,
+  ) / 100;
+  plc.pt012 = Math.round(
+    approach(plc.pt012, plc.movs.mov_003.opening > 0.3 ? (plc.faults.strainerBClog ? 0.08 : 0.21) : 0.04, 2.5, dt) * 100,
+  ) / 100;
+
+  const boosterHdrBar = anyBoosterOn
+    ? 2.8 * clamp(trainAFlowFactor + trainBFlowFactor, 0.35, 1.2) * (1 - plc.movs.mov_005.opening * 0.32)
+    : 0.19;
+  plc.pt014 = Math.round(
+    approach(plc.pt014, plc.movs.mov_006.opening > 0.3 ? boosterHdrBar : 0.2, 2.6, dt) * 100,
+  ) / 100;
+  plc.pt016 = Math.round(
+    approach(plc.pt016, plc.movs.mov_008.opening > 0.3 ? boosterHdrBar : 0.19, 2.6, dt) * 100,
+  ) / 100;
+
+  const mainAScale = plc.pumps.p102a.running ? clamp(plc.sic010a / 100, 0.4, 1.1) * plc.movs.mov_007.opening : 0;
+  const mainBScale = plc.pumps.p102b.running ? clamp(plc.sic010b / 100, 0.4, 1.1) * plc.movs.mov_009.opening : 0;
+
+  plc.pt019a = Math.round(
+    approach(plc.pt019a, mainAScale > 0 ? 7.98 * clamp(mainAScale, 0.65, 1.05) : 0.35, 2.4, dt) * 100,
+  ) / 100;
+  plc.pt019b = Math.round(
+    approach(plc.pt019b, mainBScale > 0 ? 7.85 * clamp(mainBScale, 0.65, 1.05) : 0.35, 2.4, dt) * 100,
+  ) / 100;
+
+  plc.ft010a = Math.round(
+    approach(plc.ft010a, mainAScale > 0 ? 42.0 * mainAScale * clamp(plc.fic010a / 86, 0.45, 1.2) : 0, 2.4, dt) * 10,
+  ) / 10;
+  plc.ft010b = Math.round(
+    approach(plc.ft010b, mainBScale > 0 ? 42.0 * mainBScale * clamp(plc.fic010b / 86, 0.45, 1.2) : 0, 2.4, dt) * 10,
+  ) / 10;
+
+  plc.pumps.p101a.speedPct = plc.pumps.p101a.running ? 96 : 0;
+  plc.pumps.p101a.currentA = plc.pumps.p101a.running ? Math.round((18.4 + Math.sin(next.simTimeSec * 1.6) * 0.3) * 10) / 10 : 0;
+  plc.pumps.p101b.speedPct = plc.pumps.p101b.running ? 96 : 0;
+  plc.pumps.p101b.currentA = plc.pumps.p101b.running ? Math.round((18.2 + Math.cos(next.simTimeSec * 1.6) * 0.3) * 10) / 10 : 0;
+  plc.pumps.p102a.speedPct = plc.pumps.p102a.running ? plc.sic010a : 0;
+  plc.pumps.p102a.currentA = plc.pumps.p102a.running ? Math.round((64.2 * clamp(mainAScale, 0.5, 1.1) + Math.sin(next.simTimeSec * 1.4) * 0.7) * 10) / 10 : 0;
+  plc.pumps.p102b.speedPct = plc.pumps.p102b.running ? plc.sic010b : 0;
+  plc.pumps.p102b.currentA = plc.pumps.p102b.running ? Math.round((63.8 * clamp(mainBScale, 0.5, 1.1) + Math.cos(next.simTimeSec * 1.4) * 0.7) * 10) / 10 : 0;
+
+  const buzrganFlowM3h = plc.ft010a + plc.ft010b;
+  plc.buzrganTotalM3 += (buzrganFlowM3h / 3600) * dt;
+  plc.transferActive = plc.pumps.p102a.running || plc.pumps.p102b.running;
+
+  // Flow Tanks A & B Level Balance
+  const boosterDrawM3h =
+    (plc.pumps.p101a.running ? 36 * trainAFlowFactor : 0) +
+    (plc.pumps.p101b.running ? 36 * trainBFlowFactor : 0);
+  const recircReturnM3h = anyBoosterOn ? plc.movs.mov_005.opening * 24 : 0;
+  const tankNetM3h = recipToTanksFlow + recircReturnM3h - boosterDrawM3h;
+  const tankLevelDelta = tankNetM3h * 0.0085 * dt;
+  next.flowTankALevel = clamp(next.flowTankALevel + tankLevelDelta * 0.52, 6, 94);
+  next.flowTankBLevel = clamp(next.flowTankBLevel + tankLevelDelta * 0.48, 6, 94);
+
+  // Sync PLC Alarms cleanly
+  plc.alarms = pushPlcAlarm(
+    plc.alarms,
+    'alm_pdt001a',
+    'PDT-001A',
+    'STRAINER_A_DIFF_PRESS_HIGH_HIGH',
+    'HH',
+    plc.faults.strainerAClog || plc.pdt001a >= 1.5,
+    next.simTimeSec,
+  );
+  plc.alarms = pushPlcAlarm(
+    plc.alarms,
+    'alm_pdt001b',
+    'PDT-001B',
+    'STRAINER_B_DIFF_PRESS_HIGH_HIGH',
+    'HH',
+    plc.faults.strainerBClog || plc.pdt001b >= 1.5,
+    next.simTimeSec,
+  );
+  plc.alarms = pushPlcAlarm(
+    plc.alarms,
+    'alm_p101a_hh',
+    'TT_101A_W1_HH_TRIP',
+    'PUMP_101A_WINDING_TEMP_HH',
+    'HH',
+    plc.faults.p101aWindingHH || plc.pumps.p101a.faultTrip,
+    next.simTimeSec,
+  );
+  plc.alarms = pushPlcAlarm(
+    plc.alarms,
+    'alm_p102b_seal',
+    'LT_102B_B_BRN_ALM',
+    'PUMP_102B_PUMP_SEAL_LEAKAGE_HIHI',
+    'HH',
+    plc.faults.p102bSealLeak || plc.pumps.p102b.faultTrip,
+    next.simTimeSec,
+  );
+  plc.alarms = pushPlcAlarm(
+    plc.alarms,
+    'alm_pwr_stn',
+    'MCC_PWR_STN',
+    'POWER_STATION_BREAKER_TRIP_OFF',
+    'H',
+    !next.powerStationBreakerClosed,
+    next.simTimeSec,
+  );
+
+  // Ground Water Seal Drum level
+  next.waterSealLevelPct = clamp(68 + Math.sin(next.simTimeSec * 0.35) * 1.4, 55, 80);
 
   // Flare loads (Test/S1/S2 gas splits between Scrubber and High Flare; Scrubber excess + S3 + Pumps exhaust -> Low Flare)
   const upstreamCascadeDry =
@@ -1429,6 +2889,22 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
             'بتشغيل المولدة الاحتياطية (أو ضاغطة الديزل الطارئة)، أُعيد شحن خزان الهواء إلى مداه التشغيلي وعادت المحطة للاستقرار.',
         };
       }
+    } else if (next.activeFault === 'h2s_pump_leak') {
+      const pumpBSuc = getValveOpen('pump_b_suction_valve', 1);
+      const pgBv1Now = getValveOpen('pumps_gas_train_bv1', 1);
+      const pgBv2Now = getValveOpen('pumps_gas_train_bv2', 1);
+      if (pumpBSuc < 0.15 && (pgBv1Now < 0.15 || pgBv2Now < 0.15)) {
+        next.activeFault = 'none';
+        next.faultResolvedReport = {
+          scenario: 'h2s_pump_leak',
+          resolved: true,
+          resultTitleAr: 'تم عزل تسرب غاز H₂S السام في منطقة المضخات وتأمين المحطة!',
+          causeAr:
+            'فشل حشوة (Gland / Packing) المضخة الترددية B أدى لتسرّب غاز كبريتيد الهيدروجين السام (H₂S) مع استمرار تغذية النفط والغاز.',
+          fixSummaryAr:
+            'بعد الإخلاء بإتجاه الهواء نحو نقطة التجمع، تم عزل صمام سحب المضخة المتسربة B وإغلاق صمام تغذية غاز المضخات فأُوقف مصدر التسرب بالكامل.',
+        };
+      }
     }
   }
 
@@ -1449,18 +2925,22 @@ export function getPipeFlowRate(
 
   // Instrument air & 3-15 psi copper tubing
   if (fluidType === 'air') {
+    const sg = sim.switchgear;
+    const busLive =
+      sg.sourceSelector === 'utility'
+        ? sim.powerOk && sg.utilityBreakerClosed
+        : sim.generatorsRunning.a || sim.generatorsRunning.b;
+    const compALive = busLive && sg.compARunCmd && (sg.compSelector === 'a' || !sg.compBRunCmd);
+    const compBLive = busLive && sg.compBRunCmd && (sg.compSelector === 'b' || !sg.compARunCmd);
     if (pipeId.includes('comp_a')) {
-      const powered = sim.powerOk && (sim.generatorsRunning.a || sim.generatorsRunning.b);
-      return powered && sim.activeElecComp === 'a' ? 1.0 : 0;
+      return compALive ? 1.0 : 0;
     }
     if (pipeId.includes('comp_b')) {
-      const powered = sim.powerOk && (sim.generatorsRunning.a || sim.generatorsRunning.b);
-      return powered && sim.activeElecComp === 'b' ? 1.0 : 0;
+      return compBLive ? 1.0 : 0;
     }
     if (pipeId.includes('comp_diesel')) return sim.dieselRunning ? 1.1 : 0;
     if (pipeId === 'pipe_comp_hdr_to_air_tank') {
-      const powered = sim.powerOk && (sim.generatorsRunning.a || sim.generatorsRunning.b);
-      return powered || sim.dieselRunning ? 1.0 : 0;
+      return compALive || compBLive || sim.dieselRunning ? 1.0 : 0;
     }
     if (pipeId === 'pipe_air_tank_to_hdr_valve') {
       return sim.airTankBar > 1.2 && getV('air_header_valve', 1) > 0.04 ? getV('air_header_valve', 1) : 0;
@@ -1498,8 +2978,14 @@ export function getPipeFlowRate(
     return 0;
   }
 
-  // Roher pump is Out of Service
-  if (pipeId.includes('roher')) return 0;
+  // Live electric Roher pump oil suction/discharge flow
+  if (pipeId.includes('roher')) {
+    const roherSuc = getV('roher_suction_valve', 1);
+    const expOpen = getV('export_line_valve', 1);
+    if (!sim.switchgear.ruhr.motorRunning || roherSuc <= 0.04 || s3.level <= 2.2) return 0;
+    if (pipeId === 'pipe_roher_dis' && expOpen <= 0.04) return 0;
+    return clamp(roherSuc * 1.1, 0.25, 1.3);
+  }
 
   // Individual Manifold Wells 1..18 (dual-valve branches)
   if (pipeId.startsWith('pipe_well_')) {
@@ -1590,13 +3076,64 @@ export function getPipeFlowRate(
         ? getV('pump_c_suction_valve', 1) * 1.05
         : 0;
     }
-    if (pipeId === 'pipe_export_valve_to_tiein') {
-      return sim.exportRateM3h > 0.5 && expOpen > 0.04 ? clamp(sim.exportRateM3h / 64, 0.2, 1.5) : 0;
+    if (pipeId === 'pipe_export_valve_to_tiein' || pipeId.includes('recip_to_meter')) {
+      return nextMeterFlow(sim, expOpen, getV('pumps_to_meter_valve', 1));
+    }
+    if (pipeId.includes('pumps_to_tanks') || pipeId.includes('tank_feed')) {
+      const toTanks = getV('pumps_to_tanks_valve', 1);
+      return s3.oilOutFlow > 0.5 && expOpen > 0.04 && toTanks > 0.04
+        ? clamp((s3.oilOutFlow * toTanks) / 64, 0.2, 1.5)
+        : 0;
+    }
+    // Tank Pumps & PLC Manifold Pipes
+    const plc = sim.plc;
+    if (pipeId.includes('mov_001') || pipeId.includes('strainer_a') || pipeId.includes('tank_to_mov1')) {
+      return plc.movs.mov_001.opening > 0.2 ? clamp(plc.movs.mov_001.opening * (plc.pumps.p101a.running ? 1.2 : 0.35), 0.15, 1.4) : 0;
+    }
+    if (pipeId.includes('mov_002') || pipeId.includes('p101a')) {
+      return plc.pumps.p101a.running && plc.movs.mov_002.opening > 0.2 ? 1.25 : 0;
+    }
+    if (pipeId.includes('mov_003') || pipeId.includes('strainer_b') || pipeId.includes('tank_to_mov3')) {
+      return plc.movs.mov_003.opening > 0.2 ? clamp(plc.movs.mov_003.opening * (plc.pumps.p101b.running ? 1.2 : 0.35), 0.15, 1.4) : 0;
+    }
+    if (pipeId.includes('mov_004') || pipeId.includes('p101b')) {
+      return plc.pumps.p101b.running && plc.movs.mov_004.opening > 0.2 ? 1.25 : 0;
+    }
+    if (pipeId.includes('mov_005') || pipeId.includes('recirc')) {
+      const anyBooster = plc.pumps.p101a.running || plc.pumps.p101b.running;
+      return anyBooster && plc.movs.mov_005.opening > 0.2 ? clamp(plc.movs.mov_005.opening * 1.15, 0.2, 1.3) : 0;
+    }
+    if (pipeId.includes('mov_006')) {
+      const anyBooster = plc.pumps.p101a.running || plc.pumps.p101b.running;
+      return anyBooster && plc.movs.mov_006.opening > 0.2 ? 1.2 : 0;
+    }
+    if (pipeId.includes('mov_007') || pipeId.includes('p102a') || pipeId.includes('ft010a')) {
+      return plc.pumps.p102a.running && plc.movs.mov_007.opening > 0.2 ? clamp(plc.ft010a / 36, 0.4, 1.6) : 0;
+    }
+    if (pipeId.includes('mov_008')) {
+      const anyBooster = plc.pumps.p101a.running || plc.pumps.p101b.running;
+      return anyBooster && plc.movs.mov_008.opening > 0.2 ? 1.2 : 0;
+    }
+    if (pipeId.includes('mov_009') || pipeId.includes('p102b') || pipeId.includes('ft010b')) {
+      return plc.pumps.p102b.running && plc.movs.mov_009.opening > 0.2 ? clamp(plc.ft010b / 36, 0.4, 1.6) : 0;
+    }
+    if (pipeId.includes('buzrgan') || pipeId.includes('main_hdr')) {
+      const totalBuz = plc.ft010a + plc.ft010b;
+      return totalBuz > 0.5 ? clamp(totalBuz / 42, 0.35, 1.7) : 0;
+    }
+    if (pipeId.includes('booster_hdr')) {
+      return plc.pumps.p101a.running || plc.pumps.p101b.running ? 1.15 : 0;
     }
     if (pipeId.includes('sep3') || pipeId.includes('export')) {
       return s3.oilOutFlow > 0.5 ? clamp(s3.oilOutFlow / 64, 0.2, 1.5) : 0;
     }
     return 0.9;
+  }
+
+  function nextMeterFlow(s: SimulationState, expOpenVal: number, toMeterVal: number): number {
+    return s.exportRateM3h > 0.5 && expOpenVal > 0.04 && toMeterVal > 0.04
+      ? clamp(s.exportRateM3h / 55, 0.2, 1.5)
+      : 0;
   }
 
   // Gas & Flare lines
@@ -1649,13 +3186,18 @@ export function getPipeFlowRate(
   }
 
   if (fluidType === 'flare') {
-    if (pipeId.includes('high_flare')) {
+    if (pipeId.includes('high_flare') || pipeId.includes('water_seal_hi')) {
       return sim.highFlareLoad > 0.03 ? clamp(sim.highFlareLoad, 0.15, 1.9) : 0;
     }
     if (pipeId.includes('pump_a')) return pumpsGasAnyActive ? clamp(pumpsGasEffectiveOpen * 1.4, 0.15, 1.5) : 0;
     if (pipeId.includes('pump_b')) return pumpsGasAnyActive ? clamp(pumpsGasEffectiveOpen * 1.4, 0.15, 1.5) : 0;
     if (pipeId.includes('pump_c')) return pumpsGasAnyActive ? clamp(pumpsGasEffectiveOpen * 1.4, 0.15, 1.5) : 0;
-    if (pipeId.includes('low_flare') || pipeId.includes('scrubber_top') || pipeId.includes('pumps_exhaust')) {
+    if (
+      pipeId.includes('low_flare') ||
+      pipeId.includes('water_seal_lo') ||
+      pipeId.includes('scrubber_top') ||
+      pipeId.includes('pumps_exhaust')
+    ) {
       return sim.lowFlareLoad > 0.03 ? clamp(sim.lowFlareLoad, 0.15, 1.8) : 0;
     }
     return 0.8;

@@ -62,11 +62,12 @@ function resolveOwnerNameAr(ownerId: string): string {
     pump_a: 'المضخة الترددية A',
     pump_b: 'المضخة الترددية B',
     pump_c: 'المضخة الترددية C',
-    roher_pump: 'مضخة روهر (خارج الخدمة)',
+    roher_pump: 'مضخة روهر الكهربائية',
     pump_a_suction_valve: 'صمام سحب المضخة A',
     pump_b_suction_valve: 'صمام سحب المضخة B',
     pump_c_suction_valve: 'صمام سحب المضخة C',
     roher_suction_valve: 'صمام عزل مضخة روهر',
+    ruhr_gas_air_valve: 'صمام تحويل هواء الغازيات ع الروهر',
     export_metering_pd: 'منظومة قياس التصدير',
     export_line_valve: 'صمام خط التصدير الرئيسي',
     export: 'خط أنابيب التصدير الخارجي',
@@ -86,11 +87,11 @@ function resolveOwnerNameAr(ownerId: string): string {
     air_tank_drain_valve: 'صمام تصريف خزان الهواء',
     air_header_valve: 'الصمام الرئيسي لهواء السيطرة',
     inst_air_manifold_hdr: 'الخط الرئيسي لهواء السيطرة (20 psi)',
-    lc_test_2503: 'مسيطر مستوى Test (2503)',
+    lc_test_2502: 'مسيطر مستوى Test (2502)',
     pc_test_4150k: 'مسيطر ضغط Test (4150K)',
-    lc_sep1_2502: 'مسيطر مستوى S1 (2502)',
+    lc_sep1_2503: 'مسيطر مستوى S1 (2503)',
     pc_sep1_4150k: 'مسيطر ضغط S1 (4150K)',
-    lc_sep2_2503: 'مسيطر مستوى S2 (2503)',
+    lc_sep2_2502: 'مسيطر مستوى S2 (2502)',
     pc_sep2_4150k: 'مسيطر ضغط S2 (4150K)',
     lc_sep3_12813: 'مسيطر مستوى S3 (12813)',
   };
@@ -408,20 +409,27 @@ export class PipingGraphBuilder {
       }
 
       // Flanged connection collars at both nozzle interfaces (for process pipes)
-      if (seg.fluidType !== 'pneumatic_signal' && seg.radius >= 0.03) {
-        const dirStart = new THREE.Vector3().subVectors(pts[1], pts[0]).normalize();
-        const collarStart = new THREE.Mesh(getCollarGeo(seg.radius), this.materials.flangeSteel);
-        collarStart.position.copy(pts[0]).addScaledVector(dirStart, 0.03);
-        collarStart.quaternion.setFromUnitVectors(up, dirStart);
-        pipeGroup.add(collarStart);
+      if (pts.length >= 2 && seg.fluidType !== 'pneumatic_signal' && seg.radius >= 0.03) {
+        const dirStart = new THREE.Vector3().subVectors(pts[1], pts[0]);
+        if (dirStart.lengthSq() > 1e-6) {
+          dirStart.normalize();
+          const collarStart = new THREE.Mesh(getCollarGeo(seg.radius), this.materials.flangeSteel);
+          collarStart.position.copy(pts[0]).addScaledVector(dirStart, 0.03);
+          collarStart.quaternion.setFromUnitVectors(up, dirStart);
+          pipeGroup.add(collarStart);
+        }
 
-        const dirEnd = new THREE.Vector3()
-          .subVectors(pts[pts.length - 1], pts[pts.length - 2])
-          .normalize();
-        const collarEnd = new THREE.Mesh(getCollarGeo(seg.radius), this.materials.flangeSteel);
-        collarEnd.position.copy(pts[pts.length - 1]).addScaledVector(dirEnd, -0.03);
-        collarEnd.quaternion.setFromUnitVectors(up, dirEnd);
-        pipeGroup.add(collarEnd);
+        const dirEnd = new THREE.Vector3().subVectors(
+          pts[pts.length - 1],
+          pts[pts.length - 2],
+        );
+        if (dirEnd.lengthSq() > 1e-6) {
+          dirEnd.normalize();
+          const collarEnd = new THREE.Mesh(getCollarGeo(seg.radius), this.materials.flangeSteel);
+          collarEnd.position.copy(pts[pts.length - 1]).addScaledVector(dirEnd, -0.03);
+          collarEnd.quaternion.setFromUnitVectors(up, dirEnd);
+          pipeGroup.add(collarEnd);
+        }
       }
 
       pipeGroup.traverse((child) => {

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   ArrowLeftRight,
   ChevronDown,
   ChevronUp,
@@ -34,10 +35,12 @@ import {
   getPipeFlowRate,
   setManualValveOpening,
   setSeparatorFloatValve,
+  setSeparatorGaugeGlassValve,
   updateCvController,
 } from '../simulation/stationSimulation';
 import { EquipmentCutawaySVG } from './EquipmentCutawaySVG';
 import { CalibrationPanel } from './CalibrationPanel';
+import { ControllerAnnotatedDiagram } from './ControllerAnnotatedDiagram';
 
 export const SEPARATOR_IDS: SeparatorId[] = ['sep_test', 'sep_1', 'sep_2', 'sep_3'];
 
@@ -255,75 +258,114 @@ export const ManualValvePopup: React.FC<ManualValvePopupProps> = ({
         </div>
       </div>
 
-      {/* Compact slider always accessible */}
-      <div className="mt-2 space-y-1.5 rounded-xl border border-stone-800 bg-stone-950/80 p-2">
-        <div className="flex items-center justify-between text-[11px]">
-          <span className="text-stone-300 font-semibold">الفتحة</span>
-          <span
-            className={`font-mono-num font-bold ${
-              meta.openingPct <= 4
-                ? 'text-red-300'
-                : meta.openingPct >= 96
-                  ? 'text-emerald-300'
-                  : 'text-amber-300'
-            }`}
-          >
-            {meta.openingPct <= 4
-              ? `مغلق (${meta.openingPct}%)`
-              : meta.openingPct >= 96
-                ? `فتح كامل (${meta.openingPct}%)`
-                : `${meta.openingPct}%`}
-          </span>
-        </div>
-
-        <input
-          type="range"
-          min={0}
-          max={100}
-          step={2}
-          value={meta.openingPct}
-          onChange={(e) => setOpeningPct(Number(e.target.value))}
-          className="w-full accent-amber-500 cursor-pointer"
-        />
-
-        {expanded && (
-          <div className="grid grid-cols-3 gap-1 pt-0.5 text-[10px]">
+      {/* Compact slider or 2-way selector always accessible */}
+      {valveId === 'ruhr_gas_air_valve' ? (
+        <div className="mt-2 space-y-2 rounded-xl border border-stone-800 bg-stone-950/80 p-2.5">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="text-stone-300 font-semibold">وضعية الصمام</span>
+            <span
+              className={`font-bold ${
+                meta.openingPct >= 50 ? 'text-cyan-300' : 'text-amber-300'
+              }`}
+            >
+              {meta.openingPct >= 50 ? 'محوّل نحو الروهر' : 'مسار الغازيات الافتراضي'}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5 text-[11px]">
             <button
               type="button"
               onClick={() => setOpeningPct(0)}
-              className={`rounded-lg border py-1 font-bold cursor-pointer ${
-                meta.openingPct <= 4
-                  ? 'border-red-500 bg-red-950/80 text-red-200'
+              className={`min-h-[38px] rounded-lg border px-2 py-1.5 font-bold cursor-pointer ${
+                meta.openingPct < 50
+                  ? 'border-amber-500 bg-amber-950/85 text-amber-200'
                   : 'border-stone-700 bg-stone-800 text-stone-300 hover:bg-stone-700'
               }`}
             >
-              غلق (0%)
-            </button>
-            <button
-              type="button"
-              onClick={() => setOpeningPct(50)}
-              className={`rounded-lg border py-1 font-bold cursor-pointer ${
-                meta.openingPct > 4 && meta.openingPct < 96
-                  ? 'border-amber-500 bg-amber-950/80 text-amber-200'
-                  : 'border-stone-700 bg-stone-800 text-stone-300 hover:bg-stone-700'
-              }`}
-            >
-              نصف (50%)
+              مسار الغازيات
             </button>
             <button
               type="button"
               onClick={() => setOpeningPct(100)}
-              className={`rounded-lg border py-1 font-bold cursor-pointer ${
-                meta.openingPct >= 96
-                  ? 'border-emerald-500 bg-emerald-950/80 text-emerald-200'
+              className={`min-h-[38px] rounded-lg border px-2 py-1.5 font-bold cursor-pointer ${
+                meta.openingPct >= 50
+                  ? 'border-cyan-500 bg-cyan-950/90 text-cyan-200'
                   : 'border-stone-700 bg-stone-800 text-stone-300 hover:bg-stone-700'
               }`}
             >
-              فتح كامل
+              تحويل ع الروهر
             </button>
           </div>
-        )}
-      </div>
+        </div>
+      ) : (
+        <div className="mt-2 space-y-1.5 rounded-xl border border-stone-800 bg-stone-950/80 p-2">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="text-stone-300 font-semibold">الفتحة</span>
+            <span
+              className={`font-mono-num font-bold ${
+                meta.openingPct <= 4
+                  ? 'text-red-300'
+                  : meta.openingPct >= 96
+                    ? 'text-emerald-300'
+                    : 'text-amber-300'
+              }`}
+            >
+              {meta.openingPct <= 4
+                ? `مغلق (${meta.openingPct}%)`
+                : meta.openingPct >= 96
+                  ? `فتح كامل (${meta.openingPct}%)`
+                  : `${meta.openingPct}%`}
+            </span>
+          </div>
+
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={2}
+            value={meta.openingPct}
+            onChange={(e) => setOpeningPct(Number(e.target.value))}
+            className="w-full accent-amber-500 cursor-pointer"
+          />
+
+          {expanded && (
+            <div className="grid grid-cols-3 gap-1 pt-0.5 text-[10px]">
+              <button
+                type="button"
+                onClick={() => setOpeningPct(0)}
+                className={`rounded-lg border py-1 font-bold cursor-pointer ${
+                  meta.openingPct <= 4
+                    ? 'border-red-500 bg-red-950/80 text-red-200'
+                    : 'border-stone-700 bg-stone-800 text-stone-300 hover:bg-stone-700'
+                }`}
+              >
+                غلق (0%)
+              </button>
+              <button
+                type="button"
+                onClick={() => setOpeningPct(50)}
+                className={`rounded-lg border py-1 font-bold cursor-pointer ${
+                  meta.openingPct > 4 && meta.openingPct < 96
+                    ? 'border-amber-500 bg-amber-950/80 text-amber-200'
+                    : 'border-stone-700 bg-stone-800 text-stone-300 hover:bg-stone-700'
+                }`}
+              >
+                نصف (50%)
+              </button>
+              <button
+                type="button"
+                onClick={() => setOpeningPct(100)}
+                className={`rounded-lg border py-1 font-bold cursor-pointer ${
+                  meta.openingPct >= 96
+                    ? 'border-emerald-500 bg-emerald-950/80 text-emerald-200'
+                    : 'border-stone-700 bg-stone-800 text-stone-300 hover:bg-stone-700'
+                }`}
+              >
+                فتح كامل
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {expanded && (
         <div className="mt-2 max-h-[38vh] overflow-y-auto space-y-2 rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 text-xs">
@@ -382,9 +424,9 @@ export const ControlValvePopup: React.FC<ControlValvePopupProps> = ({
   });
   const isGas = cvId.includes('_gas_train_cv');
   const feedingControllerName = (() => {
-    if (cvId === 'test_oil_train_cv') return 'LC-2503 (عازلة الاختبار)';
-    if (cvId === 'sep1_oil_train_cv') return 'LC-2502 (S1)';
-    if (cvId === 'sep2_oil_train_cv') return 'LC-2503 (S2)';
+    if (cvId === 'test_oil_train_cv') return 'LC-2502 (عازلة الاختبار)';
+    if (cvId === 'sep1_oil_train_cv') return 'LC-2503 (S1)';
+    if (cvId === 'sep2_oil_train_cv') return 'LC-2502 (S2)';
     if (cvId === 'sep_test_gas_train_cv') return 'PC-4150K (غاز Test)';
     if (cvId === 'sep_1_gas_train_cv') return 'PC-4150K (غاز S1)';
     if (cvId === 'sep_2_gas_train_cv') return 'PC-4150K (غاز S2)';
@@ -519,6 +561,7 @@ export const ControlValvePopup: React.FC<ControlValvePopupProps> = ({
                 <p className="text-xs text-stone-200 leading-relaxed">{info.functionAr}</p>
                 <EquipmentCutawaySVG type="control_valve" tagCode={info.tagCode} />
                 <p className="text-xs text-stone-300 leading-relaxed">{info.howItWorksAr}</p>
+                <ControllerAnnotatedDiagram equipmentId={cvId} />
               </>
             )}
 
@@ -742,15 +785,68 @@ export const SeparatorPopup: React.FC<SeparatorPopupProps> = ({
               </button>
             </div>
 
-            <div className="flex items-center justify-between rounded-xl border border-stone-800 bg-stone-950/75 p-2.5">
-              <span className="font-bold text-stone-100">مبين المستوى الزجاجي</span>
-              <button
-                type="button"
-                onClick={() => updateSep({ gaugeGlassOpen: !s.gaugeGlassOpen })}
-                className="flex items-center gap-1.5 rounded-lg border border-stone-700 bg-stone-800 px-3 py-1.5 font-bold text-stone-200 hover:bg-stone-700 cursor-pointer"
-              >
-                <span>{s.gaugeGlassOpen ? 'مفتوح' : 'معزول'}</span>
-              </button>
+            <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-stone-100">مبين المستوى الزجاجي (Gauge Glass)</span>
+                <span className="font-mono-num text-[11px] font-bold text-amber-300">
+                  {s.gaugeGlassLevel.toFixed(1)}/60
+                </span>
+              </div>
+              {s.gaugeGlassDrainWarningActive && (
+                <div className="flex items-start gap-1.5 rounded-lg border border-red-500/80 bg-red-950/75 p-2 text-[11px] text-red-200 animate-pulse">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-red-400 mt-0.5" />
+                  <span>
+                    تحذير: أغلق الصمامين العلوي والسفلي للمبين أولاً قبل فتح الـ Drain وإلا سيتسرب النفط وتفرغ العازلة!
+                  </span>
+                </div>
+              )}
+              <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateSim((p) =>
+                      setSeparatorGaugeGlassValve(p, sepId, 'top', !s.gaugeGlassTopValveOpen),
+                    )
+                  }
+                  className={`rounded-lg border py-1.5 font-bold cursor-pointer ${
+                    s.gaugeGlassTopValveOpen
+                      ? 'border-emerald-700 bg-emerald-950/70 text-emerald-200'
+                      : 'border-red-700 bg-red-950/70 text-red-200'
+                  }`}
+                >
+                  علوي: {s.gaugeGlassTopValveOpen ? 'مفتوح' : 'مغلق'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateSim((p) =>
+                      setSeparatorGaugeGlassValve(p, sepId, 'bottom', !s.gaugeGlassBottomValveOpen),
+                    )
+                  }
+                  className={`rounded-lg border py-1.5 font-bold cursor-pointer ${
+                    s.gaugeGlassBottomValveOpen
+                      ? 'border-emerald-700 bg-emerald-950/70 text-emerald-200'
+                      : 'border-red-700 bg-red-950/70 text-red-200'
+                  }`}
+                >
+                  سفلي: {s.gaugeGlassBottomValveOpen ? 'مفتوح' : 'مغلق'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateSim((p) =>
+                      setSeparatorGaugeGlassValve(p, sepId, 'drain', !s.gaugeGlassDrainOpen),
+                    )
+                  }
+                  className={`rounded-lg border py-1.5 font-bold cursor-pointer ${
+                    s.gaugeGlassDrainOpen
+                      ? 'border-amber-500 bg-amber-950/80 text-amber-200'
+                      : 'border-stone-700 bg-stone-800 text-stone-300'
+                  }`}
+                >
+                  Drain: {s.gaugeGlassDrainOpen ? 'مفتوح' : 'مغلق'}
+                </button>
+              </div>
             </div>
           </div>
         </>
@@ -771,23 +867,23 @@ interface ControllerMeta {
 }
 
 const CONTROLLER_META_MAP: Record<string, ControllerMeta> = {
-  lc_test_2503: {
+  lc_test_2502: {
     cvId: 'test_oil_train_cv',
-    calModuleId: 'level_2503',
+    calModuleId: 'wet_cal_2502',
     sepKey: 'sep_test',
     isGas: false,
     isPumpsGas: false,
   },
-  lc_sep1_2502: {
+  lc_sep1_2503: {
     cvId: 'sep1_oil_train_cv',
-    calModuleId: 'wet_cal_2502',
+    calModuleId: 'level_2503',
     sepKey: 'sep_1',
     isGas: false,
     isPumpsGas: false,
   },
-  lc_sep2_2503: {
+  lc_sep2_2502: {
     cvId: 'sep2_oil_train_cv',
-    calModuleId: 'level_2503',
+    calModuleId: 'wet_cal_2502',
     sepKey: 'sep_2',
     isGas: false,
     isPumpsGas: false,
@@ -852,7 +948,7 @@ export const ControllerPopup: React.FC<ControllerPopupProps> = ({
     flareLit: sim.highFlareLit || sim.lowFlareLit,
     sim,
   });
-  const meta = CONTROLLER_META_MAP[controllerId] ?? CONTROLLER_META_MAP.lc_sep1_2502;
+  const meta = CONTROLLER_META_MAP[controllerId] ?? CONTROLLER_META_MAP.lc_sep1_2503;
   const ctrl = sim.cvControllers[meta.cvId];
   const sep = sim.separators[meta.sepKey];
 
@@ -984,6 +1080,7 @@ export const ControllerPopup: React.FC<ControllerPopupProps> = ({
                 <p className="text-xs text-stone-200 leading-relaxed">{info.functionAr}</p>
                 <EquipmentCutawaySVG type={info.cutawayType} tagCode={info.tagCode} />
                 <p className="text-xs text-stone-300 leading-relaxed">{info.howItWorksAr}</p>
+                <ControllerAnnotatedDiagram equipmentId={controllerId} />
               </>
             )}
 
@@ -1196,21 +1293,12 @@ export const FloatAndGaugePopup: React.FC<FloatAndGaugePopupProps> = ({
     sim,
   });
 
-  const updateSep = (patch: Partial<typeof sep>) =>
-    onUpdateSim((p) => ({
-      ...p,
-      separators: {
-        ...p.separators,
-        [sepKey]: { ...p.separators[sepKey], ...patch },
-      },
-    }));
-
   const calModuleId: CalibrationModuleId =
     sepKey === 'sep_3'
       ? 'masoneilan_12813'
       : sepKey === 'sep_1'
-        ? 'wet_cal_2502'
-        : 'level_2503';
+        ? 'level_2503'
+        : 'wet_cal_2502';
 
   return (
     <aside
@@ -1260,13 +1348,19 @@ export const FloatAndGaugePopup: React.FC<FloatAndGaugePopupProps> = ({
       </div>
 
       {/* Compact readout */}
-      <div className="px-2.5 py-1.5 font-mono-num text-[11px]">
+      <div className="px-2.5 py-1.5 font-mono-num text-[11px] space-y-1.5">
         <div className="flex items-center justify-between rounded-lg bg-stone-950/75 px-2 py-1">
-          <span className="text-stone-400">{isFloat ? 'مستوى الطوافة' : 'المستوى'}</span>
+          <span className="text-stone-400">{isFloat ? 'مستوى الطوافة' : 'مستوى المبين'}</span>
           <span className="font-bold text-amber-300">
-            {(isFloat ? sep.floatLevel : sep.level).toFixed(1)} / 60
+            {(isFloat ? sep.floatLevel : sep.gaugeGlassLevel).toFixed(1)} / 60
           </span>
         </div>
+        {!isFloat && sep.gaugeGlassDrainWarningActive && (
+          <div className="flex items-start gap-1.5 rounded-lg border border-red-500/80 bg-red-950/80 px-2 py-1.5 text-[10px] font-sans text-red-200 animate-pulse">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-red-400 mt-0.5" />
+            <span>أغلق الصمامين العلوي والسفلي أولاً قبل التصريف!</span>
+          </div>
+        )}
       </div>
 
       {expanded && (
@@ -1416,37 +1510,91 @@ export const FloatAndGaugePopup: React.FC<FloatAndGaugePopupProps> = ({
                   </>
                 ) : (
                   <>
-                    <div className="flex items-center justify-between rounded-xl border border-stone-800 bg-stone-950/75 p-2.5">
-                      <span className="font-bold text-stone-100">صماما عزل المبين الزجاجي</span>
-                      <button
-                        type="button"
-                        onClick={() => updateSep({ gaugeGlassOpen: !sep.gaugeGlassOpen })}
-                        className={`flex items-center gap-1 rounded-lg px-2.5 py-1 font-bold cursor-pointer ${
-                          sep.gaugeGlassOpen
-                            ? 'border border-stone-700 bg-stone-800 text-emerald-300'
-                            : 'bg-red-600 text-stone-50'
-                        }`}
-                      >
-                        <span>{sep.gaugeGlassOpen ? 'مفتوح' : 'معزول'}</span>
-                      </button>
+                    {sep.gaugeGlassDrainWarningActive && (
+                      <div className="flex items-start gap-2 rounded-xl border border-red-500/85 bg-red-950/80 p-2.5 text-[11px] text-red-100 animate-pulse">
+                        <AlertTriangle className="h-4 w-4 shrink-0 text-red-400 mt-0.5" />
+                        <span>
+                          تحذير عاجل: صمام التصريف (Drain) مفتوح قبل غلق الصمامين العلوي والسفلي! أغلق الصمامين أولاً حتى لا يخرج النفط وتفرغ العازلة.
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-stone-100">صمام المبين العلوي</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateSim((p) =>
+                              setSeparatorGaugeGlassValve(
+                                p,
+                                sepKey,
+                                'top',
+                                !sep.gaugeGlassTopValveOpen,
+                              ),
+                            )
+                          }
+                          className={`flex items-center gap-1 rounded-lg px-2.5 py-1 font-bold cursor-pointer ${
+                            sep.gaugeGlassTopValveOpen
+                              ? 'border border-stone-700 bg-stone-800 text-emerald-300'
+                              : 'bg-red-600 text-stone-50'
+                          }`}
+                        >
+                          <span>{sep.gaugeGlassTopValveOpen ? 'مفتوح' : 'مغلق'}</span>
+                        </button>
+                      </div>
+
+                      <div className="flex items-center justify-between border-t border-stone-800 pt-2">
+                        <span className="font-bold text-stone-100">صمام المبين السفلي</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateSim((p) =>
+                              setSeparatorGaugeGlassValve(
+                                p,
+                                sepKey,
+                                'bottom',
+                                !sep.gaugeGlassBottomValveOpen,
+                              ),
+                            )
+                          }
+                          className={`flex items-center gap-1 rounded-lg px-2.5 py-1 font-bold cursor-pointer ${
+                            sep.gaugeGlassBottomValveOpen
+                              ? 'border border-stone-700 bg-stone-800 text-emerald-300'
+                              : 'bg-red-600 text-stone-50'
+                          }`}
+                        >
+                          <span>{sep.gaugeGlassBottomValveOpen ? 'مفتوح' : 'مغلق'}</span>
+                        </button>
+                      </div>
+
+                      <div className="flex items-center justify-between border-t border-stone-800 pt-2">
+                        <span className="font-bold text-stone-100">صمام تصريف المبين (Drain)</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateSim((p) =>
+                              setSeparatorGaugeGlassValve(
+                                p,
+                                sepKey,
+                                'drain',
+                                !sep.gaugeGlassDrainOpen,
+                              ),
+                            )
+                          }
+                          className={`flex items-center gap-1 rounded-lg px-2.5 py-1 font-bold cursor-pointer ${
+                            sep.gaugeGlassDrainOpen
+                              ? 'bg-amber-500 text-stone-950'
+                              : 'border border-stone-700 bg-stone-800 text-stone-200'
+                          }`}
+                        >
+                          <span>{sep.gaugeGlassDrainOpen ? 'مفتوح' : 'مغلق'}</span>
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center justify-between rounded-xl border border-stone-800 bg-stone-950/75 p-2.5">
-                      <span className="font-bold text-stone-100">صمام التصريف السفلي (Drain)</span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onUpdateSim((p) =>
-                            setManualValveOpening(p, `${sepKey}_drain_valve`, sep.drainOpen ? 0 : 1),
-                          )
-                        }
-                        className={`flex items-center gap-1 rounded-lg px-2.5 py-1 font-bold cursor-pointer ${
-                          sep.drainOpen
-                            ? 'bg-amber-500 text-stone-950'
-                            : 'border border-stone-700 bg-stone-800 text-stone-200'
-                        }`}
-                      >
-                        <span>{sep.drainOpen ? 'مفتوح' : 'مغلق'}</span>
-                      </button>
+
+                    <div className="rounded-xl border border-sky-800/60 bg-sky-950/30 p-2.5 text-[11px] text-sky-200 leading-relaxed">
+                      لتفريغ المبين بأمان ينزل المستوى فقط بعد غلق الصمامين العلوي والسفلي، ولا يتأثر مسيطر المستوى أو الصمام لأنهما مرتبطان بغرفة الطوافة المستقلة.
                     </div>
                   </>
                 )}

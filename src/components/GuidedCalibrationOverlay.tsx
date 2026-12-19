@@ -590,7 +590,7 @@ export const GuidedCalibrationOverlay: React.FC<GuidedCalibrationOverlayProps> =
               <span>
                 {isPressure
                   ? 'Span (Adjuster #5)'
-                  : session.moduleId === 'level_2503'
+                  : session.moduleId === 'wet_cal_2502'
                     ? 'Span (Level Arm #2)'
                     : 'المدى (Span)'}
                 {spanLocked ? ' · مقفل عند 0%' : ''}

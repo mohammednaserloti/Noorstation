@@ -9,9 +9,28 @@ import {
   clearSavedSimulationState,
   createInitialSimulationState,
   loadSimulationState,
+  operatePlcControl,
+  operateSwitchgearControl,
+  PlcAction,
   saveSimulationState,
+  setPowerStationBreaker,
+  setRuhrModeSelector,
   stepSimulation,
 } from '../simulation/stationSimulation';
+import {
+  SWITCHGEAR_BAYS,
+  SWITCHGEAR_ITEMS,
+  SwitchgearItemInfo,
+} from '../data/switchgearCatalog';
+import { SwitchgearRoomHandles } from './switchgearBuilder';
+import {
+  drawPlcMonitorTexture,
+  TankPumpsDynamicHandles,
+} from './tankPumpsBuilder';
+import {
+  buildClockFallbackAtmosphere,
+  LiveAtmosphereState,
+} from '../services/liveWeather';
 import {
   ActiveFaultScenario,
   CameraMode,
@@ -21,6 +40,7 @@ import {
   PipeSelectionInfo,
   SeparatorId,
   SimulationState,
+  SwitchgearBayId,
   VerificationResult,
 } from './types';
 
@@ -28,8 +48,8 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'overview',
     labelAr: 'المحطة كاملة',
-    position: [4, 30, 68],
-    target: [-4, 2.0, -8],
+    position: [18, 128, 325],
+    target: [10, 4, 78],
   },
   {
     id: 'sep_test',
@@ -64,26 +84,68 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'manifold',
     labelAr: 'المني فولد',
-    position: [-14, 10, -4],
-    target: [-26, 1.0, -20],
+    position: [-20, 11, -3],
+    target: [-31.5, 1.0, -20],
   },
   {
     id: 'pumps_sump',
     labelAr: 'المضخات والمعدة',
-    position: [38, 11, 28],
-    target: [25, 1.2, 17],
+    position: [42, 11, 18],
+    target: [31.2, 1.2, 5.2],
   },
   {
-    id: 'flare',
-    labelAr: 'الفلير',
-    position: [18, 20, -46],
-    target: [39.5, 11, -74],
+    id: 'metering',
+    labelAr: 'منظومة العدادات',
+    position: [16, 8, -36],
+    target: [6, 1.4, -48],
+  },
+  {
+    id: 'tank_pumps',
+    labelAr: 'مضخات الخزانات',
+    position: [52, 16, 194],
+    target: [77, 1.8, 194],
+  },
+  {
+    id: 'flow_tanks',
+    labelAr: 'الخزانات',
+    position: [104, 24, 232],
+    target: [104, 4.8, 194],
+  },
+  {
+    id: 'power_station',
+    labelAr: 'باور ستيشن',
+    position: [2, 16, 184],
+    target: [2, 3.0, 150],
+  },
+  {
+    id: 'inst_building',
+    labelAr: 'بناية الدقيقة',
+    position: [40, 14, 176],
+    target: [40, 4.0, 150],
   },
   {
     id: 'electrical_air',
     labelAr: 'الكهرباء والهواء',
-    position: [-30, 11, 24],
-    target: [-48.5, 1.5, 11],
+    position: [-36, 15, 10],
+    target: [-52, 1.6, -8],
+  },
+  {
+    id: 'flare',
+    labelAr: 'الفلير وعازل الماء',
+    position: [18, 24, -64],
+    target: [39.5, 10, -90],
+  },
+  {
+    id: 'entrance_gate',
+    labelAr: 'بوابة الدخول',
+    position: [-168, 10, 174],
+    target: [-145, 2.2, 166],
+  },
+  {
+    id: 'muster_point',
+    labelAr: 'نقطة التجمع',
+    position: [-102, 10, 198],
+    target: [-114, 1.8, 182],
   },
 ];
 
@@ -105,6 +167,13 @@ export interface StationEngineCallbacks {
   onSelectPipe?: (pipe: PipeSelectionInfo | null) => void;
   onSimulationTick?: (sim: SimulationState) => void;
   onContextLost?: (lost: boolean) => void;
+  onInsideElecChange?: (inside: boolean, bayId: SwitchgearBayId) => void;
+  onInspectSwitchgearItem?: (info: SwitchgearItemInfo | null, warning?: string | null) => void;
+  onRequestElecBuildingDialog?: () => void;
+  onOpenRuhrModal?: () => void;
+  onRequestInstBuildingDialog?: () => void;
+  onInsidePlcChange?: (inside: boolean) => void;
+  onOpenPlcModal?: () => void;
 }
 
 const _offset = new THREE.Vector3();
@@ -178,9 +247,40 @@ export class StationSceneEngine {
   private selectedPipeId: string | null = null;
   private selectedAnchorWorld: THREE.Vector3 | null = null;
   private calibrationAnchorWorld: THREE.Vector3 | null = null;
+  private sgAnchorWorld: THREE.Vector3 | null = null;
+  private ruhrStepAnchorWorld: THREE.Vector3 | null = null;
   private mainOverlayEl: HTMLElement | null = null;
   private calOverlayEl: HTMLElement | null = null;
+  private sgItemOverlayEl: HTMLElement | null = null;
+  private ruhrStepOverlayEl: HTMLElement | null = null;
   private separatorHandles: DynamicStationHandles['separators'];
+  private elecExteriorShell?: THREE.Group;
+  private elecRoom?: SwitchgearRoomHandles;
+  private elecPickableMeshes: THREE.Object3D[] = [];
+  private insideElecBuilding = false;
+  private activeElecBay: SwitchgearBayId = 'overview';
+  private instExteriorShell?: THREE.Group;
+  private tankPumpsDynamic?: TankPumpsDynamicHandles;
+  private plcPickableMeshes: THREE.Object3D[] = [];
+  private insidePlcBuilding = false;
+  private lastPlcCanvasSync = -10;
+  private outdoorSavedPos = new THREE.Vector3(6, 44, 92);
+  private outdoorSavedTarget = new THREE.Vector3(-2, 2.0, -4);
+  private longPressTimer: number | null = null;
+  private longPressFired = false;
+
+  // Live weather & time-of-day atmosphere objects
+  private atmosphereState: LiveAtmosphereState = buildClockFallbackAtmosphere();
+  private exteriorEnvIntensity = 0.9;
+  private cloudDeck?: THREE.InstancedMesh;
+  private cloudSeeds: { x: number; y: number; z: number; sx: number; sy: number; sz: number; speed: number }[] = [];
+  private fogBank?: THREE.InstancedMesh;
+  private fogSeeds: { x: number; y: number; z: number; sx: number; sy: number; sz: number; speed: number }[] = [];
+  private rainLines?: THREE.LineSegments;
+  private dustPoints?: THREE.Points;
+  private nextLightningAt = 0;
+  private lightningFlashUntil = 0;
+
   private transparentSeparators: Record<SeparatorId, boolean> = {
     sep_test: false,
     sep_1: false,
@@ -231,15 +331,16 @@ export class StationSceneEngine {
     this.scene = new THREE.Scene();
     const skyColor = new THREE.Color(0xe6d4b5);
     this.scene.background = skyColor;
-    this.scene.fog = new THREE.FogExp2(0xe6d4b5, 0.0032);
+    this.scene.fog = new THREE.FogExp2(0xe6d4b5, 0.00068);
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
     this.scene.environment = this.envRT.texture;
+    this.scene.environmentIntensity = this.exteriorEnvIntensity;
     pmrem.dispose();
 
     const aspect = Math.max(0.5, container.clientWidth / Math.max(1, container.clientHeight));
-    this.camera = new THREE.PerspectiveCamera(48, aspect, 0.25, 480);
+    this.camera = new THREE.PerspectiveCamera(48, aspect, 0.25, 2000);
     const initial = CAMERA_PRESETS[0];
     this.camera.position.set(...initial.position);
 
@@ -254,7 +355,7 @@ export class StationSceneEngine {
     this.controls.maxPolarAngle = Math.PI / 2 - 0.025;
     this.controls.minPolarAngle = 0.08;
     this.controls.minDistance = 3.2;
-    this.controls.maxDistance = 190;
+    this.controls.maxDistance = 640;
     this.controls.screenSpacePanning = false;
     this.controls.touches = {
       ONE: THREE.TOUCH.ROTATE,
@@ -279,13 +380,13 @@ export class StationSceneEngine {
     this.sunLight.castShadow = !this.isSoftwareGl;
     this.sunLight.shadow.mapSize.width = 1024;
     this.sunLight.shadow.mapSize.height = 1024;
-    const d = 84;
+    const d = 180;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
     this.sunLight.shadow.camera.near = 10;
-    this.sunLight.shadow.camera.far = 210;
+    this.sunLight.shadow.camera.far = 420;
     this.sunLight.shadow.bias = -0.0004;
     this.sunLight.shadow.normalBias = 0.025;
     this.scene.add(this.sunLight);
@@ -310,6 +411,10 @@ export class StationSceneEngine {
     this.flareHandle = built.flareHandle;
     this.nightLights = built.nightLights;
     this.separatorHandles = built.dynamicHandles.separators;
+    this.elecExteriorShell = built.dynamicHandles.elecExteriorShell;
+    this.elecRoom = built.dynamicHandles.elecRoom;
+    this.instExteriorShell = built.dynamicHandles.instExteriorShell;
+    this.tankPumpsDynamic = built.dynamicHandles.tankPumpsDynamic;
     this.verificationReport = built.verificationReport;
 
     this.pickableMeshes = [];
@@ -321,12 +426,33 @@ export class StationSceneEngine {
       }
     });
 
+    this.elecPickableMeshes = [];
+    if (this.elecRoom) {
+      this.elecRoom.interiorGroup.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh && typeof obj.userData?.sgControlId === 'string') {
+          this.elecPickableMeshes.push(obj);
+        }
+      });
+    }
+
+    this.plcPickableMeshes = [];
+    if (this.tankPumpsDynamic?.plcRoom) {
+      this.tankPumpsDynamic.plcRoom.interiorGroup.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh && obj.userData?.plcMonitor) {
+          this.plcPickableMeshes.push(obj);
+        }
+      });
+    }
+
+    this.initWeatherObjects();
+
     this.flowVisualizer = new StationFlowVisualizer(
       this.stationRoot,
       built.dynamicHandles,
       this.isSoftwareGl,
     );
     this.flowVisualizer.update(this.simState, 0, 0);
+    this.applyAtmosphere(this.atmosphereState);
 
     // 3D Fault Warning Beacon & Signboard
     this.faultSignCanvas = document.createElement('canvas');
@@ -396,6 +522,53 @@ export class StationSceneEngine {
       this.audio.unlock();
       this.goToPreset('overview');
     } else {
+      if (this.insideElecBuilding) {
+        this.insideElecBuilding = false;
+        this.activeElecBay = 'overview';
+        if (this.elecRoom) {
+          this.elecRoom.setHighlightedControl(null);
+          this.elecRoom.interiorGroup.visible = false;
+        }
+        if (this.elecExteriorShell) this.elecExteriorShell.visible = true;
+        this.camera.fov = 48;
+        this.camera.updateProjectionMatrix();
+        this.controls.dampingFactor = 0.18;
+        this.controls.panSpeed = 1.3;
+        this.controls.zoomSpeed = 1.3;
+        this.controls.minDistance = 3.2;
+        this.controls.maxDistance = 640;
+        this.controls.minPolarAngle = 0.08;
+        this.controls.maxPolarAngle = Math.PI / 2 - 0.025;
+        this.controls.screenSpacePanning = false;
+        this.controls.touches = {
+          ONE: THREE.TOUCH.ROTATE,
+          TWO: THREE.TOUCH.DOLLY_PAN,
+        };
+        this.scene.environmentIntensity = this.exteriorEnvIntensity;
+        this.clearLongPress();
+        this.callbacks.onInspectSwitchgearItem?.(null, null);
+        this.callbacks.onInsideElecChange?.(false, 'overview');
+      }
+      if (this.insidePlcBuilding) {
+        this.insidePlcBuilding = false;
+        if (this.tankPumpsDynamic?.plcRoom) {
+          this.tankPumpsDynamic.plcRoom.interiorGroup.visible = false;
+        }
+        if (this.instExteriorShell) this.instExteriorShell.visible = true;
+        this.camera.fov = 48;
+        this.camera.updateProjectionMatrix();
+        this.controls.minDistance = 3.2;
+        this.controls.maxDistance = 640;
+        this.scene.environmentIntensity = this.exteriorEnvIntensity;
+        this.controls.minPolarAngle = 0.08;
+        this.controls.maxPolarAngle = Math.PI / 2 - 0.025;
+        this.controls.screenSpacePanning = false;
+        this.controls.touches = {
+          ONE: THREE.TOUCH.ROTATE,
+          TWO: THREE.TOUCH.DOLLY_PAN,
+        };
+        this.callbacks.onInsidePlcChange?.(false);
+      }
       this.transitionPos = null;
       this.transitionTarget = null;
       this.welcomeOrbitAngle = Math.atan2(
@@ -403,6 +576,278 @@ export class StationSceneEngine {
         this.camera.position.z - (-5),
       );
     }
+  }
+
+  public isInsideElectricalRoom(): boolean {
+    return this.insideElecBuilding;
+  }
+
+  private getIndoorOverviewCamera(): { pos: THREE.Vector3; target: THREE.Vector3 } {
+    const fovRad = THREE.MathUtils.degToRad(62);
+    const aspect = Math.max(0.42, this.camera.aspect);
+    // 9 columns total width 7.92m -> half-width + margin 4.4m fits full cabinet in portrait & landscape
+    const dist = THREE.MathUtils.clamp(4.4 / (Math.tan(fovRad * 0.5) * aspect), 6.0, 12.6);
+    return {
+      pos: new THREE.Vector3(-45.0, 1.52, -4.57 + dist),
+      target: new THREE.Vector3(-45.0, 1.38, -4.57),
+    };
+  }
+
+  public enterElectricalRoom(): void {
+    if (!this.elecRoom || this.insideElecBuilding) return;
+    this.outdoorSavedPos.copy(this.camera.position);
+    this.outdoorSavedTarget.copy(this.controls.target);
+
+    this.insideElecBuilding = true;
+    this.activeElecBay = 'overview';
+    if (this.elecExteriorShell) this.elecExteriorShell.visible = false;
+    this.elecRoom.interiorGroup.visible = true;
+    this.elecRoom.update(this.simState, this.clock.elapsedTime);
+    this.scene.environmentIntensity = 0.95;
+
+    this.highlightEquipment(null);
+    this.sgAnchorWorld = null;
+    this.callbacks.onSelectPipe?.(null);
+    this.callbacks.onSelectEquipment?.(null);
+    this.callbacks.onInspectSwitchgearItem?.(null, null);
+
+    this.camera.fov = 62;
+    this.camera.updateProjectionMatrix();
+
+    this.controls.enableDamping = !this.isSoftwareGl;
+    this.controls.dampingFactor = 0.14;
+    this.controls.panSpeed = 0.6;
+    this.controls.zoomSpeed = 0.78;
+    this.controls.minDistance = 0.65;
+    this.controls.maxDistance = 13.8;
+    this.controls.minPolarAngle = 0.55;
+    this.controls.maxPolarAngle = Math.PI / 2 - 0.03;
+    this.controls.screenSpacePanning = true;
+    this.controls.touches = {
+      ONE: THREE.TOUCH.PAN,
+      TWO: THREE.TOUCH.DOLLY_PAN,
+    };
+
+    this.zoomToSwitchgearBay('overview');
+    this.callbacks.onInsideElecChange?.(true, 'overview');
+    this.updateFloatingOverlays();
+  }
+
+  public exitElectricalRoom(): void {
+    if (!this.insideElecBuilding) return;
+    this.clearLongPress();
+    this.insideElecBuilding = false;
+    this.activeElecBay = 'overview';
+    this.sgAnchorWorld = null;
+    if (this.elecRoom) {
+      this.elecRoom.setHighlightedControl(null);
+      this.elecRoom.interiorGroup.visible = false;
+    }
+    if (this.elecExteriorShell) this.elecExteriorShell.visible = true;
+
+    this.camera.fov = 48;
+    this.camera.updateProjectionMatrix();
+
+    this.controls.dampingFactor = 0.18;
+    this.controls.panSpeed = 1.3;
+    this.controls.zoomSpeed = 1.3;
+    this.controls.minDistance = 3.2;
+    this.controls.maxDistance = 640;
+    this.scene.environmentIntensity = this.exteriorEnvIntensity;
+    this.controls.minPolarAngle = 0.08;
+    this.controls.maxPolarAngle = Math.PI / 2 - 0.025;
+    this.controls.screenSpacePanning = false;
+    this.controls.touches = {
+      ONE: THREE.TOUCH.ROTATE,
+      TWO: THREE.TOUCH.DOLLY_PAN,
+    };
+
+    this.callbacks.onInspectSwitchgearItem?.(null, null);
+    this.transitionPos = this.outdoorSavedPos.clone();
+    this.transitionTarget = this.outdoorSavedTarget.clone();
+    this.callbacks.onInsideElecChange?.(false, 'overview');
+    this.updateFloatingOverlays();
+  }
+
+  public zoomToSwitchgearBay(bayId: SwitchgearBayId): void {
+    const meta = SWITCHGEAR_BAYS.find((b) => b.id === bayId) ?? SWITCHGEAR_BAYS[0];
+    this.activeElecBay = meta.id;
+    if (meta.id === 'overview') {
+      const ov = this.getIndoorOverviewCamera();
+      this.transitionPos = ov.pos;
+      this.transitionTarget = ov.target;
+    } else {
+      this.transitionPos = new THREE.Vector3(...meta.cameraPos);
+      this.transitionTarget = new THREE.Vector3(...meta.cameraTarget);
+    }
+    this.callbacks.onInsideElecChange?.(true, meta.id);
+  }
+
+  public zoomIndoorBy(factor: number): void {
+    if (!this.insideElecBuilding) return;
+    _offset.subVectors(this.camera.position, this.controls.target);
+    const curLen = Math.max(0.65, _offset.length());
+    const nextLen = THREE.MathUtils.clamp(curLen * factor, 0.65, 13.8);
+    _offset.normalize().multiplyScalar(nextLen);
+    const nextPos = this.controls.target.clone().add(_offset);
+    nextPos.x = THREE.MathUtils.clamp(nextPos.x, -50.2, -39.8);
+    nextPos.y = THREE.MathUtils.clamp(nextPos.y, 0.55, 3.85);
+    nextPos.z = THREE.MathUtils.clamp(nextPos.z, -4.2, 9.2);
+    this.transitionPos = nextPos;
+    this.transitionTarget = this.controls.target.clone();
+  }
+
+  public setHighlightedSgControl(controlId: string | null): void {
+    this.elecRoom?.setHighlightedControl(controlId);
+  }
+
+  public focusAndInspectSgControl(targetId: string): void {
+    const item = SWITCHGEAR_ITEMS[targetId];
+    if (item) {
+      this.zoomToSwitchgearBay(item.bayId);
+      this.elecRoom?.setHighlightedControl(item.id);
+      this.sgAnchorWorld = this.elecRoom?.getControlWorldPosition(item.id) ?? null;
+      this.callbacks.onInspectSwitchgearItem?.(item, null);
+      this.updateFloatingOverlays();
+      return;
+    }
+    this.zoomToSwitchgearBay(targetId as SwitchgearBayId);
+    this.elecRoom?.setHighlightedControl(null);
+    this.sgAnchorWorld = null;
+    this.callbacks.onInspectSwitchgearItem?.(null, null);
+    this.updateFloatingOverlays();
+  }
+
+  public isInsidePlcRoom(): boolean {
+    return this.insidePlcBuilding;
+  }
+
+  public enterPlcRoom(): void {
+    const plcRoom = this.tankPumpsDynamic?.plcRoom;
+    if (!plcRoom || this.insidePlcBuilding) return;
+    if (this.insideElecBuilding) this.exitElectricalRoom();
+
+    this.outdoorSavedPos.copy(this.camera.position);
+    this.outdoorSavedTarget.copy(this.controls.target);
+
+    this.insidePlcBuilding = true;
+    if (this.instExteriorShell) this.instExteriorShell.visible = false;
+    plcRoom.interiorGroup.visible = true;
+    drawPlcMonitorTexture(plcRoom.monitorCtx, this.simState);
+    plcRoom.monitorTex.needsUpdate = true;
+    this.scene.environmentIntensity = 0.95;
+
+    this.highlightEquipment(null);
+    this.callbacks.onSelectPipe?.(null);
+    this.callbacks.onSelectEquipment?.(null);
+
+    this.camera.fov = 56;
+    this.camera.updateProjectionMatrix();
+    this.controls.enableDamping = !this.isSoftwareGl;
+    this.controls.dampingFactor = 0.16;
+    this.controls.minDistance = 0.9;
+    this.controls.maxDistance = 5.0;
+    this.controls.minPolarAngle = 0.65;
+    this.controls.maxPolarAngle = Math.PI / 2 - 0.05;
+    this.controls.screenSpacePanning = true;
+    this.controls.touches = {
+      ONE: THREE.TOUCH.ROTATE,
+      TWO: THREE.TOUCH.DOLLY_PAN,
+    };
+
+    // Inst building centered at (40.0, 150.0), 2nd-floor central PC monitor at (40.0, 5.10, 149.94)
+    this.transitionPos = new THREE.Vector3(40.0, 5.18, 151.65);
+    this.transitionTarget = new THREE.Vector3(40.0, 5.08, 149.92);
+    this.callbacks.onInsidePlcChange?.(true);
+    this.updateFloatingOverlays();
+  }
+
+  public exitPlcRoom(): void {
+    if (!this.insidePlcBuilding) return;
+    this.insidePlcBuilding = false;
+    if (this.tankPumpsDynamic?.plcRoom) {
+      this.tankPumpsDynamic.plcRoom.interiorGroup.visible = false;
+    }
+    if (this.instExteriorShell) this.instExteriorShell.visible = true;
+
+    this.camera.fov = 48;
+    this.camera.updateProjectionMatrix();
+    this.controls.dampingFactor = 0.18;
+    this.controls.minDistance = 3.2;
+    this.controls.maxDistance = 640;
+    this.scene.environmentIntensity = this.exteriorEnvIntensity;
+    this.controls.minPolarAngle = 0.08;
+    this.controls.maxPolarAngle = Math.PI / 2 - 0.025;
+    this.controls.screenSpacePanning = false;
+    this.controls.touches = {
+      ONE: THREE.TOUCH.ROTATE,
+      TWO: THREE.TOUCH.DOLLY_PAN,
+    };
+
+    this.transitionPos = this.outdoorSavedPos.clone();
+    this.transitionTarget = this.outdoorSavedTarget.clone();
+    this.callbacks.onInsidePlcChange?.(false);
+    this.updateFloatingOverlays();
+  }
+
+  public operatePlc(action: PlcAction): string | null {
+    const { next, blockedReason } = operatePlcControl(this.simState, action);
+    this.simState = next;
+    this.flowVisualizer.update(this.simState, this.clock.elapsedTime, 0);
+    if (this.tankPumpsDynamic?.plcRoom) {
+      drawPlcMonitorTexture(this.tankPumpsDynamic.plcRoom.monitorCtx, this.simState);
+      this.tankPumpsDynamic.plcRoom.monitorTex.needsUpdate = true;
+    }
+    saveSimulationState(this.simState);
+    this.callbacks.onSimulationTick?.(this.simState);
+    this.audio.playUiClickSound();
+    return blockedReason ?? null;
+  }
+
+  public togglePowerStationBreaker(): void {
+    this.simState = setPowerStationBreaker(
+      this.simState,
+      !this.simState.powerStationBreakerClosed,
+    );
+    this.flowVisualizer.update(this.simState, this.clock.elapsedTime, 0);
+    if (this.tankPumpsDynamic?.plcRoom) {
+      drawPlcMonitorTexture(this.tankPumpsDynamic.plcRoom.monitorCtx, this.simState);
+      this.tankPumpsDynamic.plcRoom.monitorTex.needsUpdate = true;
+    }
+    saveSimulationState(this.simState);
+    this.callbacks.onSimulationTick?.(this.simState);
+    this.audio.playClickSound('power_station');
+  }
+
+  public clearSgAnchor(): void {
+    this.sgAnchorWorld = null;
+    this.elecRoom?.setHighlightedControl(null);
+    this.updateFloatingOverlays();
+  }
+
+  public clearMainAnchor(): void {
+    this.selectedAnchorWorld = null;
+    this.updateFloatingOverlays();
+  }
+
+  public operateSwitchgear(controlId: string): string | null {
+    const { next, blockedReason } = operateSwitchgearControl(this.simState, controlId);
+    this.simState = next;
+    this.flowVisualizer.update(this.simState, this.clock.elapsedTime, 0);
+    this.elecRoom?.update(this.simState, this.clock.elapsedTime);
+    saveSimulationState(this.simState);
+    this.callbacks.onSimulationTick?.(this.simState);
+    this.audio.playClickSound(controlId);
+    return blockedReason ?? null;
+  }
+
+  public setRuhrMode(mode: '2' | '0' | '1'): void {
+    this.simState = setRuhrModeSelector(this.simState, mode);
+    this.flowVisualizer.update(this.simState, this.clock.elapsedTime, 0);
+    this.elecRoom?.update(this.simState, this.clock.elapsedTime);
+    saveSimulationState(this.simState);
+    this.callbacks.onSimulationTick?.(this.simState);
+    this.audio.playClickSound('ruhr_mode_selector');
   }
 
   public setSelectionEnabled(enabled: boolean): void {
@@ -506,6 +951,11 @@ export class StationSceneEngine {
       overpressure_psv: { ar: 'عطل: ارتفاع ضغط وفتح PSV', en: 'HIGH PRESSURE · PSV OPEN' },
       pump_export_block: { ar: 'عطل: انسداد خط التصدير', en: 'EXPORT BLOCKED · S3 HIGH' },
       power_blackout: { ar: 'عطل: انقطاع الكهرباء العام', en: 'ELECTRICAL BLACKOUT' },
+      h2s_pump_leak: { ar: 'خطر: تسرب غاز H₂S السام', en: 'H2S TOXIC LEAK · EVACUATE' },
+      gauge_warn_sep_test: { ar: 'تحذير: أغلق صمامي المبين!', en: 'CLOSE GAUGE ISOLATION VALVES' },
+      gauge_warn_sep_1: { ar: 'تحذير: أغلق صمامي المبين!', en: 'CLOSE GAUGE ISOLATION VALVES' },
+      gauge_warn_sep_2: { ar: 'تحذير: أغلق صمامي المبين!', en: 'CLOSE GAUGE ISOLATION VALVES' },
+      gauge_warn_sep_3: { ar: 'تحذير: أغلق صمامي المبين!', en: 'CLOSE GAUGE ISOLATION VALVES' },
       manual_carry_sep_test: { ar: 'تنبيه: هروب نفط Test للغاز', en: 'TEST CARRY OVER ALERT' },
       manual_carry_sep_1: { ar: 'تنبيه: هروب نفط S1 للغاز', en: 'S1 CARRY OVER ALERT' },
       manual_carry_sep_2: { ar: 'تنبيه: هروب نفط S2 للغاز', en: 'S2 CARRY OVER ALERT' },
@@ -531,6 +981,9 @@ export class StationSceneEngine {
 
   private updateFaultBeacon(elapsed: number): void {
     const active = this.simState.activeFault;
+    const gaugeWarnSep = (['sep_test', 'sep_1', 'sep_2', 'sep_3'] as SeparatorId[]).find(
+      (sid) => this.simState.separators[sid].gaugeGlassDrainWarningActive,
+    );
     const carrySep = (['sep_test', 'sep_1', 'sep_2', 'sep_3'] as SeparatorId[]).find(
       (sid) => this.simState.separators[sid].carryOverActive,
     );
@@ -541,6 +994,8 @@ export class StationSceneEngine {
     let alertKey = 'none';
     if (active !== 'none' && !this.simState.faultResolvedReport) {
       alertKey = active;
+    } else if (gaugeWarnSep) {
+      alertKey = `gauge_warn_${gaugeWarnSep}`;
     } else if (carrySep) {
       alertKey = `manual_carry_${carrySep}`;
     } else if (emptySep) {
@@ -568,6 +1023,14 @@ export class StationSceneEngine {
       this.faultBeaconGroup.position.set(-24, 4.4 + bob, -0.4);
     } else if (alertKey === 'manual_carry_sep_2' || alertKey === 'empty_sep_2') {
       this.faultBeaconGroup.position.set(0, 4.5 + bob, -0.4);
+    } else if (alertKey === 'gauge_warn_sep_test') {
+      this.faultBeaconGroup.position.set(-22.1, 3.2 + bob, 1.9);
+    } else if (alertKey === 'gauge_warn_sep_1') {
+      this.faultBeaconGroup.position.set(-10.1, 3.2 + bob, 1.9);
+    } else if (alertKey === 'gauge_warn_sep_2') {
+      this.faultBeaconGroup.position.set(1.9, 3.2 + bob, 1.9);
+    } else if (alertKey === 'gauge_warn_sep_3') {
+      this.faultBeaconGroup.position.set(13.9, 7.6 + bob, 1.9);
     } else if (
       alertKey === 'manual_carry_sep_3' ||
       alertKey === 'empty_sep_3' ||
@@ -579,9 +1042,11 @@ export class StationSceneEngine {
     } else if (alertKey === 'overpressure_psv') {
       this.faultBeaconGroup.position.set(-12, 4.6 + bob, -3.5);
     } else if (alertKey === 'power_blackout') {
-      this.faultBeaconGroup.position.set(-45, 5.2 + bob, -2.0);
+      this.faultBeaconGroup.position.set(-48.5, 5.2 + bob, -20.5);
+    } else if (alertKey === 'h2s_pump_leak') {
+      this.faultBeaconGroup.position.set(31.2, 3.2 + bob, 2.6);
     } else {
-      this.faultBeaconGroup.position.set(-51.0, 4.6 + bob, 4.0);
+      this.faultBeaconGroup.position.set(-34.2, 4.6 + bob, 5.0);
     }
 
     const pulse = 1 + Math.sin(elapsed * 7) * 0.22;
@@ -589,41 +1054,303 @@ export class StationSceneEngine {
     this.faultBeaconDiamond.rotation.y = elapsed * 2.4;
   }
 
-  public setNightMode(night: boolean): void {
-    this.nightMode = night;
-    if (night) {
-      this.scene.background = new THREE.Color(0x060b16);
-      this.scene.fog = new THREE.FogExp2(0x060b16, 0.0036);
-      this.hemiLight.color.setHex(0x334155);
-      this.hemiLight.groundColor.setHex(0x0f172a);
-      this.hemiLight.intensity = 0.35;
-      this.sunLight.color.setHex(0x93c5fd);
-      this.sunLight.intensity = 0.28;
-      this.rimLight.intensity = 0.16;
-      this.renderer.toneMappingExposure = 0.92;
-      this.materials.buildingWindow.emissiveIntensity = 1.65;
-      this.materials.lampBulb.emissiveIntensity = 2.4;
-      this.nightLights.forEach((l) => {
-        l.visible = true;
-        l.intensity = 24;
-      });
+  private initWeatherObjects(): void {
+    // 1) Volumetric cloud puffs deck
+    const puffCount = 26;
+    const puffGeo = new THREE.SphereGeometry(1, 10, 8);
+    const puffMat = new THREE.MeshStandardMaterial({
+      color: 0xf8fafc,
+      roughness: 0.95,
+      metalness: 0.0,
+      transparent: true,
+      opacity: 0.72,
+    });
+    this.cloudDeck = new THREE.InstancedMesh(puffGeo, puffMat, puffCount);
+    this.cloudDeck.frustumCulled = false;
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < puffCount; i++) {
+      const seed = {
+        x: -160 + ((i * 67) % 340),
+        y: 52 + (i % 5) * 3.8,
+        z: -120 + ((i * 89) % 340),
+        sx: 14 + (i % 4) * 6.5,
+        sy: 2.5 + (i % 3) * 1.2,
+        sz: 9 + (i % 5) * 4.0,
+        speed: 0.7 + (i % 3) * 0.4,
+      };
+      this.cloudSeeds.push(seed);
+      dummy.position.set(seed.x, seed.y, seed.z);
+      dummy.scale.set(seed.sx, seed.sy, seed.sz);
+      dummy.updateMatrix();
+      this.cloudDeck.setMatrixAt(i, dummy.matrix);
+    }
+    this.cloudDeck.instanceMatrix.needsUpdate = true;
+    this.scene.add(this.cloudDeck);
+
+    // 1b) Low-lying drifting ground fog banks (active in 'fog' weather day or night)
+    const fogPuffCount = this.isSoftwareGl ? 20 : 34;
+    const fogGeo = new THREE.SphereGeometry(1, 10, 7);
+    const fogMat = new THREE.MeshBasicMaterial({
+      color: 0xd1dae5,
+      transparent: true,
+      opacity: 0.14,
+      depthWrite: false,
+    });
+    this.fogBank = new THREE.InstancedMesh(fogGeo, fogMat, fogPuffCount);
+    this.fogBank.frustumCulled = false;
+    this.fogBank.visible = false;
+    for (let i = 0; i < fogPuffCount; i++) {
+      const seed = {
+        x: -160 + ((i * 83) % 340),
+        y: 1.4 + (i % 4) * 1.8,
+        z: -120 + ((i * 97) % 340),
+        sx: 18 + (i % 4) * 8.0,
+        sy: 2.0 + (i % 3) * 1.1,
+        sz: 14 + (i % 5) * 6.0,
+        speed: 1.1 + (i % 3) * 0.55,
+      };
+      this.fogSeeds.push(seed);
+      dummy.position.set(seed.x, seed.y, seed.z);
+      dummy.scale.set(seed.sx, seed.sy, seed.sz);
+      dummy.updateMatrix();
+      this.fogBank.setMatrixAt(i, dummy.matrix);
+    }
+    this.fogBank.instanceMatrix.needsUpdate = true;
+    this.scene.add(this.fogBank);
+
+    // 2) Rain streaks centered around active view
+    const dropCount = this.isSoftwareGl ? 180 : 420;
+    const rainPos = new Float32Array(dropCount * 6);
+    for (let i = 0; i < dropCount; i++) {
+      const rx = (Math.random() - 0.5) * 140;
+      const ry = Math.random() * 48;
+      const rz = (Math.random() - 0.5) * 140;
+      rainPos[i * 6] = rx;
+      rainPos[i * 6 + 1] = ry;
+      rainPos[i * 6 + 2] = rz;
+      rainPos[i * 6 + 3] = rx - 0.12;
+      rainPos[i * 6 + 4] = ry - 1.35;
+      rainPos[i * 6 + 5] = rz + 0.08;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
+    const rainMat = new THREE.LineBasicMaterial({
+      color: 0xcbd5e1,
+      transparent: true,
+      opacity: 0.55,
+    });
+    this.rainLines = new THREE.LineSegments(rainGeo, rainMat);
+    this.rainLines.visible = false;
+    this.rainLines.frustumCulled = false;
+    this.scene.add(this.rainLines);
+
+    // 3) Desert dust storm haze particles
+    const dustCount = this.isSoftwareGl ? 120 : 280;
+    const dustPos = new Float32Array(dustCount * 3);
+    for (let i = 0; i < dustCount; i++) {
+      dustPos[i * 3] = -160 + Math.random() * 340;
+      dustPos[i * 3 + 1] = 0.5 + Math.random() * 14;
+      dustPos[i * 3 + 2] = -120 + Math.random() * 340;
+    }
+    const dustGeo = new THREE.BufferGeometry();
+    dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+    const dustMat = new THREE.PointsMaterial({
+      color: 0xd6b07a,
+      size: 0.55,
+      transparent: true,
+      opacity: 0.52,
+      depthWrite: false,
+    });
+    this.dustPoints = new THREE.Points(dustGeo, dustMat);
+    this.dustPoints.visible = false;
+    this.dustPoints.frustumCulled = false;
+    this.scene.add(this.dustPoints);
+  }
+
+  public applyAtmosphere(atmo: LiveAtmosphereState): void {
+    this.atmosphereState = atmo;
+    const isNight = !atmo.isDay && atmo.dayPhase === 'night';
+    const isTwilight = atmo.dayPhase === 'dawn' || atmo.dayPhase === 'dusk';
+    this.nightMode = isNight || isTwilight;
+
+    const w = atmo.weather;
+    const isWet = w === 'rain' || w === 'storm';
+    const isOvercast = w === 'cloudy' || w === 'rain' || w === 'storm' || w === 'fog';
+    const isDust = w === 'dust';
+
+    // Sky & fog color
+    let skyHex = 0xe6d4b5;
+    let fogDensity = 0.00068;
+    if (isNight) {
+      skyHex =
+        w === 'storm'
+          ? 0x010308
+          : w === 'fog'
+            ? 0x0b121e
+            : isOvercast
+              ? 0x03060d
+              : 0x02040a;
+      fogDensity =
+        w === 'fog'
+          ? 0.0115
+          : w === 'storm'
+            ? 0.0068
+            : isWet
+              ? 0.0052
+              : 0.0032;
+    } else if (isTwilight) {
+      skyHex =
+        w === 'fog'
+          ? 0x9aa3ad
+          : atmo.dayPhase === 'dawn'
+            ? 0xd99b7e
+            : 0xc06c5c;
+      fogDensity = w === 'fog' ? 0.0105 : isWet ? 0.0044 : 0.0024;
+    } else if (isDust) {
+      skyHex = 0xd4a973;
+      fogDensity = 0.0085;
+    } else if (w === 'fog') {
+      skyHex = 0xc5ced9;
+      fogDensity = 0.0125;
+    } else if (isWet) {
+      skyHex = 0x7b8ea3;
+      fogDensity = w === 'storm' ? 0.0052 : 0.0036;
+    } else if (w === 'cloudy') {
+      skyHex = 0xbac7d6;
+      fogDensity = 0.0022;
     } else {
-      this.scene.background = new THREE.Color(0xe6d4b5);
-      this.scene.fog = new THREE.FogExp2(0xe6d4b5, 0.0032);
+      skyHex = 0xe6d4b5;
+      fogDensity = 0.00068;
+    }
+
+    this.scene.background = new THREE.Color(skyHex);
+    this.scene.fog = new THREE.FogExp2(skyHex, fogDensity);
+
+    // Sun / Moon arc from local hour (sunrise ~6, noon ~12, sunset ~18)
+    const hr = atmo.localHour;
+    if (atmo.isDay) {
+      const dayProgress = THREE.MathUtils.clamp((hr - 6) / 12, 0.04, 0.96);
+      const elev = Math.sin(dayProgress * Math.PI);
+      const az = (dayProgress - 0.5) * Math.PI * 0.9;
+      this.sunLight.position.set(
+        Math.sin(az) * 78,
+        14 + elev * 64,
+        Math.cos(az) * 52,
+      );
+    } else {
+      this.sunLight.position.set(-38, 48, 32);
+    }
+
+    // Lighting intensities, colors & IBL environment intensity
+    if (isNight) {
+      this.hemiLight.color.setHex(w === 'fog' ? 0x26354a : 0x162238);
+      this.hemiLight.groundColor.setHex(0x04070e);
+      this.hemiLight.intensity =
+        w === 'storm' ? 0.05 : w === 'fog' ? 0.11 : isWet ? 0.06 : 0.09;
+      this.sunLight.color.setHex(0x4b6fa8);
+      this.sunLight.intensity =
+        w === 'storm' ? 0.04 : w === 'fog' ? 0.08 : isOvercast ? 0.05 : 0.09;
+      this.rimLight.intensity = w === 'storm' || isWet ? 0.02 : 0.04;
+      this.exteriorEnvIntensity =
+        w === 'storm' ? 0.03 : w === 'fog' ? 0.06 : isOvercast ? 0.04 : 0.07;
+      this.renderer.toneMappingExposure =
+        w === 'storm' ? 0.66 : w === 'fog' ? 0.74 : 0.72;
+      this.materials.buildingWindow.emissiveIntensity = 2.6;
+    } else if (isTwilight) {
+      this.hemiLight.color.setHex(0xfda4af);
+      this.hemiLight.groundColor.setHex(0x7c5840);
+      this.hemiLight.intensity = 0.44;
+      this.sunLight.color.setHex(0xff9e6d);
+      this.sunLight.intensity = isOvercast ? 0.52 : 1.18;
+      this.rimLight.intensity = 0.25;
+      this.exteriorEnvIntensity = 0.30;
+      this.renderer.toneMappingExposure = 0.94;
+      this.materials.buildingWindow.emissiveIntensity = 1.15;
+    } else if (isWet || w === 'cloudy' || w === 'fog') {
+      this.hemiLight.color.setHex(0xcbd5e1);
+      this.hemiLight.groundColor.setHex(0x6b6760);
+      this.hemiLight.intensity = w === 'fog' ? 0.56 : 0.62;
+      this.sunLight.color.setHex(0xe2e8f0);
+      this.sunLight.intensity = w === 'storm' ? 0.62 : w === 'fog' ? 0.85 : 1.15;
+      this.rimLight.intensity = 0.34;
+      this.exteriorEnvIntensity = w === 'fog' ? 0.42 : 0.55;
+      this.renderer.toneMappingExposure = 0.96;
+      this.materials.buildingWindow.emissiveIntensity = w === 'storm' ? 0.75 : w === 'fog' ? 0.38 : 0.15;
+    } else if (isDust) {
+      this.hemiLight.color.setHex(0xfde68a);
+      this.hemiLight.groundColor.setHex(0xa88255);
+      this.hemiLight.intensity = 0.58;
+      this.sunLight.color.setHex(0xfbbf24);
+      this.sunLight.intensity = 1.25;
+      this.rimLight.intensity = 0.32;
+      this.exteriorEnvIntensity = 0.58;
+      this.renderer.toneMappingExposure = 0.98;
+      this.materials.buildingWindow.emissiveIntensity = 0.12;
+    } else {
       this.hemiLight.color.setHex(0xdbeafe);
       this.hemiLight.groundColor.setHex(0xc29b68);
       this.hemiLight.intensity = 0.72;
       this.sunLight.color.setHex(0xfff1d6);
       this.sunLight.intensity = 2.15;
       this.rimLight.intensity = 0.55;
+      this.exteriorEnvIntensity = 0.90;
       this.renderer.toneMappingExposure = 1.08;
       this.materials.buildingWindow.emissiveIntensity = 0.08;
-      this.materials.lampBulb.emissiveIntensity = 0.05;
-      this.nightLights.forEach((l) => {
-        l.intensity = 0;
-        l.visible = false;
-      });
     }
+
+    if (!this.insideElecBuilding && !this.insidePlcBuilding) {
+      this.scene.environmentIntensity = this.exteriorEnvIntensity;
+    }
+
+    // Wet surface specular sheen during rain/storm
+    const asphaltRough = isWet ? 0.24 : 0.92;
+    this.materials.asphaltPlain.roughness = asphaltRough;
+    this.materials.asphaltRoadEW.roughness = asphaltRough;
+    this.materials.asphaltRoadNS.roughness = asphaltRough;
+    this.materials.concrete.roughness = isWet ? 0.38 : 0.92;
+    this.materials.sand.roughness = isWet ? 0.68 : 0.96;
+
+    // Clouds opacity & tint
+    if (this.cloudDeck) {
+      const cMat = this.cloudDeck.material as THREE.MeshStandardMaterial;
+      const cov = THREE.MathUtils.clamp(atmo.cloudCoverPct / 100, 0, 1);
+      this.cloudDeck.visible = cov >= 0.18 && !this.insideElecBuilding && !this.insidePlcBuilding;
+      cMat.opacity = isNight ? 0.35 + cov * 0.45 : 0.25 + cov * 0.62;
+      cMat.color.setHex(
+        isNight ? 0x0d1524 : isWet ? 0x64748b : isDust ? 0xd6b07a : 0xf8fafc,
+      );
+    }
+
+    if (this.fogBank) {
+      const fMat = this.fogBank.material as THREE.MeshBasicMaterial;
+      this.fogBank.visible = w === 'fog' && !this.insideElecBuilding && !this.insidePlcBuilding;
+      fMat.color.setHex(isNight ? 0x1b2738 : isTwilight ? 0xaeb6be : 0xdbe4ee);
+      fMat.opacity = isNight ? 0.18 : 0.22;
+    }
+
+    if (this.rainLines) {
+      this.rainLines.visible = isWet && !this.insideElecBuilding && !this.insidePlcBuilding;
+    }
+    if (this.dustPoints) {
+      this.dustPoints.visible = isDust && !this.insideElecBuilding && !this.insidePlcBuilding;
+    }
+
+    // Wind vector controls windsock & H2S toxic plume drift
+    this.flowVisualizer.setWind(atmo.windDeg, atmo.windSpeedMs);
+  }
+
+  public setNightMode(night: boolean): void {
+    this.nightMode = night;
+    this.applyAtmosphere({
+      ...this.atmosphereState,
+      source: 'manual',
+      preset: night ? 'night' : 'day',
+      dayPhase: night ? 'night' : 'day',
+      isDay: !night,
+      localHour: night ? 22 : 12,
+      weather: 'clear',
+      weatherLabelAr: night ? 'ليل صافٍ' : 'نهار مشمس',
+    });
   }
 
   public isNightMode(): boolean {
@@ -643,8 +1370,11 @@ export class StationSceneEngine {
       this.transitionTarget = new THREE.Vector3(-12, 2.4, -4.5);
       this.transitionPos = new THREE.Vector3(-4, 7.2, -16);
     } else if (scenario === 'pump_export_block') {
-      this.transitionTarget = new THREE.Vector3(24, 3.0, 8);
-      this.transitionPos = new THREE.Vector3(44, 12, 26);
+      this.transitionTarget = new THREE.Vector3(31.2, 2.2, 5.2);
+      this.transitionPos = new THREE.Vector3(42, 11, 17);
+    } else if (scenario === 'h2s_pump_leak') {
+      this.transitionTarget = new THREE.Vector3(31.2, 1.4, 2.6);
+      this.transitionPos = new THREE.Vector3(41, 8.5, 13);
     }
   }
 
@@ -671,6 +1401,11 @@ export class StationSceneEngine {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    if (this.insideElecBuilding && this.activeElecBay === 'overview') {
+      const ov = this.getIndoorOverviewCamera();
+      this.transitionPos = ov.pos;
+      this.transitionTarget = ov.target;
+    }
   };
 
   private resolveEquipmentId(obj: THREE.Object3D | null): string | null {
@@ -791,15 +1526,83 @@ export class StationSceneEngine {
     return center;
   }
 
+  private clearLongPress(): void {
+    if (this.longPressTimer !== null) {
+      window.clearTimeout(this.longPressTimer);
+      this.longPressTimer = null;
+    }
+  }
+
+  private raycastIndoorAtClientPoint(clientX: number, clientY: number): THREE.Intersection | null {
+    if (!this.elecRoom || this.elecPickableMeshes.length === 0) return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointerNDC.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointerNDC.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.pointerNDC, this.camera);
+    const hits = this.raycaster.intersectObjects(this.elecPickableMeshes, false);
+    if (hits.length === 0) return null;
+
+    // Prefer specific switch/lamp/meter proxies over background bay door proxy within 0.14m
+    const firstDist = hits[0].distance;
+    for (const hit of hits) {
+      if (hit.distance - firstDist > 0.14) break;
+      const cid = hit.object.userData?.sgControlId as string | undefined;
+      if (cid && !cid.startsWith('bay_')) {
+        return hit;
+      }
+    }
+    return hits[0];
+  }
+
+  private buildBayOverviewInfo(bayId: SwitchgearBayId): SwitchgearItemInfo | null {
+    const bay = SWITCHGEAR_BAYS.find((b) => b.id === bayId);
+    if (!bay) return null;
+    return {
+      id: `bay_${bay.id}`,
+      bayId: bay.id,
+      nameAr: `قسم ${bay.labelAr} في لوحة التوزيع`,
+      nameEn: `Switchgear Section: ${bay.labelEn}`,
+      kind: 'bay',
+      descriptionAr: 'جزء من خزانة التوزيع المعدنية الرئيسية (380V AC) داخل بناية الكهرباء. اضغط لمساً قصيراً للتقريب على هذا القسم.',
+      effectAr: 'يمكنك تقريب القسم للتفاعل مع قواطعه وأجهزته الكهربائية.',
+    };
+  }
+
   private onPointerDown = (e: PointerEvent): void => {
     this.audio.unlock();
     if (!e.isPrimary) return;
     this.touchDragActive = false;
     this.pointerDownInfo = { x: e.clientX, y: e.clientY, time: performance.now() };
+    this.clearLongPress();
+    this.longPressFired = false;
+
+    if (this.insideElecBuilding && this.selectionEnabled) {
+      const hit = this.raycastIndoorAtClientPoint(e.clientX, e.clientY);
+      if (hit) {
+        const controlId = hit.object.userData?.sgControlId as string | undefined;
+        const bayId = hit.object.userData?.sgBayId as SwitchgearBayId | undefined;
+        if (controlId) {
+          this.longPressTimer = window.setTimeout(() => {
+            this.longPressTimer = null;
+            if (this.disposed || !this.insideElecBuilding || !this.pointerDownInfo) return;
+            this.longPressFired = true;
+            this.audio.playUiClickSound();
+            const itemInfo =
+              SWITCHGEAR_ITEMS[controlId] ??
+              (bayId ? this.buildBayOverviewInfo(bayId) : null);
+            this.elecRoom?.setHighlightedControl(controlId);
+            this.sgAnchorWorld = this.elecRoom?.getControlWorldPosition(controlId) ?? null;
+            this.callbacks.onInspectSwitchgearItem?.(itemInfo, null);
+            this.updateFloatingOverlays();
+          }, 420);
+        }
+      }
+    }
   };
 
   private onPointerUp = (e: PointerEvent): void => {
     this.audio.unlock();
+    this.clearLongPress();
     if (!e.isPrimary || !this.pointerDownInfo) return;
     const dist = Math.hypot(
       e.clientX - this.pointerDownInfo.x,
@@ -807,6 +1610,97 @@ export class StationSceneEngine {
     );
     const dt = performance.now() - this.pointerDownInfo.time;
     this.pointerDownInfo = null;
+
+    if (this.insideElecBuilding) {
+      if (this.longPressFired) {
+        this.longPressFired = false;
+        this.touchDragActive = true;
+        return;
+      }
+      const isTouch = e.pointerType === 'touch' || e.pointerType === 'pen';
+      if (dist > (isTouch ? 24 : 12) || dt > 420) {
+        this.touchDragActive = true;
+        return;
+      }
+      if (!this.selectionEnabled) return;
+
+      const hit = this.raycastIndoorAtClientPoint(e.clientX, e.clientY);
+      if (!hit) {
+        this.sgAnchorWorld = null;
+        this.elecRoom?.setHighlightedControl(null);
+        this.callbacks.onInspectSwitchgearItem?.(null, null);
+        this.updateFloatingOverlays();
+        return;
+      }
+      const controlId = hit.object.userData?.sgControlId as string | undefined;
+      const bayId = hit.object.userData?.sgBayId as SwitchgearBayId | undefined;
+      if (!controlId) return;
+
+      const distFromFront = Math.abs(this.camera.position.z - (-4.57));
+      const isFarOverview = this.activeElecBay === 'overview' && distFromFront > 3.6;
+
+      if (controlId.startsWith('bay_') || isFarOverview) {
+        if (bayId) {
+          this.audio.playUiClickSound();
+          this.sgAnchorWorld = null;
+          this.elecRoom?.setHighlightedControl(null);
+          this.callbacks.onInspectSwitchgearItem?.(null, null);
+          this.zoomToSwitchgearBay(bayId);
+          this.updateFloatingOverlays();
+        }
+        return;
+      }
+
+      const item = SWITCHGEAR_ITEMS[controlId];
+      if (!item) return;
+
+      // Long-press-only rule: short tap operates controls directly without popping up details;
+      // tapping the Ruhr panel header opens the Ruhr control & schematic modal directly.
+      if (controlId === 'ruhr_panel_header') {
+        this.audio.playUiClickSound();
+        this.sgAnchorWorld = null;
+        this.elecRoom?.setHighlightedControl(null);
+        this.callbacks.onInspectSwitchgearItem?.(null, null);
+        this.callbacks.onOpenRuhrModal?.();
+        this.updateFloatingOverlays();
+        return;
+      }
+
+      if (item.kind !== 'info') {
+        const blockedReason = this.operateSwitchgear(controlId);
+        if (blockedReason) {
+          this.elecRoom?.setHighlightedControl(controlId);
+          this.sgAnchorWorld =
+            this.elecRoom?.getControlWorldPosition(controlId) ?? hit.point.clone();
+          this.callbacks.onInspectSwitchgearItem?.(item, blockedReason);
+        } else {
+          this.sgAnchorWorld = null;
+          this.elecRoom?.setHighlightedControl(null);
+          this.callbacks.onInspectSwitchgearItem?.(null, null);
+        }
+      }
+      this.updateFloatingOverlays();
+      return;
+    }
+
+    if (this.insidePlcBuilding) {
+      const isTouch = e.pointerType === 'touch' || e.pointerType === 'pen';
+      if (dist > (isTouch ? 24 : 12) || dt > (isTouch ? 650 : 450)) {
+        this.touchDragActive = true;
+        return;
+      }
+      if (!this.selectionEnabled || this.plcPickableMeshes.length === 0) return;
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      this.pointerNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      this.pointerNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      this.raycaster.setFromCamera(this.pointerNDC, this.camera);
+      const hits = this.raycaster.intersectObjects(this.plcPickableMeshes, false);
+      if (hits.length > 0) {
+        this.audio.playUiClickSound();
+        this.callbacks.onOpenPlcModal?.();
+      }
+      return;
+    }
 
     const isTouch = e.pointerType === 'touch' || e.pointerType === 'pen';
     if (dist > (isTouch ? 24 : 12) || dt > (isTouch ? 700 : 480)) {
@@ -817,6 +1711,26 @@ export class StationSceneEngine {
 
     const picked = this.raycastAtClientPoint(e.clientX, e.clientY, isTouch ? 10 : 5);
     if (picked.equipmentId) {
+      if (picked.equipmentId === 'elec_building') {
+        this.audio.playClickSound('elec_building');
+        this.highlightEquipment(null);
+        this.selectedAnchorWorld = this.computeEquipmentAnchorWorld('elec_building', picked.hit?.point);
+        this.callbacks.onSelectPipe?.(null);
+        this.callbacks.onSelectEquipment?.(null);
+        this.updateFloatingOverlays();
+        this.callbacks.onRequestElecBuildingDialog?.();
+        return;
+      }
+      if (picked.equipmentId === 'inst_building') {
+        this.audio.playClickSound('inst_building');
+        this.highlightEquipment(null);
+        this.selectedAnchorWorld = this.computeEquipmentAnchorWorld('inst_building', picked.hit?.point);
+        this.callbacks.onSelectPipe?.(null);
+        this.callbacks.onSelectEquipment?.(null);
+        this.updateFloatingOverlays();
+        this.callbacks.onRequestInstBuildingDialog?.();
+        return;
+      }
       if (picked.equipmentId === this.selectedEquipmentId) {
         this.audio.playClickSound(picked.equipmentId);
         this.highlightEquipment(null);
@@ -848,6 +1762,11 @@ export class StationSceneEngine {
   };
 
   private onPointerMove = (e: PointerEvent): void => {
+    if (this.pointerDownInfo && this.longPressTimer !== null) {
+      if (Math.hypot(e.clientX - this.pointerDownInfo.x, e.clientY - this.pointerDownInfo.y) > 10) {
+        this.clearLongPress();
+      }
+    }
     if (e.pointerType !== 'mouse' || e.buttons !== 0 || this.isControlsDragging) return;
     if (!this.selectionEnabled) {
       this.renderer.domElement.style.cursor = 'grab';
@@ -857,17 +1776,49 @@ export class StationSceneEngine {
     if (now - this.lastHoverCheck < 200) return;
     this.lastHoverCheck = now;
 
+    if (this.insideElecBuilding) {
+      const hit = this.raycastIndoorAtClientPoint(e.clientX, e.clientY);
+      this.renderer.domElement.style.cursor = hit ? 'pointer' : 'grab';
+      return;
+    }
+
+    if (this.insidePlcBuilding) {
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      this.pointerNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      this.pointerNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      this.raycaster.setFromCamera(this.pointerNDC, this.camera);
+      const hits = this.raycaster.intersectObjects(this.plcPickableMeshes, false);
+      this.renderer.domElement.style.cursor = hits.length > 0 ? 'pointer' : 'grab';
+      return;
+    }
+
     const picked = this.raycastAtClientPoint(e.clientX, e.clientY);
     this.renderer.domElement.style.cursor =
       picked.equipmentId || picked.pipeInfo ? 'pointer' : 'grab';
   };
 
   private onDblClick = (e: MouseEvent): void => {
+    if (this.insideElecBuilding) return;
+    if (this.insidePlcBuilding) {
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      this.pointerNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      this.pointerNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      this.raycaster.setFromCamera(this.pointerNDC, this.camera);
+      if (this.raycaster.intersectObjects(this.plcPickableMeshes, false).length > 0) {
+        this.audio.playUiClickSound();
+        this.callbacks.onOpenPlcModal?.();
+      }
+      return;
+    }
     this.zoomToScreenPoint(e.clientX, e.clientY);
   };
 
   private onTouchEnd = (e: TouchEvent): void => {
-    if (e.touches.length > 0 || e.changedTouches.length !== 1 || this.touchDragActive || this.isControlsDragging) {
+    if (this.insideElecBuilding) {
+      this.lastTapTime = 0;
+      return;
+    }
+    if (e.touches.length > 0 || e.changedTouches.length !== 1 || this.touchDragActive) {
       this.lastTapTime = 0;
       return;
     }
@@ -875,9 +1826,20 @@ export class StationSceneEngine {
     const now = performance.now();
     const dt = now - this.lastTapTime;
     const dist = Math.hypot(t.clientX - this.lastTapPos.x, t.clientY - this.lastTapPos.y);
-    if (dt < 320 && dist < 24) {
-      this.zoomToScreenPoint(t.clientX, t.clientY);
+    if (dt < 380 && dist < 36) {
       this.lastTapTime = 0;
+      if (this.insidePlcBuilding) {
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        this.pointerNDC.x = ((t.clientX - rect.left) / rect.width) * 2 - 1;
+        this.pointerNDC.y = -((t.clientY - rect.top) / rect.height) * 2 + 1;
+        this.raycaster.setFromCamera(this.pointerNDC, this.camera);
+        if (this.raycaster.intersectObjects(this.plcPickableMeshes, false).length > 0) {
+          this.audio.playUiClickSound();
+          this.callbacks.onOpenPlcModal?.();
+        }
+      } else {
+        this.zoomToScreenPoint(t.clientX, t.clientY);
+      }
     } else {
       this.lastTapTime = now;
       this.lastTapPos = { x: t.clientX, y: t.clientY };
@@ -982,10 +1944,30 @@ export class StationSceneEngine {
     this.updateFloatingOverlays();
   }
 
+  public bindIndoorOverlayRefs(
+    sgItemEl: HTMLElement | null,
+    ruhrStepEl: HTMLElement | null,
+  ): void {
+    this.sgItemOverlayEl = sgItemEl;
+    this.ruhrStepOverlayEl = ruhrStepEl;
+    this.updateFloatingOverlays();
+  }
+
   public setCalibrationAnchorId(equipmentId: string | null): void {
     this.calibrationAnchorWorld = equipmentId
       ? this.computeEquipmentAnchorWorld(equipmentId)
       : null;
+    this.updateFloatingOverlays();
+  }
+
+  public setRuhrStepAnchor(targetId: string | null): void {
+    if (!targetId) {
+      this.ruhrStepAnchorWorld = null;
+    } else if (targetId === 'ruhr_gas_air_valve') {
+      this.ruhrStepAnchorWorld = this.computeEquipmentAnchorWorld('ruhr_gas_air_valve');
+    } else {
+      this.ruhrStepAnchorWorld = this.elecRoom?.getControlWorldPosition(targetId) ?? null;
+    }
     this.updateFloatingOverlays();
   }
 
@@ -1041,6 +2023,7 @@ export class StationSceneEngine {
   private positionOverlayElement(
     el: HTMLElement | null,
     worldPos: THREE.Vector3 | null,
+    avoidTarget = false,
   ): void {
     if (!el) return;
     if (!worldPos || !this.stationEntered) {
@@ -1064,20 +2047,71 @@ export class StationSceneEngine {
     const w = el.offsetWidth || 250;
     const h = el.offsetHeight || 110;
 
-    const left = Math.max(10, Math.min(vw - w - 10, sx - w * 0.5));
-    let top = sy - h - 14;
-    if (top < 60) {
-      top = sy + 16;
-    }
-    top = Math.max(60, Math.min(vh - h - 18, top));
+    if (!avoidTarget) {
+      const left = Math.max(10, Math.min(vw - w - 10, sx - w * 0.5));
+      let top = sy - h - 14;
+      if (top < 60) {
+        top = sy + 16;
+      }
+      top = Math.max(60, Math.min(vh - h - 18, top));
 
-    el.style.transform = `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)`;
+      el.style.transform = `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)`;
+      el.style.visibility = 'visible';
+      return;
+    }
+
+    // Non-overlapping placement around the active target point (sx, sy)
+    const minY = 62;
+    const maxY = Math.max(minY, vh - h - 14);
+    const minX = 8;
+    const maxX = Math.max(minX, vw - w - 8);
+    const centeredX = Math.max(minX, Math.min(maxX, sx - w * 0.5));
+    const centeredY = Math.max(minY, Math.min(maxY, sy - h * 0.5));
+
+    const clearGapY = 28;
+    const clearGapX = 30;
+
+    const aboveTop = sy - h - clearGapY;
+    const belowTop = sy + clearGapY;
+    const rightLeft = sx + clearGapX;
+    const leftLeft = sx - w - clearGapX;
+
+    let finalLeft = centeredX;
+    let finalTop = Math.max(minY, Math.min(maxY, aboveTop));
+
+    if (aboveTop >= minY) {
+      finalLeft = centeredX;
+      finalTop = aboveTop;
+    } else if (belowTop <= maxY) {
+      finalLeft = centeredX;
+      finalTop = belowTop;
+    } else if (rightLeft <= maxX) {
+      finalLeft = rightLeft;
+      finalTop = centeredY;
+    } else if (leftLeft >= minX) {
+      finalLeft = leftLeft;
+      finalTop = centeredY;
+    } else {
+      // Fallback: whichever edge gives maximum distance from sy
+      const distAbove = sy - minY;
+      const distBelow = vh - sy;
+      finalLeft = centeredX;
+      finalTop = distBelow >= distAbove ? maxY : minY;
+    }
+
+    el.style.transform = `translate3d(${Math.round(finalLeft)}px, ${Math.round(finalTop)}px, 0)`;
     el.style.visibility = 'visible';
   }
 
   private updateFloatingOverlays(): void {
-    this.positionOverlayElement(this.mainOverlayEl, this.selectedAnchorWorld);
-    this.positionOverlayElement(this.calOverlayEl, this.calibrationAnchorWorld);
+    this.positionOverlayElement(this.mainOverlayEl, this.selectedAnchorWorld, false);
+    this.positionOverlayElement(this.calOverlayEl, this.calibrationAnchorWorld, false);
+    this.positionOverlayElement(
+      this.sgItemOverlayEl,
+      this.insideElecBuilding ? this.sgAnchorWorld : null,
+      true,
+    );
+    this.positionOverlayElement(this.ruhrStepOverlayEl, this.ruhrStepAnchorWorld, true);
   }
 
   public highlightEquipment(equipmentId: string | null, hitPoint?: THREE.Vector3): void {
@@ -1193,10 +2227,20 @@ export class StationSceneEngine {
 
   private zoomToScreenPoint(clientX: number, clientY: number): void {
     const picked = this.raycastAtClientPoint(clientX, clientY);
-    if (!picked.hit) return;
+    let hitPoint: THREE.Vector3 | null = null;
 
-    const hitPoint = picked.hit.point.clone();
-    if (hitPoint.y < 0.03 && hitPoint.length() > 125) return;
+    if (picked.hit) {
+      hitPoint = picked.hit.point.clone();
+    } else {
+      // Fallback: intersect the ground plane so double-tapping empty ground zooms smoothly too
+      const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+      const planeHit = new THREE.Vector3();
+      if (this.raycaster.ray.intersectPlane(groundPlane, planeHit)) {
+        hitPoint = planeHit;
+      }
+    }
+
+    if (!hitPoint || hitPoint.length() > 780) return;
     hitPoint.y = Math.max(0.4, hitPoint.y);
 
     if (this.selectionEnabled) {
@@ -1229,7 +2273,7 @@ export class StationSceneEngine {
     if (dir.lengthSq() < 0.01) dir.set(0.4, 0.35, 0.85).normalize();
 
     const target = matchedTag ? matchedTag.focusTarget.clone() : hitPoint;
-    const zoomDist = matchedTag ? matchedTag.focusDistance : 7.0;
+    const zoomDist = matchedTag ? matchedTag.focusDistance : 8.5;
     const newPos = target.clone().addScaledVector(dir, zoomDist);
     newPos.y = Math.max(1.2, newPos.y);
 
@@ -1465,11 +2509,123 @@ export class StationSceneEngine {
 
         this.controls.update();
 
-        if (this.controls.target.y < 0.25) this.controls.target.y = 0.25;
-        if (this.camera.position.y < 0.65) this.camera.position.y = 0.65;
+        if (this.insideElecBuilding) {
+          this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x, -50.2, -39.8);
+          this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, 0.55, 3.85);
+          this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z, -4.2, 9.2);
+          this.controls.target.x = THREE.MathUtils.clamp(this.controls.target.x, -49.2, -40.8);
+          this.controls.target.y = THREE.MathUtils.clamp(this.controls.target.y, 0.45, 2.35);
+          this.controls.target.z = THREE.MathUtils.clamp(this.controls.target.z, -4.8, -1.5);
+        } else if (this.insidePlcBuilding) {
+          this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x, 34.0, 46.0);
+          this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, 4.35, 6.2);
+          this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z, 146.2, 154.0);
+          this.controls.target.x = THREE.MathUtils.clamp(this.controls.target.x, 36.0, 44.0);
+          this.controls.target.y = THREE.MathUtils.clamp(this.controls.target.y, 4.4, 5.9);
+          this.controls.target.z = THREE.MathUtils.clamp(this.controls.target.z, 148.5, 151.5);
+        } else {
+          if (this.controls.target.y < 0.25) this.controls.target.y = 0.25;
+          if (this.camera.position.y < 0.65) this.camera.position.y = 0.65;
+        }
       }
 
       this.simState = stepSimulation(this.simState, delta);
+
+      const busUp =
+        this.simState.switchgear.sourceSelector === 'utility'
+          ? this.simState.powerOk &&
+            this.simState.switchgear.utilityBreakerClosed &&
+            !this.simState.switchgear.faults?.utilityLoss
+          : this.simState.generatorsRunning.a || this.simState.generatorsRunning.b;
+      const extLit = busUp && this.simState.switchgear.extLightingOn;
+      this.materials.lampBulb.emissiveIntensity = extLit ? (this.nightMode ? 3.2 : 0.85) : 0.04;
+      for (const l of this.nightLights) {
+        l.visible = this.nightMode && extLit;
+        l.intensity = this.nightMode && extLit ? 34 : 0;
+      }
+
+      // Live atmosphere animations (clouds, fog banks, rain, dust, storm lightning)
+      const indoors = this.insideElecBuilding || this.insidePlcBuilding;
+      const isWet = this.atmosphereState.weather === 'rain' || this.atmosphereState.weather === 'storm';
+      if (this.cloudDeck) {
+        this.cloudDeck.visible = !indoors && this.atmosphereState.cloudCoverPct >= 18;
+        if (this.cloudDeck.visible && delta > 0) {
+          const dummy = new THREE.Object3D();
+          const windX = Math.sin((this.atmosphereState.windDeg * Math.PI) / 180) * (1 + this.atmosphereState.windSpeedMs * 0.2);
+          for (let i = 0; i < this.cloudSeeds.length; i++) {
+            const s = this.cloudSeeds[i];
+            s.x += (s.speed + windX) * delta;
+            if (s.x > 180) s.x = -160;
+            if (s.x < -160) s.x = 180;
+            dummy.position.set(s.x, s.y, s.z);
+            dummy.scale.set(s.sx, s.sy, s.sz);
+            dummy.updateMatrix();
+            this.cloudDeck.setMatrixAt(i, dummy.matrix);
+          }
+          this.cloudDeck.instanceMatrix.needsUpdate = true;
+        }
+      }
+      if (this.fogBank) {
+        this.fogBank.visible = !indoors && this.atmosphereState.weather === 'fog';
+        if (this.fogBank.visible && delta > 0) {
+          const dummy = new THREE.Object3D();
+          const windX = Math.sin((this.atmosphereState.windDeg * Math.PI) / 180) * (0.8 + this.atmosphereState.windSpeedMs * 0.25);
+          for (let i = 0; i < this.fogSeeds.length; i++) {
+            const s = this.fogSeeds[i];
+            s.x += (s.speed + windX) * delta;
+            if (s.x > 180) s.x = -160;
+            if (s.x < -160) s.x = 180;
+            dummy.position.set(s.x, s.y + Math.sin(elapsed * 0.35 + i) * 0.28, s.z);
+            dummy.scale.set(s.sx, s.sy, s.sz);
+            dummy.updateMatrix();
+            this.fogBank.setMatrixAt(i, dummy.matrix);
+          }
+          this.fogBank.instanceMatrix.needsUpdate = true;
+        }
+      }
+      if (this.rainLines) {
+        this.rainLines.visible = !indoors && isWet;
+        if (this.rainLines.visible && delta > 0) {
+          const pos = this.rainLines.geometry.attributes.position as THREE.BufferAttribute;
+          const dropCount = pos.count / 2;
+          const fallSpeed = this.atmosphereState.weather === 'storm' ? 38 : 26;
+          for (let i = 0; i < dropCount; i++) {
+            let yTop = pos.getY(i * 2) - fallSpeed * delta;
+            if (yTop < 0.2) yTop = 44 + Math.random() * 6;
+            const xTop = pos.getX(i * 2);
+            const zTop = pos.getZ(i * 2);
+            pos.setY(i * 2, yTop);
+            pos.setXYZ(i * 2 + 1, xTop - 0.18, yTop - 1.4, zTop + 0.12);
+          }
+          pos.needsUpdate = true;
+          this.rainLines.position.set(this.controls.target.x, 0, this.controls.target.z);
+        }
+      }
+      if (this.dustPoints) {
+        this.dustPoints.visible = !indoors && this.atmosphereState.weather === 'dust';
+        if (this.dustPoints.visible && delta > 0) {
+          const pos = this.dustPoints.geometry.attributes.position as THREE.BufferAttribute;
+          for (let i = 0; i < pos.count; i++) {
+            let x = pos.getX(i) + (7 + this.atmosphereState.windSpeedMs * 0.6) * delta;
+            if (x > 180) x = -160;
+            pos.setX(i, x);
+          }
+          pos.needsUpdate = true;
+        }
+      }
+      if (!indoors && this.atmosphereState.weather === 'storm') {
+        if (elapsed >= this.nextLightningAt) {
+          this.lightningFlashUntil = elapsed + 0.16;
+          this.nextLightningAt = elapsed + 5.5 + Math.random() * 6.5;
+        }
+        if (elapsed < this.lightningFlashUntil) {
+          this.sunLight.intensity = 3.8;
+          this.hemiLight.intensity = 1.15;
+        } else {
+          this.sunLight.intensity = this.atmosphereState.isDay ? 0.62 : 0.04;
+          this.hemiLight.intensity = this.atmosphereState.isDay ? 0.62 : 0.05;
+        }
+      }
 
       if (this.stationEntered && this.simState.running) {
         const atoCvs = ['test_oil_train_cv', 'sep1_oil_train_cv', 'sep2_oil_train_cv', 'pumps_gas_cv'] as const;
@@ -1490,6 +2646,14 @@ export class StationSceneEngine {
 
       this.flareHandle.setIgnited(this.simState.highFlareLit, this.simState.lowFlareLit);
       this.flowVisualizer.update(this.simState, elapsed, delta, this.isControlsDragging);
+      if (this.insideElecBuilding && this.elecRoom) {
+        this.elecRoom.update(this.simState, elapsed);
+      }
+      if (this.insidePlcBuilding && this.tankPumpsDynamic?.plcRoom && elapsed - this.lastPlcCanvasSync >= 1.0) {
+        this.lastPlcCanvasSync = elapsed;
+        drawPlcMonitorTexture(this.tankPumpsDynamic.plcRoom.monitorCtx, this.simState);
+        this.tankPumpsDynamic.plcRoom.monitorTex.needsUpdate = true;
+      }
       const highCarryOver =
         this.simState.separators.sep_test.carryOverActive ||
         this.simState.separators.sep_1.carryOverActive ||
@@ -1538,6 +2702,7 @@ export class StationSceneEngine {
 
   public dispose(): void {
     this.disposed = true;
+    this.clearLongPress();
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
 

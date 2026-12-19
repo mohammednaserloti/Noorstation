@@ -12,7 +12,10 @@ import {
 import { DynamicStationHandles, PumpPistonRef } from './flowVisualizer';
 import { StationMaterials, createNameplateTexture } from './materials';
 import { PipingGraphBuilder } from './nozzleRegistry';
-import { EquipmentTag } from './types';
+import { buildElectricalRoomInterior, SwitchgearRoomHandles } from './switchgearBuilder';
+import { buildTankPumpsAndSatelliteZones } from './tankPumpsBuilder';
+import { createInitialSimulationState } from '../simulation/stationSimulation';
+import { EquipmentTag, SimulationState } from './types';
 
 export interface FlareSystemHandle {
   setIgnited: (high: boolean, low: boolean) => void;
@@ -230,7 +233,7 @@ function buildManifoldArea(
   g.name = 'ManifoldArea';
   parent.add(g);
 
-  const mx = -26;
+  const mx = -31.5;
   const mz = -20;
 
   const pad = new THREE.Mesh(
@@ -242,7 +245,7 @@ function buildManifoldArea(
   tagInteractiveObject(pad, 'manifold');
   g.add(pad);
 
-  const signTex = createNameplateTexture('MANIFOLD', '18 WELLS', '#0f172a', '#fbbf24', maxAniso);
+  const signTex = createNameplateTexture('المني فولد', 'MANIFOLD · 18 WELLS', '#0f172a', '#fbbf24', maxAniso);
   const signPost = new THREE.Mesh(
     new THREE.CylinderGeometry(0.06, 0.06, 2.2, 8),
     materials.steelStruct,
@@ -421,11 +424,11 @@ function buildManifoldArea(
 
   // Manifold outlet main valves:
   // - S1 Production line at Z = -11.5 heading East (+X) directly toward S1
-  // - Test line at X = -24.0, Z = -9.8 heading South (+Z) directly toward Test Separator (crossing OVER S1 at Y = 1.24)
+  // - Test line at X = -28.5, Z = -9.8 heading South (+Z) directly toward Test Separator
   const sep1OutValve = createGateValve(
     'manifold_to_sep1_valve',
     'Manifold to Sep 1 Valve',
-    new THREE.Vector3(-21.2, 0.32, -11.5),
+    new THREE.Vector3(-26.7, 0.32, -11.5),
     new THREE.Vector3(1, 0, 0),
     0.12,
     materials,
@@ -451,7 +454,7 @@ function buildManifoldArea(
   const testOutValve = createGateValve(
     'manifold_to_test_valve',
     'Manifold to Test Separator Valve',
-    new THREE.Vector3(-24.0, 0.32, -9.8),
+    new THREE.Vector3(-28.5, 0.32, -9.8),
     new THREE.Vector3(0, 0, 1),
     0.11,
     materials,
@@ -470,8 +473,8 @@ function buildManifoldArea(
     fluidType: 'oil',
     waypoints: [
       new THREE.Vector3(testHeaderX, testHeaderY, -10.3),
-      new THREE.Vector3(-24.0, testHeaderY, -10.3),
-      new THREE.Vector3(-24.0, 0.32, -10.3),
+      new THREE.Vector3(-28.5, testHeaderY, -10.3),
+      new THREE.Vector3(-28.5, 0.32, -10.3),
     ],
   });
 
@@ -496,53 +499,45 @@ function buildPumpsAndExport(
   parent: THREE.Group,
   isSoftwareGl: boolean,
   maxAniso: number,
+  tankInletNozzleId: string,
+  meterFeedInletNozzleId: string,
 ): { pumpGasSupplyEntryNozzleId: string } {
   const g = new THREE.Group();
   g.name = 'PumpsAndExport';
   parent.add(g);
 
-  const shedX = 24;
-  const shedZ = 12.2;
-  const shedW = 11.4;
-  const shedD = 10.6;
-  const roofH = 4.2;
-
-  const slab = new THREE.Mesh(
-    new THREE.BoxGeometry(shedW, 0.18, shedD),
+  // === RECIPROCATING PUMPS BESIDE SCRUBBER (24,0,0), ROTATED 90°, NO ROOF/CANOPY ===
+  const recCenterX = 31.2;
+  const recCenterZ = 2.6;
+  const recPad = new THREE.Mesh(
+    new THREE.BoxGeometry(7.6, 0.18, 4.8),
     materials.concrete,
   );
-  slab.position.set(shedX, 0.09, shedZ);
-  slab.receiveShadow = true;
-  g.add(slab);
+  recPad.position.set(recCenterX, 0.09, recCenterZ);
+  recPad.receiveShadow = true;
+  g.add(recPad);
 
-  for (const cx of [-shedW * 0.45, 0, shedW * 0.45]) {
-    for (const cz of [-shedD * 0.45, shedD * 0.45]) {
-      const col = new THREE.Mesh(
-        new THREE.BoxGeometry(0.18, roofH, 0.18),
-        materials.steelStruct,
-      );
-      col.position.set(shedX + cx, roofH * 0.5, shedZ + cz);
-      if (!isSoftwareGl) col.castShadow = true;
-      g.add(col);
-    }
-  }
-  const roof = new THREE.Mesh(
-    new THREE.BoxGeometry(shedW + 0.8, 0.14, shedD + 0.8),
-    materials.steelDark,
+  const pumpsSign = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.4, 0.72),
+    new THREE.MeshBasicMaterial({
+      map: createNameplateTexture('المضخات الترددية', 'RECIPROCATING PUMPS · DUAL PATH', '#0f172a', '#38bdf8', maxAniso),
+      side: THREE.DoubleSide,
+    }),
   );
-  roof.position.set(shedX, roofH + 0.07, shedZ);
-  roof.rotation.z = -0.04;
-  if (!isSoftwareGl) roof.castShadow = true;
-  g.add(roof);
+  pumpsSign.position.set(recCenterX, 2.3, recCenterZ - 2.3);
+  g.add(pumpsSign);
 
-  const sucHeaderX = shedX - 4.4; // 19.6
-  const disHeaderX = shedX + 4.4; // 28.4
-  const gasHeaderX = shedX - 3.4; // 20.6
+  const sucHeaderX = 27.4;
+  const sucHeaderZ = 5.8;
+  const disHeaderX = 35.2;
+  const disHeaderZ = 6.8;
+  const gasHeaderZ = 0.75;
+  const gasExHeaderZ = 1.05;
 
   createTeeNode(
     'pumps_oil_suction_hdr',
     'Pumps Oil Suction Header',
-    new THREE.Vector3(sucHeaderX, 0.32, shedZ - 4.2),
+    new THREE.Vector3(sucHeaderX, 0.32, sucHeaderZ),
     0.11,
     materials.pipeOil,
     graph,
@@ -552,7 +547,7 @@ function buildPumpsAndExport(
   createTeeNode(
     'pumps_oil_discharge_hdr',
     'Pumps Oil Discharge Header',
-    new THREE.Vector3(disHeaderX, 0.32, shedZ + 4.2),
+    new THREE.Vector3(disHeaderX, 0.32, disHeaderZ),
     0.11,
     materials.pipeOil,
     graph,
@@ -562,7 +557,7 @@ function buildPumpsAndExport(
   createTeeNode(
     'pumps_gas_supply_hdr',
     'Pumps Gas Drive Supply Header',
-    new THREE.Vector3(gasHeaderX, 0.72, shedZ - 4.2),
+    new THREE.Vector3(27.4, 0.72, gasHeaderZ),
     0.075,
     materials.pipeGas,
     graph,
@@ -572,7 +567,7 @@ function buildPumpsAndExport(
   createTeeNode(
     'pumps_gas_exhaust_hdr',
     'Pumps Gas Exhaust to Low Flare',
-    new THREE.Vector3(shedX - 0.6, 2.45, shedZ - 4.4),
+    new THREE.Vector3(34.6, 2.45, gasExHeaderZ),
     0.075,
     materials.pipeFlare,
     graph,
@@ -581,51 +576,52 @@ function buildPumpsAndExport(
   );
 
   const pumpDefs = [
-    { id: 'pump_a', label: 'Reciprocating Pump A', z: shedZ - 3.6, active: true },
-    { id: 'pump_b', label: 'Reciprocating Pump B (Standby)', z: shedZ - 1.4, active: false },
-    { id: 'pump_c', label: 'Reciprocating Pump C', z: shedZ + 0.8, active: true },
+    { id: 'pump_a', label: 'Reciprocating Pump A', x: 29.2, active: true },
+    { id: 'pump_b', label: 'Reciprocating Pump B (Standby)', x: 31.2, active: false },
+    { id: 'pump_c', label: 'Reciprocating Pump C', x: 33.2, active: true },
   ];
 
   for (const pd of pumpDefs) {
     const pg = new THREE.Group();
     pg.name = pd.id;
 
+    // Skid rotated 90°: aligned along Z axis (drive cylinder at north -Z, fluid end at south +Z)
     const skid = new THREE.Mesh(
-      new THREE.BoxGeometry(3.2, 0.16, 1.15),
+      new THREE.BoxGeometry(1.15, 0.16, 3.2),
       materials.steelDark,
     );
-    skid.position.set(shedX, 0.26, pd.z);
+    skid.position.set(pd.x, 0.26, recCenterZ);
     pg.add(skid);
 
     const driveCyl = new THREE.Mesh(
       new THREE.CylinderGeometry(0.32, 0.32, 0.95, 14),
       materials.actuatorGreen,
     );
-    driveCyl.rotation.z = Math.PI / 2;
-    driveCyl.position.set(shedX - 0.95, 0.72, pd.z);
+    driveCyl.rotation.x = Math.PI / 2;
+    driveCyl.position.set(pd.x, 0.72, recCenterZ - 0.95);
     if (!isSoftwareGl) driveCyl.castShadow = true;
     pg.add(driveCyl);
 
     const frame = new THREE.Mesh(
-      new THREE.BoxGeometry(0.75, 0.42, 0.46),
+      new THREE.BoxGeometry(0.46, 0.42, 0.75),
       materials.steelStruct,
     );
-    frame.position.set(shedX - 0.05, 0.68, pd.z);
+    frame.position.set(pd.x, 0.68, recCenterZ - 0.05);
     pg.add(frame);
 
     const pistonRod = new THREE.Mesh(
       new THREE.CylinderGeometry(0.045, 0.045, 0.9, 8),
       materials.flangeSteel,
     );
-    pistonRod.rotation.z = Math.PI / 2;
-    pistonRod.position.set(shedX - 0.05, 0.72, pd.z);
+    pistonRod.rotation.x = Math.PI / 2;
+    pistonRod.position.set(pd.x, 0.72, recCenterZ - 0.05);
     pg.add(pistonRod);
 
     const fluidEnd = new THREE.Mesh(
-      new THREE.BoxGeometry(0.82, 0.62, 0.68),
+      new THREE.BoxGeometry(0.68, 0.62, 0.82),
       materials.valveBlue,
     );
-    fluidEnd.position.set(shedX + 0.85, 0.7, pd.z);
+    fluidEnd.position.set(pd.x, 0.7, recCenterZ + 0.85);
     if (!isSoftwareGl) fluidEnd.castShadow = true;
     pg.add(fluidEnd);
 
@@ -639,9 +635,10 @@ function buildPumpsAndExport(
           '#f8fafc',
           maxAniso,
         ),
+        side: THREE.DoubleSide,
       }),
     );
-    pPlate.position.set(shedX, 0.98, pd.z + 0.36);
+    pPlate.position.set(pd.x, 1.05, recCenterZ + 0.92);
     pg.add(pPlate);
 
     tagInteractiveObject(pg, pd.id);
@@ -649,21 +646,23 @@ function buildPumpsAndExport(
     pg.userData.pumpPistonRef = {
       id: shortId,
       pistonRod,
-      baseX: shedX - 0.05,
+      baseX: pd.x,
+      baseZ: recCenterZ - 0.05,
+      axis: 'z',
     } as PumpPistonRef;
     g.add(pg);
 
-    const sucPos = new THREE.Vector3(shedX + 0.55, 0.32, pd.z);
-    const disPos = new THREE.Vector3(shedX + 1.35, 0.32, pd.z);
-    const gasInPos = new THREE.Vector3(shedX - 1.2, 1.05, pd.z);
-    const gasExPos = new THREE.Vector3(shedX - 0.85, 1.05, pd.z);
+    const sucPos = new THREE.Vector3(pd.x - 0.22, 0.32, recCenterZ + 1.26);
+    const disPos = new THREE.Vector3(pd.x + 0.24, 0.32, recCenterZ + 1.26);
+    const gasInPos = new THREE.Vector3(pd.x, 1.05, recCenterZ - 1.22);
+    const gasExPos = new THREE.Vector3(pd.x, 1.05, recCenterZ - 0.82);
 
     graph.registerNozzle({
       id: `${pd.id}_oil_in`,
       ownerId: pd.id,
       label: `${pd.label} Suction`,
       worldPos: sucPos,
-      direction: new THREE.Vector3(-1, 0, 0),
+      direction: new THREE.Vector3(0, 0, 1),
       radius: 0.08,
     });
     graph.registerNozzle({
@@ -671,7 +670,7 @@ function buildPumpsAndExport(
       ownerId: pd.id,
       label: `${pd.label} Discharge`,
       worldPos: disPos,
-      direction: new THREE.Vector3(1, 0, 0),
+      direction: new THREE.Vector3(0, 0, 1),
       radius: 0.08,
     });
     graph.registerNozzle({
@@ -694,8 +693,8 @@ function buildPumpsAndExport(
     const sucVal = createGateValve(
       `${pd.id}_suction_valve`,
       `${pd.label} Suction Gate Valve`,
-      new THREE.Vector3(sucHeaderX + 1.8, 0.32, pd.z),
-      new THREE.Vector3(1, 0, 0),
+      new THREE.Vector3(pd.x - 0.22, 0.32, 4.95),
+      new THREE.Vector3(0, 0, -1),
       0.08,
       materials,
       graph,
@@ -711,7 +710,7 @@ function buildPumpsAndExport(
       toNozzleId: `${pd.id}_suction_valve_in`,
       radius: 0.08,
       fluidType: 'oil',
-      waypoints: [new THREE.Vector3(sucHeaderX, 0.32, pd.z)],
+      waypoints: [new THREE.Vector3(pd.x - 0.22, 0.32, sucHeaderZ)],
     });
     graph.addPipe({
       id: `pipe_${pd.id}_suc_b`,
@@ -728,7 +727,12 @@ function buildPumpsAndExport(
       toNozzleId: 'pumps_oil_discharge_hdr_from_pumps',
       radius: 0.08,
       fluidType: 'oil',
-      waypoints: [new THREE.Vector3(disHeaderX, 0.32, pd.z)],
+      waypoints: [
+        new THREE.Vector3(pd.x + 0.24, 0.32, 5.15),
+        new THREE.Vector3(pd.x + 0.24, 0.7, 5.15),
+        new THREE.Vector3(pd.x + 0.24, 0.7, disHeaderZ),
+        new THREE.Vector3(pd.x + 0.24, 0.32, disHeaderZ),
+      ],
     });
     graph.addPipe({
       id: `pipe_${pd.id}_gas_in`,
@@ -738,8 +742,8 @@ function buildPumpsAndExport(
       radius: 0.055,
       fluidType: 'gas',
       waypoints: [
-        new THREE.Vector3(gasHeaderX, 0.72, pd.z),
-        new THREE.Vector3(gasInPos.x, 0.72, pd.z),
+        new THREE.Vector3(pd.x, 0.72, gasHeaderZ),
+        new THREE.Vector3(pd.x, 0.72, gasInPos.z),
       ],
     });
     graph.addPipe({
@@ -750,21 +754,64 @@ function buildPumpsAndExport(
       radius: 0.055,
       fluidType: 'flare',
       waypoints: [
-        new THREE.Vector3(gasExPos.x, 2.45, pd.z),
-        new THREE.Vector3(shedX - 0.6, 2.45, pd.z),
+        new THREE.Vector3(pd.x, 2.45, gasExPos.z),
+        new THREE.Vector3(pd.x, 2.45, gasExHeaderZ),
       ],
     });
   }
 
-  // Roher Centrifugal Pump (Out of Service) inside shed front
-  const roherZ = shedZ + 3.4;
+  // === ROHER ELECTRIC PUMP (380V) WITH DEDICATED ROOFED CANOPY (ONLY OVER ROHER) ===
+  const roherX = 31.2;
+  const roherZ = 8.9;
+  const roherShedW = 4.8;
+  const roherShedD = 3.4;
+  const roherRoofH = 3.3;
+
+  const rSlab = new THREE.Mesh(
+    new THREE.BoxGeometry(roherShedW, 0.18, roherShedD),
+    materials.concrete,
+  );
+  rSlab.position.set(roherX, 0.09, roherZ);
+  rSlab.receiveShadow = true;
+  g.add(rSlab);
+
+  for (const cx of [-roherShedW * 0.44, roherShedW * 0.44]) {
+    for (const cz of [-roherShedD * 0.42, roherShedD * 0.42]) {
+      const col = new THREE.Mesh(
+        new THREE.BoxGeometry(0.14, roherRoofH, 0.14),
+        materials.steelStruct,
+      );
+      col.position.set(roherX + cx, roherRoofH * 0.5, roherZ + cz);
+      if (!isSoftwareGl) col.castShadow = true;
+      g.add(col);
+    }
+  }
+  const rRoof = new THREE.Mesh(
+    new THREE.BoxGeometry(roherShedW + 0.5, 0.12, roherShedD + 0.5),
+    materials.steelDark,
+  );
+  rRoof.position.set(roherX, roherRoofH + 0.06, roherZ);
+  rRoof.rotation.z = -0.04;
+  if (!isSoftwareGl) rRoof.castShadow = true;
+  g.add(rRoof);
+
+  const roherShedSign = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.0, 0.62),
+    new THREE.MeshBasicMaterial({
+      map: createNameplateTexture('سقيفة مضخة الروهر', 'ROHER PUMP · 380V', '#0f172a', '#38bdf8', maxAniso),
+      side: THREE.DoubleSide,
+    }),
+  );
+  roherShedSign.position.set(roherX, roherRoofH + 0.58, roherZ + roherShedD * 0.44);
+  g.add(roherShedSign);
+
   const roherGroup = new THREE.Group();
   roherGroup.name = 'roher_pump';
   const rSkid = new THREE.Mesh(
     new THREE.BoxGeometry(2.6, 0.16, 1.1),
-    materials.outOfServiceOrange,
+    materials.steelDark,
   );
-  rSkid.position.set(shedX, 0.26, roherZ);
+  rSkid.position.set(roherX, 0.26, roherZ);
   roherGroup.add(rSkid);
 
   const rMotor = new THREE.Mesh(
@@ -772,24 +819,33 @@ function buildPumpsAndExport(
     materials.electricMotorBlue,
   );
   rMotor.rotation.z = Math.PI / 2;
-  rMotor.position.set(shedX - 0.6, 0.68, roherZ);
+  rMotor.position.set(roherX - 0.6, 0.68, roherZ);
   roherGroup.add(rMotor);
+
+  const rRotor = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.11, 0.11, 0.42, 10),
+    materials.brass,
+  );
+  rRotor.rotation.z = Math.PI / 2;
+  rRotor.position.set(roherX + 0.05, 0.68, roherZ);
+  rRotor.userData.roherRotor = true;
+  roherGroup.add(rRotor);
 
   const rHead = new THREE.Mesh(
     new THREE.CylinderGeometry(0.36, 0.36, 0.45, 14),
-    materials.outOfServiceOrange,
+    materials.electricMotorBlue,
   );
   rHead.rotation.z = Math.PI / 2;
-  rHead.position.set(shedX + 0.55, 0.68, roherZ);
+  rHead.position.set(roherX + 0.55, 0.68, roherZ);
   roherGroup.add(rHead);
 
   const rPlate = new THREE.Mesh(
     new THREE.PlaneGeometry(0.95, 0.26),
     new THREE.MeshBasicMaterial({
-      map: createNameplateTexture('ROHER PUMP', 'OUT OF SERVICE', '#7c2d12', '#fef08a', maxAniso),
+      map: createNameplateTexture('ROHER PUMP', 'ELECTRIC · 380V', '#0f172a', '#38bdf8', maxAniso),
     }),
   );
-  rPlate.position.set(shedX, 1.12, roherZ + 0.4);
+  rPlate.position.set(roherX, 1.12, roherZ + 0.4);
   roherGroup.add(rPlate);
   tagInteractiveObject(roherGroup, 'roher_pump');
   g.add(roherGroup);
@@ -797,16 +853,16 @@ function buildPumpsAndExport(
   graph.registerNozzle({
     id: 'roher_pump_in',
     ownerId: 'roher_pump',
-    label: 'Roher Pump Suction (Isolated)',
-    worldPos: new THREE.Vector3(shedX + 0.35, 0.32, roherZ),
+    label: 'Roher Pump Suction',
+    worldPos: new THREE.Vector3(roherX + 0.35, 0.32, roherZ),
     direction: new THREE.Vector3(-1, 0, 0),
     radius: 0.08,
   });
   graph.registerNozzle({
     id: 'roher_pump_out',
     ownerId: 'roher_pump',
-    label: 'Roher Pump Discharge (Isolated)',
-    worldPos: new THREE.Vector3(shedX + 0.95, 0.32, roherZ),
+    label: 'Roher Pump Discharge',
+    worldPos: new THREE.Vector3(roherX + 0.95, 0.32, roherZ),
     direction: new THREE.Vector3(1, 0, 0),
     radius: 0.08,
   });
@@ -814,7 +870,7 @@ function buildPumpsAndExport(
   const roherValve = createGateValve(
     'roher_suction_valve',
     'Roher Pump Isolation Valve (Closed)',
-    new THREE.Vector3(sucHeaderX + 1.8, 0.32, roherZ),
+    new THREE.Vector3(28.8, 0.32, roherZ),
     new THREE.Vector3(1, 0, 0),
     0.08,
     materials,
@@ -851,13 +907,13 @@ function buildPumpsAndExport(
     waypoints: [new THREE.Vector3(disHeaderX, 0.32, roherZ)],
   });
 
-  // Scrubber Gas Outlet to Pumps Valve Train on ground sleepers (Y = 0.34, Z = 4.6)
+  // Scrubber Gas Outlet to Pumps Valve Train on ground sleepers beside Scrubber
   const pumpsGasTrain = buildValveTrainWithBypass(
     'pumps_gas_train',
     'Scrubber Gas to Pumps Train',
-    new THREE.Vector3(gasHeaderX, 0.34, 4.6),
-    new THREE.Vector3(0, 0, 1),
-    new THREE.Vector3(0.95, 0, 0),
+    new THREE.Vector3(26.2, 0.34, 2.8),
+    new THREE.Vector3(0, 0, -1),
+    new THREE.Vector3(-0.9, 0, 0),
     0.075,
     'gas',
     'ATO',
@@ -876,27 +932,103 @@ function buildPumpsAndExport(
     radius: 0.075,
     fluidType: 'gas',
     waypoints: [
-      new THREE.Vector3(gasHeaderX, 0.34, 6.8),
-      new THREE.Vector3(gasHeaderX, 0.72, 6.8),
+      new THREE.Vector3(26.2, 0.34, gasHeaderZ),
+      new THREE.Vector3(26.2, 0.72, gasHeaderZ),
     ],
   });
 
-  // Export Metering System & Pipeline (+X right of Pumps Shed)
-  const meterX = 35.0;
-  const meterZ = shedZ + 4.2;
-  const meterPad = new THREE.Mesh(
-    new THREE.BoxGeometry(4.4, 0.16, 3.0),
-    materials.concrete,
+  // === DUAL DISCHARGE ROUTING FROM RECIPROCATING PUMPS ===
+  const exportValve = createGateValve(
+    'export_line_valve',
+    'Main Reciprocating Discharge Isolation Valve',
+    new THREE.Vector3(36.6, 0.32, disHeaderZ),
+    new THREE.Vector3(1, 0, 0),
+    0.11,
+    materials,
+    graph,
+    isSoftwareGl,
+    'blue',
   );
-  meterPad.position.set(meterX, 0.08, meterZ);
-  meterPad.receiveShadow = true;
-  g.add(meterPad);
+  g.add(exportValve);
 
+  createTeeNode(
+    'pumps_dual_split_tee',
+    'Reciprocating Pumps Dual Discharge Tee',
+    new THREE.Vector3(38.0, 0.32, disHeaderZ),
+    0.11,
+    materials.pipeOil,
+    graph,
+    g,
+    ['from_pumps', 'to_meter', 'to_tanks'],
+  );
+
+  const toMeterValve = createGateValve(
+    'pumps_to_meter_valve',
+    'مسار المضخات المباشر إلى منظومة العدادات',
+    new THREE.Vector3(38.0, 0.32, disHeaderZ - 2.0),
+    new THREE.Vector3(0, 0, -1),
+    0.11,
+    materials,
+    graph,
+    isSoftwareGl,
+    'blue',
+  );
+  g.add(toMeterValve);
+
+  const toTanksValve = createGateValve(
+    'pumps_to_tanks_valve',
+    'مسار تحويل النفط من المضخات إلى الخزانات',
+    new THREE.Vector3(38.0, 0.32, disHeaderZ + 2.0),
+    new THREE.Vector3(0, 0, 1),
+    0.11,
+    materials,
+    graph,
+    isSoftwareGl,
+    'yellow',
+  );
+  g.add(toTanksValve);
+
+  graph.addPipe({
+    id: 'pipe_pumps_hdr_to_export_val',
+    label: 'Pumps Discharge Header to Main Isolation Valve',
+    fromNozzleId: 'pumps_oil_discharge_hdr_to_export',
+    toNozzleId: 'export_line_valve_in',
+    radius: 0.11,
+    fluidType: 'oil',
+  });
+  graph.addPipe({
+    id: 'pipe_export_val_to_dual_tee',
+    label: 'Main Valve to Dual Discharge Split',
+    fromNozzleId: 'export_line_valve_out',
+    toNozzleId: 'pumps_dual_split_tee_from_pumps',
+    radius: 0.11,
+    fluidType: 'oil',
+  });
+  graph.addPipe({
+    id: 'pipe_dual_tee_to_meter_val',
+    label: 'Dual Split to Direct Metering Valve',
+    fromNozzleId: 'pumps_dual_split_tee_to_meter',
+    toNozzleId: 'pumps_to_meter_valve_in',
+    radius: 0.11,
+    fluidType: 'oil',
+  });
+  graph.addPipe({
+    id: 'pipe_dual_tee_to_tanks_val',
+    label: 'Dual Split to Flow Tanks Valve',
+    fromNozzleId: 'pumps_dual_split_tee_to_tanks',
+    toNozzleId: 'pumps_to_tanks_valve_in',
+    radius: 0.11,
+    fluidType: 'oil',
+  });
+
+  // Path 1: Reciprocating Pumps -> North Metering Station (منظومة العدادات at X=6, Z=-48)
+  const meterX = 6.0;
+  const meterZ = -48.0;
   const exportMeter = createPDMeter(
     'export_metering_pd',
     'Export Metering System (PD Meter)',
-    new THREE.Vector3(meterX, 0.32, meterZ),
-    new THREE.Vector3(1, 0, 0),
+    new THREE.Vector3(meterX, 0.34, meterZ),
+    new THREE.Vector3(0, 0, -1),
     0.11,
     184920,
     64.0,
@@ -907,80 +1039,108 @@ function buildPumpsAndExport(
   );
   g.add(exportMeter);
 
-  const exportValve = createGateValve(
-    'export_line_valve',
-    'Export Isolation Valve',
-    new THREE.Vector3(meterX + 2.8, 0.32, meterZ),
-    new THREE.Vector3(1, 0, 0),
-    0.11,
-    materials,
-    graph,
-    isSoftwareGl,
-    'blue',
-  );
-  g.add(exportValve);
-
   const exportMonument = new THREE.Mesh(
-    new THREE.BoxGeometry(0.6, 0.7, 0.6),
+    new THREE.BoxGeometry(0.65, 0.72, 0.65),
     materials.concreteDark,
   );
-  exportMonument.position.set(41.5, 0.35, meterZ);
+  exportMonument.position.set(meterX, 0.36, meterZ - 3.0);
   g.add(exportMonument);
-  const expFlange = createFlangeMesh(0.11, new THREE.Vector3(1, 0, 0), materials);
-  expFlange.position.set(41.5, 0.32, meterZ);
+  const expFlange = createFlangeMesh(0.11, new THREE.Vector3(0, 0, -1), materials);
+  expFlange.position.set(meterX, 0.34, meterZ - 3.0);
   g.add(expFlange);
 
   const expPlate = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.4, 0.42),
+    new THREE.PlaneGeometry(1.9, 0.48),
     new THREE.MeshBasicMaterial({
-      map: createNameplateTexture('EXPORT', 'TO PIPELINE', '#064e3b', '#ecfdf5', maxAniso),
+      map: createNameplateTexture('DIRECT EXPORT', 'FROM METERING STATION', '#064e3b', '#ecfdf5', maxAniso),
+      side: THREE.DoubleSide,
     }),
   );
-  expPlate.position.set(41.5, 1.35, meterZ);
+  expPlate.position.set(meterX, 1.4, meterZ - 3.0);
   g.add(expPlate);
 
   graph.registerNozzle({
     id: 'export_pipeline_tiein',
     ownerId: 'export',
-    label: 'Export Pipeline Tie-In',
-    worldPos: new THREE.Vector3(41.5, 0.32, meterZ),
-    direction: new THREE.Vector3(-1, 0, 0),
+    label: 'Direct Export Pipeline Tie-In',
+    worldPos: new THREE.Vector3(meterX, 0.34, meterZ - 3.0),
+    direction: new THREE.Vector3(0, 0, 1),
     radius: 0.11,
   });
 
   graph.addPipe({
     id: 'pipe_pumps_to_export_meter',
-    label: 'Pumps Discharge to Metering System',
-    fromNozzleId: 'pumps_oil_discharge_hdr_to_export',
+    label: 'Path 1: Pumps Direct Line to North Metering Station',
+    fromNozzleId: 'pumps_to_meter_valve_out',
+    toNozzleId: meterFeedInletNozzleId,
+    radius: 0.11,
+    fluidType: 'oil',
+    waypoints: [
+      new THREE.Vector3(38.0, 0.34, -30.5),
+      new THREE.Vector3(38.0, -0.35, -30.5),
+      new THREE.Vector3(38.0, -0.35, -37.2),
+      new THREE.Vector3(38.0, 0.34, -37.2),
+      new THREE.Vector3(38.0, 0.34, -40.5),
+      new THREE.Vector3(meterX, 0.34, -40.5),
+    ],
+  });
+  graph.addPipe({
+    id: 'pipe_metering_feed_to_pd',
+    label: 'Metering Station Feed to PD Meter',
+    fromNozzleId: meterFeedInletNozzleId,
     toNozzleId: 'export_metering_pd_in',
     radius: 0.11,
     fluidType: 'oil',
-    waypoints: [new THREE.Vector3(disHeaderX, 0.32, meterZ)],
   });
   graph.addPipe({
-    id: 'pipe_export_meter_to_valve',
-    label: 'Metering System to Export Valve',
+    id: 'pipe_export_meter_to_tiein',
+    label: 'Metering System to Direct Export Pipeline',
     fromNozzleId: 'export_metering_pd_out',
-    toNozzleId: 'export_line_valve_in',
-    radius: 0.11,
-    fluidType: 'oil',
-  });
-  graph.addPipe({
-    id: 'pipe_export_valve_to_tiein',
-    label: 'Export Valve to Pipeline',
-    fromNozzleId: 'export_line_valve_out',
     toNozzleId: 'export_pipeline_tiein',
     radius: 0.11,
     fluidType: 'oil',
   });
 
+  // Path 2: Reciprocating Pumps -> Flow Tanks (الخزانات across Main Blvd at X=104, Z=194; inlet header at (90.0, 0.42, 179.5))
+  graph.addPipe({
+    id: 'pipe_pumps_to_flow_tanks',
+    label: 'Path 2: Pumps Discharge to Flow Tanks (الخزانات)',
+    fromNozzleId: 'pumps_to_tanks_valve_out',
+    toNozzleId: tankInletNozzleId,
+    radius: 0.105,
+    fluidType: 'oil',
+    waypoints: [
+      new THREE.Vector3(38.0, 0.32, 18.0),
+      new THREE.Vector3(38.0, -0.35, 18.0),
+      new THREE.Vector3(38.0, -0.35, 174.0),
+      new THREE.Vector3(90.0, -0.35, 174.0),
+      new THREE.Vector3(90.0, 0.42, 179.5),
+    ],
+  });
+
   tags.push({
     id: 'pumps_shed',
-    nameAr: 'سقيفة المضخات والتصدير',
-    nameEn: 'Reciprocating Pumps & Metering',
+    nameAr: 'منطقة المضخات الترددية (بجانب السكربر)',
+    nameEn: 'Reciprocating Pumps Area',
     category: 'pump',
-    focusTarget: new THREE.Vector3(shedX + 2, 1.2, shedZ),
-    focusDistance: 15,
+    focusTarget: new THREE.Vector3(recCenterX, 1.0, recCenterZ),
+    focusDistance: 12,
+  });
+  tags.push({
+    id: 'roher_pump',
+    nameAr: 'مضخة الروهر الكهربائية',
+    nameEn: 'Electric Roher Pump',
+    category: 'pump',
+    focusTarget: new THREE.Vector3(roherX, 0.9, roherZ),
+    focusDistance: 6.0,
+  });
+  tags.push({
+    id: 'export_metering_pd',
+    nameAr: 'منظومة العدادات (Metering Station)',
+    nameEn: 'North Metering Station',
+    category: 'meter',
+    focusTarget: new THREE.Vector3(meterX, 1.2, meterZ),
+    focusDistance: 13,
   });
 
   return { pumpGasSupplyEntryNozzleId: pumpsGasTrain.entryNozzleId };
@@ -1000,12 +1160,19 @@ function buildElectricalAndCompressorsArea(
   parent: THREE.Group,
   isSoftwareGl: boolean,
   maxAniso: number,
-): string {
+): {
+  instAirHeaderOutId: string;
+  elecExteriorShell: THREE.Group;
+  elecRoom: SwitchgearRoomHandles;
+} {
   const g = new THREE.Group();
   g.name = 'ElectricalAndCompressorsArea';
   parent.add(g);
 
-  // 1. ELECTRICAL BUILDING (-45, 0, -2)
+  // 1. ELECTRICAL BUILDING EXTERIOR AT NW SPOT (-48.5, 0, -20.5) PER SATELLITE MAP
+  // Interior Switchgear + Ruhr Room remains strictly untouched at (-45, 0, -2)
+  const extX = -48.5;
+  const extZ = -20.5;
   const elecX = -45;
   const elecZ = -2;
   const bldgGroup = new THREE.Group();
@@ -1015,92 +1182,101 @@ function buildElectricalAndCompressorsArea(
     new THREE.BoxGeometry(8.2, 0.2, 7.2),
     materials.concreteDark,
   );
-  bPad.position.set(elecX, 0.1, elecZ);
+  bPad.position.set(extX, 0.1, extZ);
   bPad.receiveShadow = true;
   bldgGroup.add(bPad);
+
+  const elecExteriorShell = new THREE.Group();
+  elecExteriorShell.name = 'elec_exterior_shell';
+  bldgGroup.add(elecExteriorShell);
 
   const bBody = new THREE.Mesh(
     new THREE.BoxGeometry(7.2, 3.6, 6.0),
     materials.buildingWall,
   );
-  bBody.position.set(elecX, 2.0, elecZ);
+  bBody.position.set(extX, 2.0, extZ);
   if (!isSoftwareGl) bBody.castShadow = true;
   bBody.receiveShadow = true;
-  bldgGroup.add(bBody);
+  elecExteriorShell.add(bBody);
 
   const bRoof = new THREE.Mesh(
     new THREE.BoxGeometry(7.6, 0.24, 6.4),
     materials.steelDark,
   );
-  bRoof.position.set(elecX, 3.92, elecZ);
-  bldgGroup.add(bRoof);
+  bRoof.position.set(extX, 3.92, extZ);
+  elecExteriorShell.add(bRoof);
 
   // Industrial double switchgear doors facing front (+Z)
   const door = new THREE.Mesh(
     new THREE.BoxGeometry(1.6, 2.4, 0.1),
     materials.steelStruct,
   );
-  door.position.set(elecX - 1.5, 1.4, elecZ + 3.01);
-  bldgGroup.add(door);
+  door.position.set(extX - 1.5, 1.4, extZ + 3.01);
+  elecExteriorShell.add(door);
 
   // Glowing night windows on front & east facade
-  for (const wx of [elecX + 0.6, elecX + 2.1]) {
+  for (const wx of [extX + 0.6, extX + 2.1]) {
     const win = new THREE.Mesh(
       new THREE.PlaneGeometry(1.1, 0.9),
       materials.buildingWindow,
     );
-    win.position.set(wx, 2.35, elecZ + 3.02);
-    bldgGroup.add(win);
+    win.position.set(wx, 2.35, extZ + 3.02);
+    elecExteriorShell.add(win);
   }
-  for (const wz of [elecZ - 1.2, elecZ + 1.2]) {
+  for (const wz of [extZ - 1.2, extZ + 1.2]) {
     const winE = new THREE.Mesh(
       new THREE.PlaneGeometry(1.3, 0.9),
       materials.buildingWindow,
     );
     winE.rotation.y = Math.PI / 2;
-    winE.position.set(elecX + 3.62, 2.35, wz);
-    bldgGroup.add(winE);
+    winE.position.set(extX + 3.62, 2.35, wz);
+    elecExteriorShell.add(winE);
   }
 
   // AC Chillers & Main MCC Step-down Transformer outside East wall
-  for (const acZ of [elecZ - 1.5, elecZ + 1.5]) {
+  for (const acZ of [extZ - 1.5, extZ + 1.5]) {
     const acUnit = new THREE.Mesh(
       new THREE.BoxGeometry(0.65, 1.1, 0.95),
       materials.controllerGrey,
     );
-    acUnit.position.set(elecX + 3.92, 1.25, acZ);
-    bldgGroup.add(acUnit);
+    acUnit.position.set(extX + 3.92, 1.25, acZ);
+    elecExteriorShell.add(acUnit);
   }
   const xfmr = new THREE.Mesh(
     new THREE.BoxGeometry(1.5, 1.6, 1.4),
     materials.steelDark,
   );
-  xfmr.position.set(elecX - 2.4, 1.0, elecZ + 3.9);
-  bldgGroup.add(xfmr);
+  xfmr.position.set(extX - 2.4, 1.0, extZ + 3.9);
+  elecExteriorShell.add(xfmr);
 
   const elecPlate = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.6, 0.65),
+    new THREE.PlaneGeometry(3.0, 0.7),
     new THREE.MeshBasicMaterial({
-      map: createNameplateTexture('ELECTRICAL BLDG', 'MCC & SWITCHGEAR · 380V', '#0f172a', '#fde047', maxAniso),
+      map: createNameplateTexture('بناية الكهرباء', 'MCC & SWITCHGEAR · 380V', '#0f172a', '#fde047', maxAniso),
+      side: THREE.DoubleSide,
     }),
   );
-  elecPlate.position.set(elecX + 0.6, 3.35, elecZ + 3.04);
-  bldgGroup.add(elecPlate);
+  elecPlate.position.set(extX + 0.6, 3.35, extZ + 3.04);
+  elecExteriorShell.add(elecPlate);
 
   tagInteractiveObject(bldgGroup, 'elec_building');
   g.add(bldgGroup);
+
+  // Indoor Switchgear + RO Panel Room (strictly hidden when outdoors, untouched at -45, -2)
+  const elecRoom = buildElectricalRoomInterior(elecX, elecZ, maxAniso);
+  g.add(elecRoom.interiorGroup);
 
   tags.push({
     id: 'elec_building',
     nameAr: 'بناية الكهرباء ولوحات السيطرة',
     nameEn: 'Electrical Switchgear Building',
     category: 'electrical',
-    focusTarget: new THREE.Vector3(elecX, 2.0, elecZ),
+    focusTarget: new THREE.Vector3(extX, 2.0, extZ),
     focusDistance: 12,
   });
 
   // 2. VERTICAL AIR TANK TO THE LEFT (-X) OF ELECTRICAL BUILDING
-  const airTankPos = new THREE.Vector3(-53.5, 0, -2);
+  const airTankPos = new THREE.Vector3(-56.5, 0, -20.5);
   const { group: airTankGroup } = createVerticalVessel(
     'air_tank',
     'خزان الهواء (5–7 bar)',
@@ -1119,11 +1295,11 @@ function buildElectricalAndCompressorsArea(
   );
   g.add(airTankGroup);
 
-  // 3. ROOFED SHED IN FRONT (+Z) ROTATED 90° ALONG Z: STARTING FROM BUILDING SIDE -> COMP A, COMP B, DIESEL, GEN A, GEN B
-  const shedX = -48.5;
-  const shedZ = 14.8;
-  const shedW = 6.2;
-  const shedD = 20.0;
+  // 3. سقيفة الضاغطات والمولدات rotated 90° facing +X (towards بناية الكهرباء / road) and shifted slightly farther away
+  const shedX = -53.5;
+  const shedZ = -1.5;
+  const shedW = 5.2;
+  const shedD = 14.0;
   const roofH = 4.0;
 
   const pad = new THREE.Mesh(
@@ -1154,13 +1330,29 @@ function buildElectricalAndCompressorsArea(
   if (!isSoftwareGl) roof.castShadow = true;
   g.add(roof);
 
-  // Discharge header along -X side behind compressors -> straight north to Vertical Air Tank
-  const compHdrX = shedX - 2.3;
-  const compA_Z = 7.2;
-  const compB_Z = 10.6;
-  const dieselZ = 14.5;
-  const genA_Z = 18.4;
-  const genB_Z = 22.1;
+  const compSign = new THREE.Mesh(
+    new THREE.PlaneGeometry(4.4, 0.82),
+    new THREE.MeshBasicMaterial({
+      map: createNameplateTexture(
+        'سقيفة الضاغطات والمولدات',
+        'AIR COMPRESSORS & GENERATORS',
+        '#0f172a',
+        '#fde047',
+        maxAniso,
+      ),
+      side: THREE.DoubleSide,
+    }),
+  );
+  compSign.position.set(shedX + shedW * 0.52, roofH + 0.65, shedZ);
+  compSign.rotation.y = Math.PI / 2;
+  g.add(compSign);
+
+  const compHdrX = shedX - 2.15;
+  const compA_Z = shedZ - 5.1;
+  const compB_Z = shedZ - 2.6;
+  const dieselZ = shedZ;
+  const genA_Z = shedZ + 2.6;
+  const genB_Z = shedZ + 5.1;
 
   createTeeNode(
     'comp_discharge_hdr',
@@ -1173,7 +1365,7 @@ function buildElectricalAndCompressorsArea(
     ['from_comps', 'to_tank'],
   );
 
-  // 3A. Electric Compressors A & B (Yellow Cubes, rotated 90° facing +X) starting nearest Electrical Building
+  // 3A. Electric Compressors A & B (Yellow Cubes rotated 90° facing +X)
   const elecSpecs = [
     { id: 'comp_a', label: 'Electric Compressor A (Duty)', z: compA_Z, sub: 'ELECTRIC · DUTY' },
     { id: 'comp_b', label: 'Electric Compressor B (Standby)', z: compB_Z, sub: 'ELECTRIC · STANDBY' },
@@ -1187,7 +1379,6 @@ function buildElectricalAndCompressorsArea(
     skid.position.set(0, 0.24, 0);
     cg.add(skid);
 
-    // Yellow square cube body
     const cubeBody = new THREE.Mesh(
       new THREE.BoxGeometry(1.75, 1.75, 1.75),
       materials.safetyYellow,
@@ -1250,7 +1441,7 @@ function buildElectricalAndCompressorsArea(
     });
   }
 
-  // 3B. Diesel Compressor next in row (rotated 90° facing +X): shorter yellow rectangle + 2 wheels
+  // 3B. Diesel Compressor next in row (rotated 90° facing +X)
   const dg = new THREE.Group();
   dg.position.set(shedX, 0, dieselZ);
   dg.rotation.y = Math.PI / 2;
@@ -1295,9 +1486,8 @@ function buildElectricalAndCompressorsArea(
   propLeg.position.set(1.65, 0.18, 0);
   dg.add(propLeg);
 
-  // Shorter yellow rectangular body (height 1.10m < 1.75m electric compressor cube)
   const dieselCanopy = new THREE.Mesh(
-    new THREE.BoxGeometry(2.3, 1.1, 1.32),
+    new THREE.BoxGeometry(2.0, 1.1, 1.32),
     materials.safetyYellow,
   );
   dieselCanopy.position.set(0, 0.97, 0);
@@ -1305,23 +1495,23 @@ function buildElectricalAndCompressorsArea(
   dg.add(dieselCanopy);
 
   const dGrille = new THREE.Mesh(
-    new THREE.BoxGeometry(1.1, 0.65, 0.04),
+    new THREE.BoxGeometry(1.0, 0.65, 0.04),
     materials.steelDark,
   );
-  dGrille.position.set(-0.35, 0.95, 0.67);
+  dGrille.position.set(-0.3, 0.95, 0.67);
   dg.add(dGrille);
 
   const muffler = new THREE.Mesh(
     new THREE.CylinderGeometry(0.12, 0.12, 0.45, 10),
     materials.steelDark,
   );
-  muffler.position.set(0.55, 1.7, 0);
+  muffler.position.set(0.45, 1.7, 0);
   dg.add(muffler);
   const exhaustPipe = new THREE.Mesh(
     new THREE.CylinderGeometry(0.05, 0.05, 0.65, 8),
     materials.steelDark,
   );
-  exhaustPipe.position.set(0.55, 2.08, 0);
+  exhaustPipe.position.set(0.45, 2.08, 0);
   dg.add(exhaustPipe);
 
   const dPlate = new THREE.Mesh(
@@ -1330,11 +1520,11 @@ function buildElectricalAndCompressorsArea(
       map: createNameplateTexture('DIESEL COMP', 'PORTABLE · 2-WHEEL', '#78350f', '#fef3c7', maxAniso),
     }),
   );
-  dPlate.position.set(0.45, 1.12, 0.68);
+  dPlate.position.set(0.35, 1.12, 0.68);
   dg.add(dPlate);
   tagInteractiveObject(dg, 'comp_diesel');
   dg.userData.isDieselGroup = true;
-  dg.userData.dieselExhaustPos = { x: shedX, y: 2.4, z: dieselZ - 0.55 };
+  dg.userData.dieselExhaustPos = { x: shedX, y: 2.4, z: dieselZ - 0.45 };
   g.add(dg);
 
   graph.registerNozzle({
@@ -1358,7 +1548,7 @@ function buildElectricalAndCompressorsArea(
     ],
   });
 
-  // 3C. Generators A & B (Yellow Rectangles, rotated 90° facing +X) at the south end of the sequential row
+  // 3C. Generators A & B (Yellow Enclosures rotated 90° facing +X)
   const genSpecs = [
     { id: 'gen_a', label: 'Power Generator A (Duty)', z: genA_Z, sub: '380V · DUTY' },
     { id: 'gen_b', label: 'Power Generator B (Standby)', z: genB_Z, sub: '380V · STANDBY' },
@@ -1370,14 +1560,14 @@ function buildElectricalAndCompressorsArea(
     gg.rotation.y = Math.PI / 2;
 
     const gSkid = new THREE.Mesh(
-      new THREE.BoxGeometry(2.6, 0.16, 1.7),
+      new THREE.BoxGeometry(2.1, 0.16, 2.55),
       materials.steelDark,
     );
     gSkid.position.set(0, 0.24, 0);
     gg.add(gSkid);
 
     const enclosure = new THREE.Mesh(
-      new THREE.BoxGeometry(2.35, 1.55, 1.45),
+      new THREE.BoxGeometry(1.78, 1.55, 2.2),
       materials.safetyYellow,
     );
     enclosure.position.set(0, 1.09, 0);
@@ -1388,14 +1578,14 @@ function buildElectricalAndCompressorsArea(
       new THREE.BoxGeometry(0.95, 0.95, 0.04),
       materials.steelDark,
     );
-    grille.position.set(0.45, 1.08, 0.74);
+    grille.position.set(0, 1.08, 1.11);
     gg.add(grille);
 
     const stack = new THREE.Mesh(
       new THREE.CylinderGeometry(0.075, 0.075, 1.15, 8),
       materials.steelDark,
     );
-    stack.position.set(-0.75, 2.35, -0.35);
+    stack.position.set(-0.35, 2.35, -0.75);
     gg.add(stack);
 
     const gPlate = new THREE.Mesh(
@@ -1410,12 +1600,12 @@ function buildElectricalAndCompressorsArea(
         ),
       }),
     );
-    gPlate.position.set(-0.35, 1.25, 0.75);
+    gPlate.position.set(0, 1.48, 1.12);
     gg.add(gPlate);
 
     tagInteractiveObject(gg, gs.id);
     gg.updateMatrixWorld(true);
-    const exhaustTip = new THREE.Vector3(-0.75, 2.94, -0.35).applyMatrix4(gg.matrixWorld);
+    const exhaustTip = new THREE.Vector3(-0.35, 2.94, -0.75).applyMatrix4(gg.matrixWorld);
     gg.userData.genExhaustInfo = {
       id: gs.id === 'gen_a' ? 'a' : 'b',
       pos: { x: exhaustTip.x, y: exhaustTip.y, z: exhaustTip.z },
@@ -1432,7 +1622,7 @@ function buildElectricalAndCompressorsArea(
     });
   }
 
-  // Compressors Header -> Vertical Air Tank (+Z nozzle at (-53.5, 1.6, -0.81))
+  // Compressors Header -> Vertical Air Tank (+Z nozzle at (-56.5, 1.6, -19.31)) straight north
   graph.addPipe({
     id: 'pipe_comp_hdr_to_air_tank',
     label: 'Compressors Header to Air Tank',
@@ -1441,25 +1631,25 @@ function buildElectricalAndCompressorsArea(
     radius: 0.06,
     fluidType: 'air',
     waypoints: [
-      new THREE.Vector3(-53.5, 0.34, compA_Z),
-      new THREE.Vector3(-53.5, 0.34, 1.2),
-      new THREE.Vector3(-53.5, 1.6, 1.2),
+      new THREE.Vector3(-56.5, 0.34, compA_Z),
+      new THREE.Vector3(-56.5, 0.34, -18.5),
+      new THREE.Vector3(-56.5, 1.6, -18.5),
     ],
   });
 
-  // Cable tray duct from Generators/Compressors Shed -> Electrical Building
+  // Underground cable duct marker from Generators Shed -> Electrical Building
   const cableTray = new THREE.Mesh(
-    new THREE.BoxGeometry(0.42, 0.14, 4.2),
+    new THREE.BoxGeometry(0.45, 0.08, 10.4),
     materials.safetyYellow,
   );
-  cableTray.position.set(elecX - 0.8, 0.22, 3.0);
+  cableTray.position.set(-50.5, 0.04, -12.2);
   g.add(cableTray);
 
-  // Instrument Air Header along Z = -6.8 at Y = 0.34 with clickable main isolation gate valve (air_header_valve)
+  // Instrument Air Header Valve & Distribution Header (underground under Central Spine X=-40)
   const airHdrValve = createGateValve(
     'air_header_valve',
     'Instrument Air Header Main Valve',
-    new THREE.Vector3(-48.0, 0.34, -6.8),
+    new THREE.Vector3(-51.0, 0.34, -14.8),
     new THREE.Vector3(1, 0, 0),
     0.055,
     materials,
@@ -1472,7 +1662,7 @@ function buildElectricalAndCompressorsArea(
   createTeeNode(
     'inst_air_manifold_hdr',
     'Instrument Air Header (20 psi)',
-    new THREE.Vector3(-42.0, 0.34, -6.8),
+    new THREE.Vector3(-44.0, 0.34, -14.8),
     0.05,
     materials.pipeAir,
     graph,
@@ -1487,8 +1677,9 @@ function buildElectricalAndCompressorsArea(
     radius: 0.05,
     fluidType: 'air',
     waypoints: [
-      new THREE.Vector3(-53.5, 2.3, -6.8),
-      new THREE.Vector3(-53.5, 0.34, -6.8),
+      new THREE.Vector3(-56.5, 2.3, -23.0),
+      new THREE.Vector3(-52.8, 2.3, -23.0),
+      new THREE.Vector3(-52.8, 0.34, -14.8),
     ],
   });
   graph.addPipe({
@@ -1502,14 +1693,18 @@ function buildElectricalAndCompressorsArea(
 
   tags.push({
     id: 'compressors',
-    nameAr: 'الضاغطات والمولدات',
+    nameAr: 'سقيفة الضاغطات والمولدات',
     nameEn: 'Air Compressors & Generators',
     category: 'compressor',
     focusTarget: new THREE.Vector3(shedX, 1.4, shedZ),
-    focusDistance: 17,
+    focusDistance: 15,
   });
 
-  return 'inst_air_manifold_hdr_to_inst';
+  return {
+    instAirHeaderOutId: 'inst_air_manifold_hdr_to_inst',
+    elecExteriorShell,
+    elecRoom,
+  };
 }
 
 /**
@@ -1529,30 +1724,30 @@ function buildFlareStation(
   parent.add(g);
 
   const hfX = 34;
-  const lfX = 45;
-  const fz = -74;
+  const lfX = 46;
+  const fz = -102;
 
   const pad = new THREE.Mesh(
-    new THREE.BoxGeometry(18, 0.22, 7.5),
+    new THREE.BoxGeometry(20, 0.22, 8.5),
     materials.concreteDark,
   );
-  pad.position.set(39.5, 0.11, fz);
+  pad.position.set(40.0, 0.11, fz);
   pad.receiveShadow = true;
   g.add(pad);
 
   // Gravel safety apron around distant flare pad
   const flareApron = new THREE.Mesh(
-    new THREE.BoxGeometry(24, 0.05, 13.5),
+    new THREE.BoxGeometry(28, 0.05, 16.0),
     materials.gravel,
   );
-  flareApron.position.set(39.5, 0.025, fz);
+  flareApron.position.set(40.0, 0.025, fz);
   flareApron.receiveShadow = true;
   g.add(flareApron);
 
-  // Underground flare road-crossing curb markers at both road edges (pipes run underground beneath perimeter road Z in [-43.6, -35.8])
-  for (const bz of [-33.2, -46.0]) {
+  // Underground flare road-crossing curb markers at Upper Road (Z=-34) & North Perimeter Road (Z=-60)
+  for (const bz of [-31.0, -37.0, -56.5, -63.5]) {
     const marker = new THREE.Mesh(
-      new THREE.BoxGeometry(14.0, 0.24, 0.6),
+      new THREE.BoxGeometry(15.0, 0.24, 0.55),
       materials.curbStone,
     );
     marker.position.set(39.5, 0.12, bz);
@@ -1560,10 +1755,11 @@ function buildFlareStation(
     g.add(marker);
   }
 
-  // Ground concrete sleepers along external flare corridor (Z = -49 to -70)
-  for (let sz = -49; sz >= -70; sz -= 5.0) {
+  // Ground concrete sleepers along external flare corridor (Z = -65 to -98, pausing at Water Seal Drum Z = -78)
+  for (let sz = -66; sz >= -98; sz -= 5.0) {
+    if (Math.abs(sz + 78) < 3.6) continue;
     const sleeper = new THREE.Mesh(
-      new THREE.BoxGeometry(13.0, 0.22, 0.34),
+      new THREE.BoxGeometry(14.5, 0.22, 0.34),
       materials.concreteDark,
     );
     sleeper.position.set(39.5, 0.11, sz);
@@ -1936,8 +2132,8 @@ function buildSumpArea(
   g.name = 'SumpArea';
   parent.add(g);
 
-  const sx = 24;
-  const sz = 24.5;
+  const sx = 12.5;
+  const sz = 11.8;
   const wallH = 0.7;
   const sumpGroup = new THREE.Group();
   const basin = new THREE.Mesh(
@@ -2043,9 +2239,15 @@ function buildLightPoles(
     [-26, 8.4],
     [-6, 8.4],
     [14, 8.4],
-    [24, 18.5],
+    [32, 13.5],
     [-42.2, 6.2],
     [-26, -12.5],
+    [-32, 160],
+    [2, 160],
+    [40, 160],
+    [66, 160],
+    [82, 160],
+    [-32, 174],
   ];
 
   for (let idx = 0; idx < poleLocations.length; idx++) {
@@ -2072,9 +2274,9 @@ function buildLightPoles(
     bulb.position.set(px, 6.12, pz);
     parent.add(bulb);
 
-    // Use 4 wide area lights (hidden during daytime) instead of 17 separate GPU point lights
+    // Keep wide area lights modest for GPU performance
     if (!isSoftwareGl && idx < 4) {
-      const pt = new THREE.PointLight(0xfef08a, 0, 38, 1.3);
+      const pt = new THREE.PointLight(0xfef08a, 0, 48, 1.25);
       pt.position.set(px, 6.2, pz);
       pt.visible = false;
       parent.add(pt);
@@ -2084,121 +2286,12 @@ function buildLightPoles(
   return lights;
 }
 
-function buildPerimeterRoadAndSidewalk(
-  materials: StationMaterials,
-  parent: THREE.Group,
-  _isSoftwareGl: boolean,
-): THREE.PointLight[] {
-  const g = new THREE.Group();
-  g.name = 'PerimeterRoadAndSidewalk';
-  parent.add(g);
-
-  // Inner yard bounds: X in [-59.5, 46.5], Z in [-33.5, 29.5]
-  const centerX = -6.5;
-  const centerZ = -2.0;
-
-  // 1. Inner Raised Sidewalk (رصيف داخلي) around station yard (top Y = 0.18)
-  const addBox = (
-    w: number,
-    h: number,
-    d: number,
-    x: number,
-    y: number,
-    z: number,
-    mat: THREE.Material,
-  ) => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-    m.position.set(x, y, z);
-    m.receiveShadow = true;
-    g.add(m);
-  };
-
-  // Inner Sidewalk slabs
-  addBox(110.8, 0.18, 2.4, centerX, 0.09, -34.7, materials.sidewalkPaver);
-  addBox(110.8, 0.18, 2.4, centerX, 0.09, 30.7, materials.sidewalkPaver);
-  addBox(2.4, 0.18, 63.0, -60.7, 0.09, centerZ, materials.sidewalkPaver);
-  addBox(2.4, 0.18, 63.0, 47.7, 0.09, centerZ, materials.sidewalkPaver);
-
-  // Inner curb trim facing the road
-  addBox(111.2, 0.2, 0.24, centerX, 0.1, -35.8, materials.curbStone);
-  addBox(111.2, 0.2, 0.24, centerX, 0.1, 31.8, materials.curbStone);
-  addBox(0.24, 0.2, 67.6, -61.8, 0.1, centerZ, materials.curbStone);
-  addBox(0.24, 0.2, 67.6, 48.8, 0.1, centerZ, materials.curbStone);
-
-  // 2. Paved Two-Lane Asphalt Road (شارع مبلط) surrounding the station (top Y = 0.06)
-  // Straight runs + clean plain corner junctions
-  addBox(110.8, 0.06, 7.6, centerX, 0.03, -39.7, materials.asphaltRoadEW);
-  addBox(110.8, 0.06, 7.6, centerX, 0.03, 35.7, materials.asphaltRoadEW);
-  addBox(7.6, 0.06, 67.8, -65.7, 0.03, centerZ, materials.asphaltRoadNS);
-  addBox(7.6, 0.06, 67.8, 52.7, 0.03, centerZ, materials.asphaltRoadNS);
-
-  for (const cx of [-65.7, 52.7]) {
-    for (const cz of [-39.7, 35.7]) {
-      addBox(7.6, 0.06, 7.6, cx, 0.03, cz, materials.asphaltPlain);
-    }
-  }
-
-  // 3. Outer Sidewalk & Curb Border (رصيف خارجي) around the outer road edge (top Y = 0.16)
-  addBox(129.6, 0.16, 1.8, centerX, 0.08, -44.4, materials.sidewalkPaver);
-  addBox(129.6, 0.16, 1.8, centerX, 0.08, 40.4, materials.sidewalkPaver);
-  addBox(1.8, 0.16, 83.0, -70.4, 0.08, centerZ, materials.sidewalkPaver);
-  addBox(1.8, 0.16, 83.0, 57.4, 0.08, centerZ, materials.sidewalkPaver);
-
-  addBox(126.4, 0.18, 0.22, centerX, 0.09, -43.6, materials.curbStone);
-  addBox(126.4, 0.18, 0.22, centerX, 0.09, 39.6, materials.curbStone);
-  addBox(0.22, 0.18, 83.2, -69.6, 0.09, centerZ, materials.curbStone);
-  addBox(0.22, 0.18, 83.2, 56.6, 0.09, centerZ, materials.curbStone);
-
-  // Station South Gate Driveway Apron connecting inner walkway to South Road
-  addBox(6.8, 0.08, 22.8, -8.0, 0.04, 19.2, materials.asphaltPlain);
-  addBox(6.8, 0.19, 2.5, -8.0, 0.095, 30.7, materials.asphaltPlain);
-
-  // Road streetlight poles along the inner sidewalk (emissive bulbs without extra PointLights for 60fps)
-  const streetLampCoords: [number, number][] = [
-    [-46, 30.7],
-    [-20, 30.7],
-    [8, 30.7],
-    [36, 30.7],
-    [-46, -34.7],
-    [-16, -34.7],
-    [14, -34.7],
-    [-60.7, -14],
-    [-60.7, 12],
-    [47.7, -14],
-    [47.7, 12],
-  ];
-  for (const [lx, lz] of streetLampCoords) {
-    const pole = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.06, 0.09, 5.8, 8),
-      materials.steelDark,
-    );
-    pole.position.set(lx, 2.9, lz);
-    g.add(pole);
-
-    const head = new THREE.Mesh(
-      new THREE.BoxGeometry(0.55, 0.14, 0.26),
-      materials.steelStruct,
-    );
-    head.position.set(lx, 5.8, lz);
-    g.add(head);
-
-    const bulb = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.42, 0.2),
-      materials.lampBulb,
-    );
-    bulb.rotation.x = Math.PI / 2;
-    bulb.position.set(lx, 5.72, lz);
-    g.add(bulb);
-  }
-
-  return [];
-}
-
 export function buildCompleteStation(
   scene: THREE.Scene,
   materials: StationMaterials,
   isSoftwareGl: boolean,
   maxAniso: number,
+  initialSim?: SimulationState,
 ): {
   root: THREE.Group;
   tags: EquipmentTag[];
@@ -2213,33 +2306,32 @@ export function buildCompleteStation(
 
   const graph = new PipingGraphBuilder(materials);
   const tags: EquipmentTag[] = [];
+  const simForInit = initialSim ?? createInitialSimulationState();
 
-  // === 1. DESERT TERRAIN, GRAVEL PAD, ROAD/SIDEWALK & CONCRETE WALKWAYS ===
+  // === 1. EXPANDED DESERT TERRAIN, GRAVEL PAD, ROAD GRID, BRC FENCE & GRAVEL SEAL ===
   const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(420, 420),
+    new THREE.PlaneGeometry(1800, 1800),
     materials.sand,
   );
   ground.rotation.x = -Math.PI / 2;
-  ground.position.y = 0;
+  ground.position.set(10, 0, 50);
   ground.receiveShadow = true;
   root.add(ground);
 
   const duneGeo = new THREE.SphereGeometry(1, 14, 10);
   const duneTransforms: { x: number; z: number; sx: number; sy: number; sz: number; ry: number }[] = [];
-  for (let i = 0; i < 36; i++) {
-    const a = (i / 36) * Math.PI * 2;
-    const dist = 108 + (i % 4) * 16;
-    const dx = Math.cos(a) * dist;
-    const dz = Math.sin(a) * dist;
-    // Keep road loop & distant flare corridor clear of sand dunes
-    if (dx > -78 && dx < 66 && dz > -52 && dz < 48) continue;
-    if (Math.hypot(dx - 39.5, dz + 74) < 24) continue;
+  for (let i = 0; i < 52; i++) {
+    const a = (i / 52) * Math.PI * 2;
+    const dist = 285 + (i % 4) * 34;
+    const dx = 10 + Math.cos(a) * dist;
+    const dz = 50 + Math.sin(a) * dist;
+    if (dx > -170 && dx < 190 && dz > -165 && dz < 265) continue;
     duneTransforms.push({
       x: dx,
       z: dz,
-      sx: 16 + (i % 3) * 6,
-      sy: 2.2 + (i % 4) * 0.7,
-      sz: 12 + (i % 5) * 4,
+      sx: 24 + (i % 3) * 8,
+      sy: 3.0 + (i % 4) * 0.9,
+      sz: 18 + (i % 5) * 6,
       ry: a,
     });
   }
@@ -2261,7 +2353,21 @@ export function buildCompleteStation(
   duneInst.receiveShadow = true;
   root.add(duneInst);
 
-  const roadNightLights = buildPerimeterRoadAndSidewalk(materials, root, isSoftwareGl);
+  const {
+    tankPumpsDynamic,
+    windsockArm,
+    instExteriorShell,
+    tankInletNozzleId,
+    meterFeedInletNozzleId,
+  } = buildTankPumpsAndSatelliteZones(
+    materials,
+    graph,
+    tags,
+    root,
+    isSoftwareGl,
+    maxAniso,
+    simForInit,
+  );
 
   // Crushed gravel pad around all 4 separators + Scrubber
   const gravelPad = new THREE.Mesh(
@@ -2272,9 +2378,9 @@ export function buildCompleteStation(
   gravelPad.receiveShadow = true;
   root.add(gravelPad);
 
-  // Concrete walkways around process area & connecting zones
+  // Concrete walkways around process area
   const walkwayFront = new THREE.Mesh(
-    new THREE.BoxGeometry(64, 0.08, 2.0),
+    new THREE.BoxGeometry(62, 0.08, 2.0),
     materials.concrete,
   );
   walkwayFront.position.set(0, 0.06, 8.2);
@@ -2282,7 +2388,7 @@ export function buildCompleteStation(
   root.add(walkwayFront);
 
   const walkwayBack = new THREE.Mesh(
-    new THREE.BoxGeometry(64, 0.08, 1.6),
+    new THREE.BoxGeometry(62, 0.08, 1.6),
     materials.concrete,
   );
   walkwayBack.position.set(0, 0.06, -6.4);
@@ -2290,29 +2396,31 @@ export function buildCompleteStation(
   root.add(walkwayBack);
 
   const walkwayWest = new THREE.Mesh(
-    new THREE.BoxGeometry(2.0, 0.08, 16.6),
+    new THREE.BoxGeometry(1.8, 0.08, 16.6),
     materials.concrete,
   );
-  walkwayWest.position.set(-31, 0.06, 0.7);
+  walkwayWest.position.set(-30.5, 0.06, 0.7);
   walkwayWest.receiveShadow = true;
   root.add(walkwayWest);
 
   const walkwayEast = new THREE.Mesh(
-    new THREE.BoxGeometry(2.0, 0.08, 16.6),
+    new THREE.BoxGeometry(1.8, 0.08, 16.6),
     materials.concrete,
   );
-  walkwayEast.position.set(31, 0.06, 0.7);
+  walkwayEast.position.set(30.5, 0.06, 0.7);
   walkwayEast.receiveShadow = true;
   root.add(walkwayEast);
 
-  // Concrete connecting path to Electrical Area
-  const pathToElec = new THREE.Mesh(
-    new THREE.BoxGeometry(10, 0.07, 2.0),
-    materials.concrete,
+  // Zone nameplate above Separators (العازلات)
+  const sepAreaSign = new THREE.Mesh(
+    new THREE.PlaneGeometry(4.2, 0.9),
+    new THREE.MeshBasicMaterial({
+      map: createNameplateTexture('العازلات', 'SEPARATORS · TEST / S1 / S2 / S3', '#0f172a', '#fde047', maxAniso),
+      side: THREE.DoubleSide,
+    }),
   );
-  pathToElec.position.set(-36, 0.05, 8.2);
-  pathToElec.receiveShadow = true;
-  root.add(pathToElec);
+  sepAreaSign.position.set(-6.0, 5.2, 2.5);
+  root.add(sepAreaSign);
 
   // === ELEVATED (~1.0m) MANWAY INSPECTION WALKWAY WITH DUAL GUARDRAILS + STAIRCASE TO SEP 3 ===
   const catwalkGroup = new THREE.Group();
@@ -2578,8 +2686,14 @@ export function buildCompleteStation(
     root,
     isSoftwareGl,
     maxAniso,
+    tankInletNozzleId,
+    meterFeedInletNozzleId,
   );
-  const instAirHeaderOutId = buildElectricalAndCompressorsArea(
+  const {
+    instAirHeaderOutId,
+    elecExteriorShell,
+    elecRoom,
+  } = buildElectricalAndCompressorsArea(
     materials,
     graph,
     tags,
@@ -2596,7 +2710,7 @@ export function buildCompleteStation(
     maxAniso,
   );
   buildSumpArea(materials, graph, tags, root, isSoftwareGl, maxAniso);
-  const nightLights = [...buildLightPoles(materials, root, isSoftwareGl), ...roadNightLights];
+  const nightLights = buildLightPoles(materials, root, isSoftwareGl);
 
   // === 4. MANIFOLD -> TEST & S1 TOP OIL INLET PIPING (OIL = GREEN, Y = 0.32 -> TOP) ===
   createTeeNode(
@@ -2618,6 +2732,7 @@ export function buildCompleteStation(
     radius: 0.11,
     fluidType: 'oil',
     waypoints: [
+      new THREE.Vector3(-28.5, 0.32, -3.6),
       new THREE.Vector3(-24.0, 0.32, -3.6),
       new THREE.Vector3(-24.0, 3.13, -3.6),
       new THREE.Vector3(-24.0, 3.13, -1.47),
@@ -2632,8 +2747,8 @@ export function buildCompleteStation(
     radius: 0.12,
     fluidType: 'oil',
     waypoints: [
-      new THREE.Vector3(-20.4, 0.32, -11.5),
-      new THREE.Vector3(-20.4, 0.72, -11.5),
+      new THREE.Vector3(-25.9, 0.32, -11.5),
+      new THREE.Vector3(-25.9, 0.72, -11.5),
       new THREE.Vector3(-18.0, 0.72, -11.5),
       new THREE.Vector3(-18.0, 0.32, -11.5),
       new THREE.Vector3(-15.8, 0.32, -11.5),
@@ -2930,8 +3045,7 @@ export function buildCompleteStation(
     fluidType: 'oil',
     waypoints: [
       new THREE.Vector3(12.0, 0.32, 1.204),
-      new THREE.Vector3(12.0, 0.32, 7.4),
-      new THREE.Vector3(19.6, 0.32, 7.4),
+      new THREE.Vector3(12.0, 0.32, 5.8),
     ],
   });
 
@@ -3029,7 +3143,7 @@ export function buildCompleteStation(
     });
   }
 
-  // Scrubber (+Z nozzle at (24, 4.525, 1.39)) -> descends to ground -> Pumps Gas CV (ATO) at (20.6, 0.34, 4.6)
+  // Scrubber (+Z nozzle at (24, 4.525, 1.39)) -> descends to ground -> Pumps Gas CV (ATO) at (20.7, 0.34, 3.6)
   graph.addPipe({
     id: 'pipe_scrubber_to_pumps_gas',
     label: 'Scrubber Gas to Pumps Fuel Control Valve',
@@ -3038,13 +3152,13 @@ export function buildCompleteStation(
     radius: 0.08,
     fluidType: 'gas',
     waypoints: [
-      new THREE.Vector3(24.0, 4.525, 2.2),
-      new THREE.Vector3(20.6, 4.525, 2.2),
-      new THREE.Vector3(20.6, 0.34, 2.2),
+      new THREE.Vector3(24.0, 4.525, 4.2),
+      new THREE.Vector3(26.2, 4.525, 4.2),
+      new THREE.Vector3(26.2, 0.34, 4.2),
     ],
   });
 
-  // === 7. GROUND-LEVEL FLARE HEADERS DIPPING UNDERGROUND BENEATH ROAD TO DISTANT FLARES (Z = -74) ===
+  // === 7. GROUND-LEVEL FLARE HEADERS -> WATER SEAL DRUM (Z = -78) -> DISTANT FLARES (Z = -102) ===
   createTeeNode(
     'high_flare_hdr',
     'High Flare Header',
@@ -3057,22 +3171,40 @@ export function buildCompleteStation(
   );
   graph.addPipe({
     id: 'pipe_high_flare_hdr_to_stack',
-    label: 'High Flare Header to Distant High Flare Stack (Underground Under Road)',
+    label: 'High Flare Header to Water Seal Drum (Underground Under Roads)',
     fromNozzleId: 'high_flare_hdr_to_flare',
+    toNozzleId: 'water_seal_hi_in',
+    radius: 0.15,
+    fluidType: 'flare',
+    waypoints: [
+      new THREE.Vector3(34.0, 0.34, -30.5),
+      new THREE.Vector3(34.0, -0.35, -30.5),
+      new THREE.Vector3(34.0, -0.35, -37.2),
+      new THREE.Vector3(34.0, 0.34, -37.2),
+      new THREE.Vector3(34.0, 0.34, -56.5),
+      new THREE.Vector3(34.0, -0.35, -56.5),
+      new THREE.Vector3(34.0, -0.35, -63.5),
+      new THREE.Vector3(34.0, 0.34, -63.5),
+      new THREE.Vector3(34.0, 0.34, -76.2),
+      new THREE.Vector3(34.0, 1.95, -76.2),
+    ],
+  });
+  graph.addPipe({
+    id: 'pipe_water_seal_hi_to_flare',
+    label: 'Water Seal Drum to Distant High Flare Stack',
+    fromNozzleId: 'water_seal_hi_out',
     toNozzleId: 'high_flare_in',
     radius: 0.15,
     fluidType: 'flare',
     waypoints: [
-      new THREE.Vector3(34.0, 0.34, -33.2),
-      new THREE.Vector3(34.0, -0.35, -33.2),
-      new THREE.Vector3(34.0, -0.35, -46.0),
-      new THREE.Vector3(34.0, 0.34, -46.0),
-      new THREE.Vector3(34.0, 0.34, -73.65),
-      new THREE.Vector3(34.0, 0.55, -73.65),
+      new THREE.Vector3(34.0, 2.75, -79.2),
+      new THREE.Vector3(34.0, 0.34, -79.2),
+      new THREE.Vector3(34.0, 0.34, -101.65),
+      new THREE.Vector3(34.0, 0.55, -101.65),
     ],
   });
 
-  // Scrubber Top Excess Gas -> Ground Low Flare Header (Y = 0.34, Z = -17.0)
+  // Scrubber Top Excess Gas -> Overhead clearance (Y = 1.00m) to Low Flare Header (Y = 0.34, Z = -17.4)
   graph.addPipe({
     id: 'pipe_scrubber_top_to_low_flare',
     label: 'Scrubber Excess Gas to Low Flare',
@@ -3086,33 +3218,82 @@ export function buildCompleteStation(
     waypoints: [
       new THREE.Vector3(24.0, 6.2, 0.0),
       new THREE.Vector3(26.5, 6.2, 0.0),
-      new THREE.Vector3(26.5, 0.34, 0.0),
-      new THREE.Vector3(26.5, 0.34, -17.0),
+      new THREE.Vector3(26.5, 1.0, 0.0),
+      new THREE.Vector3(26.5, 1.0, -17.4),
+      new THREE.Vector3(42.6, 1.0, -17.4),
+      new THREE.Vector3(42.6, 0.34, -17.4),
+      new THREE.Vector3(42.6, 0.34, -17.0),
     ],
   });
 
-  // Sep Test / S1 / S2 PSV Discharges -> Ground High Flare Header (Y = 0.34, passing cleanly under Z = -5.6 water drain)
-  for (const psvSpec of [
-    { id: 'sep_test_psv', x: -25.55, y: 3.32, z: 0.0 },
-    { id: 'sep_1_psv', x: -13.65, y: 3.52, z: 0.0 },
-    { id: 'sep_2_psv', x: -1.65, y: 3.52, z: 0.0 },
-  ]) {
-    graph.addPipe({
-      id: `pipe_${psvSpec.id}_to_high_flare`,
-      label: `${psvSpec.id} Discharge to High Flare Header`,
-      fromNozzleId: `${psvSpec.id}_out`,
-      toNozzleId: 'high_flare_hdr_from_sources',
-      radius: 0.07,
-      fluidType: 'flare',
-      waypoints: [
-        new THREE.Vector3(psvSpec.x, psvSpec.y, psvSpec.z),
-        new THREE.Vector3(psvSpec.x, 0.34, psvSpec.z),
-        new THREE.Vector3(psvSpec.x, 0.34, -15.2),
-      ],
-    });
-  }
+  // Sep Test / S1 / S2 PSV Discharges -> Cross separator oil & gas lines then drop to ground (Y=0.34) right near each separator -> High Flare Header
+  graph.addPipe({
+    id: 'pipe_sep_test_psv_to_high_flare',
+    label: 'sep_test_psv Discharge to High Flare Header',
+    fromNozzleId: 'sep_test_psv_out',
+    toNozzleId: 'high_flare_hdr_from_sources',
+    radius: 0.07,
+    fluidType: 'flare',
+    waypoints: [
+      new THREE.Vector3(-25.55, 3.32, 0.0),
+      new THREE.Vector3(-25.55, 2.65, 0.0),
+      new THREE.Vector3(-25.55, 2.65, -9.8),
+      new THREE.Vector3(-22.0, 2.65, -9.8),
+      new THREE.Vector3(-22.0, 2.65, -14.8),
+      new THREE.Vector3(-22.0, 0.34, -14.8),
+      new THREE.Vector3(11.4, 0.34, -14.8),
+      new THREE.Vector3(11.4, 0.72, -14.8),
+      new THREE.Vector3(12.6, 0.72, -14.8),
+      new THREE.Vector3(12.6, 0.34, -14.8),
+      new THREE.Vector3(34.0, 0.34, -14.8),
+    ],
+  });
 
-  // Low Flare Header (Y = 0.34, Z = -17.0 -> underground under road -> X = 45, Z = -74)
+  graph.addPipe({
+    id: 'pipe_sep_1_psv_to_high_flare',
+    label: 'sep_1_psv Discharge to High Flare Header',
+    fromNozzleId: 'sep_1_psv_out',
+    toNozzleId: 'high_flare_hdr_from_sources',
+    radius: 0.07,
+    fluidType: 'flare',
+    waypoints: [
+      new THREE.Vector3(-13.65, 3.52, 0.0),
+      new THREE.Vector3(-13.65, 2.35, 0.0),
+      new THREE.Vector3(-13.65, 2.35, -14.4),
+      new THREE.Vector3(-13.65, 0.34, -14.4),
+      new THREE.Vector3(11.4, 0.34, -14.4),
+      new THREE.Vector3(11.4, 0.72, -14.4),
+      new THREE.Vector3(12.6, 0.72, -14.4),
+      new THREE.Vector3(12.6, 0.34, -14.4),
+      new THREE.Vector3(34.9, 0.34, -14.4),
+      new THREE.Vector3(34.9, 0.34, -15.2),
+    ],
+  });
+
+  graph.addPipe({
+    id: 'pipe_sep_2_psv_to_high_flare',
+    label: 'sep_2_psv Discharge to High Flare Header',
+    fromNozzleId: 'sep_2_psv_out',
+    toNozzleId: 'high_flare_hdr_from_sources',
+    radius: 0.07,
+    fluidType: 'flare',
+    waypoints: [
+      new THREE.Vector3(-1.65, 3.52, 0.0),
+      new THREE.Vector3(-1.65, 2.05, 0.0),
+      new THREE.Vector3(-1.65, 2.05, -14.05),
+      new THREE.Vector3(-1.65, 0.34, -14.05),
+      new THREE.Vector3(11.4, 0.34, -14.05),
+      new THREE.Vector3(11.4, 0.72, -14.05),
+      new THREE.Vector3(12.6, 0.72, -14.05),
+      new THREE.Vector3(12.6, 0.34, -14.05),
+      new THREE.Vector3(33.2, 0.34, -14.05),
+      new THREE.Vector3(33.2, 0.78, -14.05),
+      new THREE.Vector3(33.2, 0.78, -15.2),
+      new THREE.Vector3(34.0, 0.78, -15.2),
+    ],
+  });
+
+  // Low Flare Header (Y = 0.34, Z = -17.0 -> Water Seal Drum Z = -78 -> Distant Low Flare X = 46, Z = -102)
   createTeeNode(
     'low_flare_hdr',
     'Low Flare Header',
@@ -3125,19 +3306,38 @@ export function buildCompleteStation(
   );
   graph.addPipe({
     id: 'pipe_low_flare_hdr_to_stack',
-    label: 'Low Flare Header to Distant Low Flare Stack (Underground Under Road)',
+    label: 'Low Flare Header to Water Seal Drum (Underground Under Roads)',
     fromNozzleId: 'low_flare_hdr_to_flare',
+    toNozzleId: 'water_seal_lo_in',
+    radius: 0.13,
+    fluidType: 'flare',
+    waypoints: [
+      new THREE.Vector3(43.0, 0.34, -30.5),
+      new THREE.Vector3(43.0, -0.35, -30.5),
+      new THREE.Vector3(43.0, -0.35, -37.2),
+      new THREE.Vector3(45.0, -0.35, -37.2),
+      new THREE.Vector3(45.0, 0.34, -37.2),
+      new THREE.Vector3(45.0, 0.34, -56.5),
+      new THREE.Vector3(45.0, -0.35, -56.5),
+      new THREE.Vector3(45.0, -0.35, -63.5),
+      new THREE.Vector3(45.0, 0.34, -63.5),
+      new THREE.Vector3(45.0, 0.34, -76.2),
+      new THREE.Vector3(45.0, 1.95, -76.2),
+    ],
+  });
+  graph.addPipe({
+    id: 'pipe_water_seal_lo_to_flare',
+    label: 'Water Seal Drum to Distant Low Flare Stack',
+    fromNozzleId: 'water_seal_lo_out',
     toNozzleId: 'low_flare_in',
     radius: 0.13,
     fluidType: 'flare',
     waypoints: [
-      new THREE.Vector3(43.0, 0.34, -33.2),
-      new THREE.Vector3(43.0, -0.35, -33.2),
-      new THREE.Vector3(43.0, -0.35, -46.0),
-      new THREE.Vector3(45.0, -0.35, -46.0),
-      new THREE.Vector3(45.0, 0.34, -46.0),
-      new THREE.Vector3(45.0, 0.34, -73.65),
-      new THREE.Vector3(45.0, 0.55, -73.65),
+      new THREE.Vector3(45.0, 2.75, -79.2),
+      new THREE.Vector3(46.0, 2.75, -79.2),
+      new THREE.Vector3(46.0, 0.34, -79.2),
+      new THREE.Vector3(46.0, 0.34, -101.65),
+      new THREE.Vector3(46.0, 0.55, -101.65),
     ],
   });
 
@@ -3151,8 +3351,10 @@ export function buildCompleteStation(
     waypoints: [
       new THREE.Vector3(12.0, 7.71, 1.376),
       new THREE.Vector3(14.5, 7.71, 1.376),
-      new THREE.Vector3(14.5, 0.34, 1.376),
-      new THREE.Vector3(14.5, 0.34, -17.0),
+      new THREE.Vector3(14.5, 1.3, 1.376),
+      new THREE.Vector3(14.5, 1.3, -17.0),
+      new THREE.Vector3(42.2, 1.3, -17.0),
+      new THREE.Vector3(42.2, 0.34, -17.0),
     ],
   });
 
@@ -3165,8 +3367,14 @@ export function buildCompleteStation(
     fluidType: 'flare',
     waypoints: [
       new THREE.Vector3(10.35, 7.9, 0.0),
-      new THREE.Vector3(10.35, 0.34, 0.0),
-      new THREE.Vector3(10.35, 0.34, -17.0),
+      new THREE.Vector3(10.35, 1.65, 0.0),
+      new THREE.Vector3(10.35, 1.65, -16.8),
+      new THREE.Vector3(10.35, 0.34, -16.8),
+      new THREE.Vector3(33.4, 0.34, -16.8),
+      new THREE.Vector3(33.4, 0.78, -16.8),
+      new THREE.Vector3(34.6, 0.78, -16.8),
+      new THREE.Vector3(34.6, 0.34, -16.8),
+      new THREE.Vector3(42.5, 0.34, -16.8),
     ],
   });
 
@@ -3178,17 +3386,18 @@ export function buildCompleteStation(
     radius: 0.075,
     fluidType: 'flare',
     waypoints: [
-      new THREE.Vector3(27.0, 2.45, 7.8),
-      new THREE.Vector3(27.0, 0.34, 7.8),
-      new THREE.Vector3(27.0, 0.34, -17.0),
+      new THREE.Vector3(34.6, 2.45, -17.8),
+      new THREE.Vector3(43.0, 2.45, -17.8),
+      new THREE.Vector3(43.0, 0.34, -17.8),
+      new THREE.Vector3(43.0, 0.34, -17.0),
     ],
   });
 
-  // === 8. WATER DRAIN HEADERS (Y = 0.62 -> east along Z = -5.6 -> south along X = 30.8 -> Sump Pit) ===
+  // === 8. WATER DRAIN HEADERS (Y = 0.62 -> east/west along Z = -5.6 -> south along X = 17.2 -> Sump Pit (12.5, 11.8)) ===
   createTeeNode(
     'water_drain_hdr',
     'Water Drain Header to المُعدة',
-    new THREE.Vector3(29.8, 0.62, -5.6),
+    new THREE.Vector3(17.2, 0.62, -5.6),
     0.085,
     materials.pipeWater,
     graph,
@@ -3203,9 +3412,8 @@ export function buildCompleteStation(
     radius: 0.085,
     fluidType: 'water',
     waypoints: [
-      new THREE.Vector3(30.8, 0.62, -5.6),
-      new THREE.Vector3(30.8, 0.62, 22.6),
-      new THREE.Vector3(24.0, 0.62, 22.6),
+      new THREE.Vector3(17.2, 0.62, 9.0),
+      new THREE.Vector3(12.5, 0.62, 9.0),
     ],
   });
 
@@ -3242,7 +3450,8 @@ export function buildCompleteStation(
     radius: 0.07,
     fluidType: 'water',
     waypoints: [
-      new THREE.Vector3(29.8, 0.62, -1.6),
+      new THREE.Vector3(26.8, 0.62, -1.6),
+      new THREE.Vector3(26.8, 0.62, -5.6),
     ],
   });
 
@@ -3329,9 +3538,9 @@ export function buildCompleteStation(
   }
 
   const allControllerLinks = [
-    { id: 'lc_test_2503', model: 'FISHER 2503', targetCvSig: `${testOilTrain.controlValveId}_sig` },
-    { id: 'lc_sep1_2502', model: 'FISHER 2502', targetCvSig: `${sep1OilTrain.controlValveId}_sig` },
-    { id: 'lc_sep2_2503', model: 'FISHER 2503', targetCvSig: `${sep2OilTrain.controlValveId}_sig` },
+    { id: 'lc_test_2502', model: 'FISHER 2502', targetCvSig: `${testOilTrain.controlValveId}_sig` },
+    { id: 'lc_sep1_2503', model: 'FISHER 2503', targetCvSig: `${sep1OilTrain.controlValveId}_sig` },
+    { id: 'lc_sep2_2502', model: 'FISHER 2502', targetCvSig: `${sep2OilTrain.controlValveId}_sig` },
     { id: 'lc_sep3_12813', model: 'MASONEILAN 12813', targetCvSig: 'pumps_gas_cv_sig' },
     ...pcStandBindings.map((p) => ({ id: p.id, model: p.model, targetCvSig: p.targetCvSig })),
   ];
@@ -3350,7 +3559,10 @@ export function buildCompleteStation(
         radius: 0.016,
         fluidType: 'air',
         waypoints: [
-          new THREE.Vector3(-41.5, 0.49, -6.8),
+          new THREE.Vector3(-43.0, 0.49, -14.8),
+          new THREE.Vector3(-43.0, -0.35, -14.8),
+          new THREE.Vector3(-36.5, -0.35, -14.8),
+          new THREE.Vector3(-36.5, 0.49, -6.8),
           new THREE.Vector3(airNoz.worldPos.x, 0.49, -6.8),
           new THREE.Vector3(airNoz.worldPos.x, 0.49, airNoz.worldPos.z),
         ],
@@ -3358,20 +3570,70 @@ export function buildCompleteStation(
     }
 
     if (sigOutNoz && cvNozzle) {
-      const sigY = cl.id === 'lc_sep3_12813' ? 0.85 : 0.85;
-      graph.addPipe({
-        id: `pipe_sig_${cl.id}`,
-        label: `3-15 psi Signal: ${cl.model} -> Positioner`,
-        fromNozzleId: `${cl.id}_sig_out`,
-        toNozzleId: cl.targetCvSig,
-        radius: 0.013,
-        fluidType: 'pneumatic_signal',
-        waypoints: [
-          new THREE.Vector3(sigOutNoz.worldPos.x, sigY, sigOutNoz.worldPos.z),
-          new THREE.Vector3(cvNozzle.worldPos.x, sigY, sigOutNoz.worldPos.z),
-          new THREE.Vector3(cvNozzle.worldPos.x, sigY, cvNozzle.worldPos.z),
-        ],
-      });
+      const sigY = 0.85;
+      if (cl.id === 'lc_sep3_12813') {
+        const ruhrGasAirVal = createGateValve(
+          'ruhr_gas_air_valve',
+          'صمام تحويل هواء الغازيات نحو الروهر',
+          new THREE.Vector3(23.0, sigY, 3.6),
+          new THREE.Vector3(1, 0, 0),
+          0.024,
+          materials,
+          graph,
+          isSoftwareGl,
+          'yellow',
+        );
+        root.add(ruhrGasAirVal);
+
+        tags.push({
+          id: 'ruhr_gas_air_valve',
+          nameAr: 'صمام تحويل هواء الغازيات ع الروهر',
+          nameEn: 'Ruhr / Gas Pumps Selector Air Valve',
+          category: 'valve',
+          focusTarget: new THREE.Vector3(23.0, 1.0, 3.6),
+          focusDistance: 4.5,
+        });
+
+        graph.addPipe({
+          id: 'pipe_sig_lc_sep3_to_ruhr_air_v',
+          label: 'S3 12813 Signal -> Ruhr Selector Valve',
+          fromNozzleId: `${cl.id}_sig_out`,
+          toNozzleId: 'ruhr_gas_air_valve_in',
+          radius: 0.013,
+          fluidType: 'pneumatic_signal',
+          waypoints: [
+            new THREE.Vector3(sigOutNoz.worldPos.x, sigY, sigOutNoz.worldPos.z),
+            new THREE.Vector3(21.6, sigY, sigOutNoz.worldPos.z),
+            new THREE.Vector3(21.6, sigY, 3.6),
+          ],
+        });
+        graph.addPipe({
+          id: 'pipe_sig_ruhr_air_v_to_cv',
+          label: 'Ruhr Selector Valve -> Pumps Gas CV Positioner',
+          fromNozzleId: 'ruhr_gas_air_valve_out',
+          toNozzleId: cl.targetCvSig,
+          radius: 0.013,
+          fluidType: 'pneumatic_signal',
+          waypoints: [
+            new THREE.Vector3(25.3, sigY, 3.6),
+            new THREE.Vector3(25.3, sigY, cvNozzle.worldPos.z),
+          ],
+        });
+      } else {
+        graph.addPipe({
+          id: `pipe_sig_${cl.id}`,
+          label: `3-15 psi Signal: ${cl.model} -> Positioner`,
+          fromNozzleId: `${cl.id}_sig_out`,
+          toNozzleId: cl.targetCvSig,
+          radius: 0.013,
+          fluidType: 'pneumatic_signal',
+          waypoints: [
+            new THREE.Vector3(sigOutNoz.worldPos.x, sigY, sigOutNoz.worldPos.z),
+            new THREE.Vector3(cvNozzle.worldPos.x, sigY, sigOutNoz.worldPos.z),
+            new THREE.Vector3(cvNozzle.worldPos.x, sigY, cvNozzle.worldPos.z),
+          ],
+        });
+      }
     }
   }
 
@@ -3391,6 +3653,11 @@ export function buildCompleteStation(
     pumps: [],
     sumpBaseY: 0.72,
     genExhaustOrigins: {},
+    windsockArm,
+    elecExteriorShell,
+    elecRoom,
+    instExteriorShell,
+    tankPumpsDynamic,
     pipePaths: graph.getPipePaths(),
   };
 
@@ -3424,6 +3691,9 @@ export function buildCompleteStation(
         pos: { x: number; y: number; z: number };
       };
       dynamicHandles.genExhaustOrigins[info.id] = info.pos;
+    }
+    if (obj.userData?.roherRotor) {
+      dynamicHandles.roherRotor = obj as THREE.Mesh;
     }
   });
 

@@ -10,85 +10,49 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
-  BookOpen,
+  Bell,
   Building2,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Cloud,
+  CloudLightning,
+  CloudRain,
+  CloudSun,
   Compass,
+  DoorOpen,
   Gamepad2,
   Hand,
   Home,
   LogIn,
+  Monitor,
   Moon,
   MousePointerClick,
   Move,
+  Play,
   PointerOff,
   RotateCcw,
   Sun,
   UserCheck,
+  Wind,
   X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { initLiveUpdater, type ApplyUpdateHandler } from './utils/otaUpdater';
+import { initLiveUpdater, type OtaUpdateInfo } from './utils/otaUpdater';
+import {
+  initUpdateNotificationSystem,
+  notifyPhoneAboutUpdate,
+} from './utils/updateNotifications';
+import {
+  APP_UPDATE_SUMMARY_AR,
+  APP_UPDATE_VERSION,
+  UPDATE_NOTICE_STORAGE_KEY,
+} from './data/updateNotes';
+import { UpdateNoticeModal } from './components/UpdateNoticeModal';
 const APP_ICON_URL = './assets/aistudio/icon_05b049dc.jpg';
 const INTRO_VIDEO_URL = './assets/aistudio/video__17__d5d7d8fc.mp4';
-const APP_UPDATE_VERSION = '2026.12.3';
-const UPDATE_NOTICE_STORAGE_KEY = 'noor_simu_seen_update_version';
 const CALIBRATION_PAUSE_STORAGE_KEY = 'noor_simu_paused_calibration_v1';
-
-const STATION_UPDATE_NOTES: { title: string; detail: string }[] = [
-  {
-    title: 'محاكاة كاملة لتفريغ العازلة عند فتح الباي باص',
-    detail:
-      'عند فتح صمام الباي باص بشكل كامل تفرغ العازلة مع ظهور إنذار واضح، وتتأثر العازلة التي تليها تلقائياً فتقلّل فتحة صمامها تدريجياً للحفاظ على مستواها حتى تصل المحطة إلى توقف المضخات وإطفاء شعلة الفلير تلقائياً.',
-  },
-  {
-    title: 'تطوير المعايرة الميدانية خطوة بخطوة على واقع المحطة',
-    detail:
-      'عند الضغط على «بدء المعايرة» تنتقل الكاميرا تلقائياً بين الصمامات وغرفة الطوافة والمسيطر مع رسالة عائمة صغيرة، وتبدأ كل معايرة بفتح صمام الباي باص أولاً ثم غلق الصمام اليدوي قبل الصمام الهوائي.',
-  },
-  {
-    title: 'إكمال المعايرة المؤجلة ونافذة الضبط الموحّدة',
-    detail:
-      'يمكنك ترك المعايرة في أي خطوة للقيام بعمل آخر ثم العودة بزر «إكمال المعايرة»، مع جمع أزرار الاختبار (0% و50% و100%) مع الـ Zero والـ Span والـ Reset في نافذة واحدة وقفل الـ Span عند 0% وقفل الـ Zero عند 100%.',
-  },
-  {
-    title: 'تفاعل غرفة الطوافة الحقيقي وربط مسيطرات المستوى',
-    detail:
-      'تم تعليق كل مسيطر مستوى في الجزء العلوي من غرفة الطوافة لارتباطه بذراع الطوافة، وعند عزل صماميها وفتح الـ Drain ينخفض النفط داخلها ويتفاعل الصمام فوراً حتى لو كانت العازلة ممتلئة، ويعود للتفاعل مع المستوى الحقيقي بعد إعادة فتحهما.',
-  },
-  {
-    title: 'معايرة البوزشنر Fisher 3582 وتأثيره المباشر على الصمام',
-    detail:
-      'الضغط على أي صمام سيطرة يفتح معايرة البوزشنر الخاصة به مع إظهار فتحة الصمام (%) وقيمة خرج الهواء للمشغل (psi)، وتتأثر فتحة الصمام فعلياً عند تعديل قيم البوزشنر حتى خارج وضع المعايرة، مع إزالة إعدادات المسيطر من تبويب التحكم.',
-  },
-  {
-    title: 'معايرة مسيطر الغاز Fisher 4160/4150K وعتلة السيت بوينت',
-    detail:
-      'تتم المعايرة بمصدر ضغط هواء جاف (0–1000 psi) مع إضافة عتلة السيت بوينت (0–1000 psi) وتنفيذ طريقة التقريب مرتين بين (ضغط 0 / SP 1000 للـ Zero) و(ضغط 1000 / SP 0 للـ Span) لاستقرار الخرج عند 9.0 psi، كما يغلق مسيطر الغاز الصمام تلقائياً عند فتح الباي باص للحفاظ على الضغط.',
-  },
-  {
-    title: 'تحديث نافذة صمام الأمان (PSV) والعدادات والگيجات',
-    detail:
-      'تم حصر نافذة صمام الأمان بمعلوماته وضبط قيمة الضغط فقط، مع جعل گيجات الضغط والعدادات أكثر وضوحاً وتفاعلاً مع كل تغيير في المحطة.',
-  },
-  {
-    title: 'تفاعل الفلير وأصوات التنفيس وتوصيلات الهواء والأنابيب',
-    detail:
-      'يزداد ارتفاع نار الفلير وشدة صوته مع زيادة فتح صمام الغاز أو الباي باص، مع إضافة صوت خروج الهواء من الفينت عند إغلاق صمام النفط أو فتح صمام الغاز، وربط أنبوب الهواء من أعلى مشغل صمام الغاز ومن أسفل مشغل صمام النفط، وإزالة التداخل بين أنبوب غاز الاختبار وأنبوب النفط.',
-  },
-  {
-    title: 'المضخات، المولدات والضاغطات، وممشى الصيانة المرتفع',
-    detail:
-      'أصبحت المضخات تعمل تلقائياً حسب وجود الغاز وتزداد سرعتها مع زيادته وبإيقاع صوتي أبطأ وواقعي، وتدوير المولدات والضاغطات 90° بترتيبها الصحيح مع دخان للمولدة العاملة، وإضافة ممشى صيانة مرتفع بمحاجر حديدية بمحاذاة العازلات ينتهي بدرج العازلة الثالثة.',
-  },
-  {
-    title: 'البطاقات العائمة، تحسين اللمس، وحفظ الحالة تلقائياً',
-    detail:
-      'تظهر البطاقات الآن عائمة ومصغرة قرب العنصر مع سهم توسيع وبدون المربع الصغير الزائد، مع تسهيل اللمس وإلغاء التحديد عند الضغط في أي مكان فارغ، وحفظ جميع تغييرات المحطة عند الخروج والدخول، وإضافة خيار العودة إلى الإعدادات الأولية.',
-  },
-];
 import {
   CAMERA_PRESETS,
   CameraButtonAction,
@@ -101,11 +65,28 @@ import {
   PipeSelectionInfo,
   SeparatorId,
   SimulationState,
+  SwitchgearBayId,
 } from './scene/types';
 import {
+  clearAllSwitchgearFaults,
+  clearRoFault,
   injectFaultScenario,
   loadSimulationState,
+  setManualValveOpening,
+  setRuhrEmkoTempOverride,
+  setRuhrFaultFlag,
+  setSwitchgearSectionFault,
+  triggerRoFault,
 } from './simulation/stationSimulation';
+import {
+  evaluateRuhrPanel,
+  isRuhrBaySupplied,
+} from './data/ruhrPanelModel';
+import { SwitchgearItemInfo } from './data/switchgearCatalog';
+import { SwitchgearHud } from './components/SwitchgearHud';
+import { ElectricalBuildingDialog } from './components/ElectricalBuildingDialog';
+import { ElectricalControlWindow } from './components/ElectricalControlWindow';
+import { RuhrModalTab, RuhrPanelModal } from './components/RuhrPanelModal';
 import { getEquipmentInfo } from './data/equipmentCatalog';
 import { EquipmentInspector } from './components/EquipmentInspector';
 import {
@@ -130,6 +111,18 @@ import {
   GuidedCalibrationSession,
 } from './data/guidedCalibrationSteps';
 import { GuidedCalibrationOverlay } from './components/GuidedCalibrationOverlay';
+import { SearchAndTroubleshootingBar } from './components/SearchAndTroubleshootingBar';
+import { InstrumentationDialog } from './components/InstrumentationDialog';
+import { PlcProcessModal } from './components/PlcProcessModal';
+import { ActiveFaultGuideBar } from './components/ActiveFaultGuideBar';
+import { FaultGuideEntry, getActiveFaultGuides } from './data/faultGuidance';
+import {
+  applyManualAtmospherePreset,
+  AtmospherePresetId,
+  buildClockFallbackAtmosphere,
+  fetchRealAtmosphere,
+  LiveAtmosphereState,
+} from './services/liveWeather';
 
 type SplashDialog = 'none' | 'about_station' | 'about_designer';
 
@@ -142,10 +135,10 @@ export default function App() {
   const [cameraMode, setCameraMode] = useState<CameraMode>('orbit');
   const [activePreset, setActivePreset] = useState<CameraPresetId>('overview');
   const [dockOpen, setDockOpen] = useState(true);
-  const [nightMode, setNightMode] = useState(false);
   const [selectionEnabled, setSelectionEnabled] = useState(true);
   const [showFaultPicker, setShowFaultPicker] = useState(false);
   const [showTroubleshooting, setShowTroubleshooting] = useState(false);
+  const [troubleshootingInitialId, setTroubleshootingInitialId] = useState<string | null>(null);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [taskNotice, setTaskNotice] = useState<string | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
@@ -154,8 +147,29 @@ export default function App() {
   );
   const mainOverlayRef = useRef<HTMLDivElement | null>(null);
   const calOverlayRef = useRef<HTMLDivElement | null>(null);
+  const sgItemOverlayRef = useRef<HTMLDivElement | null>(null);
+  const ruhrStepOverlayRef = useRef<HTMLDivElement | null>(null);
   const [selectedEquipmentId, setSelectedEquipmentId] = useState<string | null>(null);
   const [selectedPipe, setSelectedPipe] = useState<PipeSelectionInfo | null>(null);
+  const [insideElecRoom, setInsideElecRoom] = useState(false);
+  const [insidePlcRoom, setInsidePlcRoom] = useState(false);
+  const [elecActiveBay, setElecActiveBay] = useState<SwitchgearBayId>('overview');
+  const [inspectedSgItem, setInspectedSgItem] = useState<SwitchgearItemInfo | null>(null);
+  const [sgWarning, setSgWarning] = useState<string | null>(null);
+  const [showElecDialog, setShowElecDialog] = useState(false);
+  const [showInstDialog, setShowInstDialog] = useState(false);
+  const [showPlcModal, setShowPlcModal] = useState(false);
+  const [plcActionWarning, setPlcActionWarning] = useState<string | null>(null);
+  const [showElecControlWindow, setShowElecControlWindow] = useState(false);
+  const [showRuhrModal, setShowRuhrModal] = useState(false);
+  const [ruhrModalTab, setRuhrModalTab] = useState<RuhrModalTab>('info');
+  const [ruhrWalkthroughStep, setRuhrWalkthroughStep] = useState<number | null>(null);
+  const liveBaseAtmosphereRef = useRef<LiveAtmosphereState>(buildClockFallbackAtmosphere());
+  const [atmoPreset, setAtmoPreset] = useState<AtmospherePresetId>('auto');
+  const [atmosphere, setAtmosphere] = useState<LiveAtmosphereState>(() =>
+    buildClockFallbackAtmosphere(),
+  );
+  const [weatherMenuOpen, setWeatherMenuOpen] = useState(false);
   const [guidedCalibration, setGuidedCalibration] =
     useState<GuidedCalibrationSession | null>(null);
   const [pausedCalibration, setPausedCalibration] = useState<GuidedCalibrationSession | null>(
@@ -191,22 +205,32 @@ export default function App() {
   const [readyToInitEngine, setReadyToInitEngine] = useState(false);
   const [showUpdateNotice, setShowUpdateNotice] = useState<boolean>(() => {
     try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('showUpdates') === '1') return true;
       return window.localStorage.getItem(UPDATE_NOTICE_STORAGE_KEY) !== APP_UPDATE_VERSION;
     } catch {
       return true;
     }
   });
-  const [readyOtaUpdate, setReadyOtaUpdate] = useState<{
-    version: string;
-    apply: ApplyUpdateHandler;
-  } | null>(null);
+  const [readyOtaUpdate, setReadyOtaUpdate] = useState<OtaUpdateInfo | null>(null);
   const introVideoRef = useRef<HTMLVideoElement | null>(null);
   const showIntroRef = useRef(true);
   showIntroRef.current = showIntroVideo;
 
   useEffect(() => {
-    void initLiveUpdater((apply, version) => {
-      setReadyOtaUpdate({ version, apply });
+    void initUpdateNotificationSystem(() => {
+      setShowUpdateNotice(true);
+    });
+
+    // Notify phone OS bar once per new installed app version (if permission already granted)
+    void notifyPhoneAboutUpdate({
+      version: APP_UPDATE_VERSION,
+      title: `تم تحديث محطة النور (v${APP_UPDATE_VERSION})`,
+      body: APP_UPDATE_SUMMARY_AR,
+    });
+
+    void initLiveUpdater((info) => {
+      setReadyOtaUpdate(info);
     });
   }, []);
 
@@ -285,6 +309,8 @@ export default function App() {
         setSelectedEquipmentId(id);
         if (id) {
           setSelectedPipe(null);
+          setShowElecDialog(false);
+          setShowInstDialog(false);
           setShowFaultPicker(false);
           setShowTroubleshooting(false);
         }
@@ -298,12 +324,45 @@ export default function App() {
         setSelectedPipe(pipe);
         if (pipe) {
           setSelectedEquipmentId(null);
+          setShowElecDialog(false);
+          setShowInstDialog(false);
           setShowFaultPicker(false);
           setShowTroubleshooting(false);
         }
       },
       onSimulationTick: (sim) => setSimState(sim),
       onContextLost: (lost) => setContextLost(lost),
+      onInsideElecChange: (inside, bayId) => {
+        setInsideElecRoom(inside);
+        setElecActiveBay(bayId);
+        if (!inside) {
+          setInspectedSgItem(null);
+          setSgWarning(null);
+        }
+      },
+      onInspectSwitchgearItem: (item, warning) => {
+        setInspectedSgItem(item);
+        setSgWarning(warning ?? null);
+      },
+      onRequestElecBuildingDialog: () => {
+        setShowInstDialog(false);
+        setShowElecDialog(true);
+      },
+      onOpenRuhrModal: () => {
+        setRuhrModalTab('info');
+        setShowRuhrModal(true);
+      },
+      onRequestInstBuildingDialog: () => {
+        setShowElecDialog(false);
+        setShowInstDialog(true);
+      },
+      onInsidePlcChange: (inside) => {
+        setInsidePlcRoom(inside);
+      },
+      onOpenPlcModal: () => {
+        setPlcActionWarning(null);
+        setShowPlcModal(true);
+      },
     });
     engine.setRenderPaused(showIntroRef.current);
     engineRef.current = engine;
@@ -314,6 +373,29 @@ export default function App() {
     };
   }, [readyToInitEngine]);
 
+  // Live Real-World Clock & Open-Meteo Weather Synchronization
+  useEffect(() => {
+    let cancelled = false;
+    const syncWeather = async () => {
+      const live = await fetchRealAtmosphere();
+      if (cancelled) return;
+      liveBaseAtmosphereRef.current = live;
+      if (atmoPreset === 'auto') {
+        setAtmosphere(live);
+      }
+    };
+    void syncWeather();
+    const timer = window.setInterval(syncWeather, 10 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [atmoPreset]);
+
+  useEffect(() => {
+    engineRef.current?.applyAtmosphere(atmosphere);
+  }, [readyToInitEngine, atmosphere]);
+
   useEffect(() => {
     engineRef.current?.setRenderPaused(showIntroVideo);
   }, [showIntroVideo]);
@@ -323,11 +405,19 @@ export default function App() {
       mainOverlayRef.current,
       calOverlayRef.current,
     );
+    engineRef.current?.bindIndoorOverlayRefs(
+      sgItemOverlayRef.current,
+      ruhrStepOverlayRef.current,
+    );
   }, [
     readyToInitEngine,
     entered,
+    insideElecRoom,
+    inspectedSgItem,
+    ruhrWalkthroughStep,
     selectedEquipmentId,
     selectedPipe,
+    showElecDialog,
     guidedCalibration,
     showFaultPicker,
     showTroubleshooting,
@@ -348,6 +438,117 @@ export default function App() {
     }
   }, [pausedCalibration]);
 
+  // Guided Ruhr Pump 6-step cross-boundary walkthrough automation
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (ruhrWalkthroughStep === null) {
+      engine.setHighlightedSgControl(null);
+      engine.setRuhrStepAnchor(null);
+      return;
+    }
+
+    const sg = simState.switchgear;
+    const roSupplied = isRuhrBaySupplied(simState);
+    const ev = evaluateRuhrPanel(sg.ruhr, simState.simTimeSec, roSupplied);
+    const busUp =
+      sg.sourceSelector === 'utility'
+        ? simState.powerOk && sg.utilityBreakerClosed && !sg.faults?.utilityLoss
+        : simState.generatorsRunning.a || simState.generatorsRunning.b;
+    const gasValveSwitched = (simState.manualValves.ruhr_gas_air_valve ?? 0) >= 0.5;
+
+    if (ruhrWalkthroughStep === 0 && roSupplied) {
+      setRuhrWalkthroughStep(1);
+      return;
+    }
+    if (ruhrWalkthroughStep === 1 && roSupplied && sg.ruhr.greenSelectorOn) {
+      setRuhrWalkthroughStep(2);
+      return;
+    }
+    if (
+      ruhrWalkthroughStep === 2 &&
+      roSupplied &&
+      sg.ruhr.greenSelectorOn &&
+      !ev.buzzerSounding
+    ) {
+      setRuhrWalkthroughStep(3);
+      return;
+    }
+    if (ruhrWalkthroughStep === 3 && ev.ready) {
+      setRuhrWalkthroughStep(4);
+      return;
+    }
+    if (ruhrWalkthroughStep === 4 && gasValveSwitched) {
+      setRuhrWalkthroughStep(5);
+      return;
+    }
+    if (ruhrWalkthroughStep === 5 && sg.ruhr.motorRunning) {
+      setRuhrWalkthroughStep(null);
+      engine.setHighlightedSgControl(null);
+      engine.setRuhrStepAnchor(null);
+      handleNotifyTask('تم تشغيل مضخة الروهر الكهربائية بنجاح وفق الخطوات الست!');
+      return;
+    }
+
+    if (ruhrWalkthroughStep === 4) {
+      engine.setHighlightedSgControl(null);
+      if (insideElecRoom) {
+        engine.exitElectricalRoom();
+        window.setTimeout(() => {
+          engineRef.current?.focusCalibrationTarget('ruhr_gas_air_valve');
+          engineRef.current?.highlightEquipment('ruhr_gas_air_valve');
+          engineRef.current?.setRuhrStepAnchor('ruhr_gas_air_valve');
+        }, 260);
+      } else {
+        engine.focusCalibrationTarget('ruhr_gas_air_valve');
+        engine.highlightEquipment('ruhr_gas_air_valve');
+        engine.setRuhrStepAnchor('ruhr_gas_air_valve');
+      }
+      return;
+    }
+
+    // Steps 0, 1, 2, 3, 5 happen inside the electrical room panels
+    if (!insideElecRoom) {
+      engine.highlightEquipment(null);
+      engine.enterElectricalRoom();
+    }
+
+    const focusTimer = window.setTimeout(() => {
+      const eng = engineRef.current;
+      if (!eng) return;
+      if (ruhrWalkthroughStep === 0) {
+        if (!busUp && sg.sourceSelector === 'utility' && !sg.utilityBreakerClosed) {
+          eng.zoomToSwitchgearBay('bay_utility');
+          eng.setHighlightedSgControl('sg_utility_breaker');
+          eng.setRuhrStepAnchor('sg_utility_breaker');
+        } else {
+          eng.zoomToSwitchgearBay('bay_ro');
+          eng.setHighlightedSgControl('ro_btn_on');
+          eng.setRuhrStepAnchor('ro_btn_on');
+        }
+      } else if (ruhrWalkthroughStep === 1) {
+        eng.zoomToSwitchgearBay('bay_ruhr_left');
+        eng.setHighlightedSgControl('ruhr_green_selector');
+        eng.setRuhrStepAnchor('ruhr_green_selector');
+      } else if (ruhrWalkthroughStep === 2) {
+        eng.zoomToSwitchgearBay('bay_ruhr_left');
+        eng.setHighlightedSgControl('ruhr_btn_silent');
+        eng.setRuhrStepAnchor('ruhr_btn_silent');
+      } else if (ruhrWalkthroughStep === 3) {
+        eng.zoomToSwitchgearBay('bay_ruhr_left');
+        eng.setHighlightedSgControl('ruhr_btn_reset');
+        eng.setRuhrStepAnchor('ruhr_btn_reset');
+      } else if (ruhrWalkthroughStep === 5) {
+        const target = sg.ruhr.modeSelector !== '2' ? 'ruhr_mode_selector' : 'ruhr_btn_start';
+        eng.zoomToSwitchgearBay('bay_ruhr_left');
+        eng.setHighlightedSgControl(target);
+        eng.setRuhrStepAnchor(target);
+      }
+    }, insideElecRoom ? 40 : 280);
+
+    return () => window.clearTimeout(focusTimer);
+  }, [ruhrWalkthroughStep, insideElecRoom, simState]);
+
   const handleToggleCameraMode = () => {
     const next: CameraMode = cameraMode === 'orbit' ? 'buttons' : 'orbit';
     setCameraMode(next);
@@ -362,12 +563,6 @@ export default function App() {
   const handleResetCamera = () => {
     setActivePreset('overview');
     engineRef.current?.resetCamera();
-  };
-
-  const handleToggleNightMode = () => {
-    const next = !nightMode;
-    setNightMode(next);
-    engineRef.current?.setNightMode(next);
   };
 
   const handleEnterStation = () => {
@@ -395,6 +590,18 @@ export default function App() {
     setGuidedCalibration(null);
     setSelectedEquipmentId(null);
     setSelectedPipe(null);
+    setInsideElecRoom(false);
+    setInsidePlcRoom(false);
+    setElecActiveBay('overview');
+    setInspectedSgItem(null);
+    setSgWarning(null);
+    setShowElecDialog(false);
+    setShowInstDialog(false);
+    setShowPlcModal(false);
+    setShowElecControlWindow(false);
+    setShowRuhrModal(false);
+    setRuhrWalkthroughStep(null);
+    engineRef.current?.setHighlightedSgControl(null);
     engineRef.current?.setCalibrationAnchorId(null);
     engineRef.current?.highlightEquipment(null);
     engineRef.current?.setEntered(false);
@@ -556,6 +763,13 @@ export default function App() {
     setSelectedPipe(null);
     setShowFaultPicker(false);
     setShowTroubleshooting(false);
+    setShowElecDialog(false);
+    setShowInstDialog(false);
+    setShowPlcModal(false);
+    setShowElecControlWindow(false);
+    setShowRuhrModal(false);
+    setRuhrWalkthroughStep(null);
+    engineRef.current?.setHighlightedSgControl(null);
     setShowResetConfirm(false);
     handleNotifyTask('تمت إعادة المحطة إلى الإعدادات الأولية.');
   };
@@ -567,6 +781,59 @@ export default function App() {
       setTaskNotice(null);
     }, 5200);
   };
+
+  const handleSelectAtmospherePreset = (preset: AtmospherePresetId) => {
+    setAtmoPreset(preset);
+    setWeatherMenuOpen(false);
+    if (preset === 'auto') {
+      setAtmosphere(liveBaseAtmosphereRef.current);
+      void fetchRealAtmosphere().then((live) => {
+        liveBaseAtmosphereRef.current = live;
+        setAtmosphere(live);
+      });
+    } else {
+      setAtmosphere(applyManualAtmospherePreset(liveBaseAtmosphereRef.current, preset));
+    }
+  };
+
+  const handleNavigateFaultGuide = (guide: FaultGuideEntry) => {
+    setShowFaultPicker(false);
+    setShowTroubleshooting(false);
+    if (guide.location === 'plc') {
+      setPlcActionWarning(null);
+      setShowPlcModal(true);
+      return;
+    }
+    if (guide.location === 'switchgear') {
+      if (insidePlcRoom) engineRef.current?.exitPlcRoom();
+      if (!insideElecRoom) {
+        engineRef.current?.enterElectricalRoom();
+      }
+      window.setTimeout(() => {
+        const eng = engineRef.current;
+        if (!eng) return;
+        if (guide.switchgearControlId) {
+          eng.focusAndInspectSgControl(guide.switchgearControlId);
+        } else if (guide.switchgearBayId) {
+          eng.zoomToSwitchgearBay(guide.switchgearBayId);
+        }
+      }, insideElecRoom ? 40 : 280);
+      return;
+    }
+    if (insideElecRoom) engineRef.current?.exitElectricalRoom();
+    if (insidePlcRoom) engineRef.current?.exitPlcRoom();
+    const targetId =
+      guide.location === 'power_station'
+        ? 'power_station'
+        : guide.outdoorTargetId;
+    if (targetId) {
+      window.setTimeout(() => {
+        handleFocusAndInspect(targetId);
+      }, insideElecRoom || insidePlcRoom ? 280 : 20);
+    }
+  };
+
+  const activeFaultGuides = getActiveFaultGuides(simState);
 
   const selectedInfo = selectedEquipmentId
     ? getEquipmentInfo(selectedEquipmentId, {
@@ -585,10 +852,16 @@ export default function App() {
       (sid) => simState.separators[sid].emptyAlarmActive,
     ) ?? null;
 
+  const liveGaugeWarnSep =
+    (['sep_test', 'sep_1', 'sep_2', 'sep_3'] as SeparatorId[]).find(
+      (sid) => simState.separators[sid].gaugeGlassDrainWarningActive,
+    ) ?? null;
+
   const hasTopAlertBanner =
     (simState.activeFault !== 'none' && !simState.faultResolvedReport) ||
     Boolean(liveCarrySep) ||
     Boolean(liveEmptySep) ||
+    Boolean(liveGaugeWarnSep) ||
     simState.pumpsTrippedByLowLevel;
 
   const bindHoldButton = (action: CameraButtonAction) => ({
@@ -667,15 +940,16 @@ export default function App() {
       )}
 
       {/* Discreet Banner When a Background OTA Station Update Has Downloaded */}
-      {!showIntroVideo && readyOtaUpdate && (
-        <div className="pointer-events-auto fixed bottom-4 sm:bottom-6 inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[440px] z-50 rounded-2xl border border-amber-500/75 bg-stone-900/98 p-3.5 text-stone-100 shadow-2xl">
+      {!showIntroVideo && readyOtaUpdate && !showUpdateNotice && (
+        <div className="pointer-events-auto fixed bottom-4 sm:bottom-6 inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[460px] z-50 rounded-2xl border border-amber-500/75 bg-stone-900/98 p-3.5 text-stone-100 shadow-2xl">
           <div className="flex items-start justify-between gap-2.5">
             <div className="min-w-0 space-y-0.5 text-right">
               <div className="text-xs sm:text-sm font-bold text-amber-300">
                 يتوفر تحديث جديد للمحطة ({readyOtaUpdate.version})
               </div>
-              <p className="text-[11px] sm:text-xs text-stone-300 leading-relaxed">
-                تم تحميل التحديث تلقائياً في الخلفية ويمكنك تطبيقه الآن.
+              <p className="text-[11px] sm:text-xs text-stone-300 leading-relaxed line-clamp-2">
+                {readyOtaUpdate.releaseSummary ||
+                  'تم تحميل التحديث تلقائياً في الخلفية ويمكنك تطبيقه الآن.'}
               </p>
             </div>
             <button
@@ -688,6 +962,13 @@ export default function App() {
             </button>
           </div>
           <div className="mt-2.5 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowUpdateNotice(true)}
+              className="rounded-xl border border-amber-500/45 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/20 cursor-pointer transition-colors"
+            >
+              التفاصيل
+            </button>
             <button
               type="button"
               onClick={() => setReadyOtaUpdate(null)}
@@ -708,77 +989,13 @@ export default function App() {
         </div>
       )}
 
-      {/* One-Time Post-Install Station Updates Dialog (Strictly after Intro Video ends) */}
+      {/* Detailed Station Updates & Phone Notifications Dialog */}
       {!showIntroVideo && showUpdateNotice && (
-        <div className="pointer-events-auto absolute inset-0 z-50 flex items-center justify-center bg-stone-950/85 backdrop-blur-md p-3 sm:p-5">
-          <div className="flex w-full max-w-xl max-h-[88dvh] flex-col overflow-hidden rounded-2xl border border-amber-500/45 bg-stone-900/98 shadow-2xl text-right">
-            <div className="shrink-0 flex items-center justify-between gap-3 border-b border-stone-800 bg-stone-950/60 px-4 py-3.5 sm:px-6 sm:py-4">
-              <div className="flex items-center gap-3 min-w-0">
-                <img
-                  src={APP_ICON_URL}
-                  alt="شعار محطة نور"
-                  referrerPolicy="no-referrer"
-                  className="h-11 w-11 shrink-0 rounded-xl bg-white object-cover shadow"
-                />
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-base sm:text-lg font-bold text-amber-300">
-                      آخر التحديثات على المحطة
-                    </h2>
-                    <span className="rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 font-mono-num text-[10px] font-bold text-amber-200">
-                      {APP_UPDATE_VERSION}
-                    </span>
-                  </div>
-                  <p className="text-[11px] sm:text-xs text-stone-400 truncate">
-                    محطة عزل غاز نور · ملخص التطوير والتحسينات الميدانية
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={handleDismissUpdateNotice}
-                className="shrink-0 rounded-lg p-1.5 text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer transition-colors"
-                aria-label="إغلاق"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto px-4 py-3.5 sm:px-6 sm:py-4 space-y-2.5">
-              {STATION_UPDATE_NOTES.map((item, idx) => (
-                <div
-                  key={item.title}
-                  className="flex items-start gap-3 rounded-xl border border-stone-800/90 bg-stone-950/65 p-3"
-                >
-                  <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-amber-500/40 bg-amber-500/15 font-mono-num text-xs font-bold text-amber-300">
-                    {idx + 1}
-                  </span>
-                  <div className="min-w-0 space-y-1">
-                    <div className="text-xs sm:text-sm font-bold text-amber-200 leading-snug">
-                      {item.title}
-                    </div>
-                    <p className="text-[11px] sm:text-xs text-stone-300 leading-relaxed">
-                      {item.detail}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="shrink-0 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2 border-t border-stone-800 bg-stone-950/75 px-4 py-3 sm:px-6">
-              <span className="text-center sm:text-right text-[11px] text-stone-400">
-                {STATION_UPDATE_NOTES.length} تحديثات جديدة جاهزة للتجربة
-              </span>
-              <button
-                type="button"
-                onClick={handleDismissUpdateNotice}
-                className="w-full sm:w-auto min-h-[44px] rounded-xl bg-amber-500 px-6 py-2.5 text-xs sm:text-sm font-bold text-stone-950 hover:bg-amber-400 cursor-pointer transition-colors shadow-lg shadow-amber-500/15"
-              >
-                متابعة إلى المحطة
-              </button>
-            </div>
-          </div>
-        </div>
+        <UpdateNoticeModal
+          appIconUrl={APP_ICON_URL}
+          readyOtaUpdate={readyOtaUpdate}
+          onDismiss={handleDismissUpdateNotice}
+        />
       )}
 
       {/* Redesigned Entry Screen over Live 360° Rotating Station */}
@@ -840,6 +1057,15 @@ export default function App() {
                   <span>نبذة عن المصمم</span>
                 </button>
               </div>
+
+              <button
+                type="button"
+                onClick={() => setShowUpdateNotice(true)}
+                className="flex w-full min-h-[40px] items-center justify-center gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2 text-xs font-semibold text-amber-200 transition-colors hover:border-amber-400/65 hover:bg-amber-500/20 cursor-pointer"
+              >
+                <Bell className="h-3.5 w-3.5 shrink-0" />
+                <span>سجل التحديثات وإشعارات الهاتف (v{APP_UPDATE_VERSION})</span>
+              </button>
             </div>
           </div>
 
@@ -962,20 +1188,191 @@ export default function App() {
         </div>
       )}
 
+      {/* Indoor Electrical Room Switchgear & RO HUD */}
+      {!showIntroVideo && entered && insideElecRoom && (
+        <SwitchgearHud
+          sim={simState}
+          activeBay={elecActiveBay}
+          inspectedItem={inspectedSgItem}
+          actionWarning={sgWarning}
+          sgItemOverlayRef={sgItemOverlayRef}
+          onSelectBay={(bayId) => {
+            setSgWarning(null);
+            setInspectedSgItem(null);
+            engineRef.current?.clearSgAnchor();
+            engineRef.current?.zoomToSwitchgearBay(bayId);
+          }}
+          onSelectSearchResult={(targetId) => {
+            setSgWarning(null);
+            engineRef.current?.focusAndInspectSgControl(targetId);
+          }}
+          onOpenRuhrModal={(tab = 'info') => {
+            setRuhrModalTab(tab);
+            setShowRuhrModal(true);
+          }}
+          onExitBuilding={() => engineRef.current?.exitElectricalRoom()}
+          onDismissInfo={() => {
+            setInspectedSgItem(null);
+            setSgWarning(null);
+            engineRef.current?.clearSgAnchor();
+          }}
+          onTriggerRoFault={() => {
+            setSgWarning('تم تفعيل محاكاة عطل (FAULT) في منظومة الروهر — توقف التشغيل.');
+            engineRef.current?.updateSimulation((prev) => triggerRoFault(prev));
+          }}
+          onClearRoFault={() => {
+            setSgWarning(null);
+            engineRef.current?.updateSimulation((prev) => clearRoFault(prev));
+          }}
+          onSetSectionFault={(faultKey, active, feederId) => {
+            engineRef.current?.updateSimulation((prev) =>
+              setSwitchgearSectionFault(prev, faultKey, active, feederId),
+            );
+          }}
+          onSetRuhrFault={(key, active) => {
+            engineRef.current?.updateSimulation((prev) =>
+              setRuhrFaultFlag(prev, key, active),
+            );
+          }}
+          onClearAllFaults={() => {
+            setSgWarning(null);
+            engineRef.current?.updateSimulation((prev) => clearAllSwitchgearFaults(prev));
+          }}
+        />
+      )}
+
+      {/* Indoor 2nd-Floor PLC Control Room HUD (بناية الدقيقة) */}
+      {!showIntroVideo && entered && insidePlcRoom && (
+        <div
+          dir="rtl"
+          className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-3 sm:p-4"
+        >
+          <div className="flex flex-col items-center gap-2">
+            <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-2 w-full max-w-[680px] rounded-2xl border border-sky-500/75 bg-stone-950/92 px-3 py-2 shadow-2xl">
+              <div className="flex items-center gap-2">
+                <Monitor className="h-4 w-4 text-sky-400 shrink-0" />
+                <span className="text-xs sm:text-sm font-extrabold text-stone-50">
+                  غرفة PLC · بناية الدقيقة (الطابق الثاني)
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlcActionWarning(null);
+                    setShowPlcModal(true);
+                  }}
+                  className="flex min-h-[36px] items-center gap-1.5 rounded-xl bg-sky-500 px-3 py-1.5 text-xs font-extrabold text-stone-950 hover:bg-sky-400 cursor-pointer"
+                >
+                  <Monitor className="h-3.5 w-3.5" />
+                  <span>فتح شاشة PLC</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.exitPlcRoom()}
+                  className="flex min-h-[36px] items-center gap-1.5 rounded-xl border border-amber-500/80 bg-amber-950/85 px-3 py-1.5 text-xs font-extrabold text-amber-200 hover:bg-amber-900 cursor-pointer"
+                >
+                  <DoorOpen className="h-3.5 w-3.5" />
+                  <span>خروج</span>
+                </button>
+              </div>
+            </div>
+            <ActiveFaultGuideBar
+              guides={activeFaultGuides}
+              onNavigate={handleNavigateFaultGuide}
+            />
+          </div>
+          <div className="pointer-events-none text-center text-[11px] text-sky-200/85 drop-shadow">
+            اضغط على شاشة الحاسوب أمامك أو استخدم زر «فتح شاشة PLC» للتحكم بمضخات الخزانات وMOV
+          </div>
+        </div>
+      )}
+
       {/* Main Active Station HUD */}
-      {entered && (
+      {entered && !insideElecRoom && !insidePlcRoom && (
         <>
-          {/* Clean Top Bar: Home Button Only + Action Menus */}
+          {/* Clean Top Bar: Home + Live Weather + Action Menus */}
           <header className="pointer-events-none absolute top-0 inset-x-0 z-20 flex items-center justify-between gap-2 px-3 py-2.5 sm:px-5">
-            <button
-              type="button"
-              onClick={handleReturnHome}
-              className="pointer-events-auto flex h-[40px] w-[40px] items-center justify-center rounded-xl border border-stone-700/80 bg-stone-900/92 text-amber-300 hover:bg-stone-800 hover:text-amber-200 transition-colors shadow-lg cursor-pointer shrink-0"
-              title="العودة إلى البداية"
-              aria-label="العودة إلى البداية"
-            >
-              <Home className="h-4 w-4" />
-            </button>
+            <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleReturnHome}
+                className="flex h-[40px] w-[40px] items-center justify-center rounded-xl border border-stone-700/80 bg-stone-900/92 text-amber-300 hover:bg-stone-800 hover:text-amber-200 transition-colors shadow-lg cursor-pointer shrink-0"
+                title="العودة إلى البداية"
+                aria-label="العودة إلى البداية"
+              >
+                <Home className="h-4 w-4" />
+              </button>
+
+              {/* Real-Time Clock & Live Weather Pill + Preview Selector */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setWeatherMenuOpen((v) => !v)}
+                  className="flex h-[40px] items-center gap-1.5 rounded-xl border border-stone-700/80 bg-stone-900/92 px-2.5 text-xs font-bold text-stone-100 hover:bg-stone-800 shadow-lg cursor-pointer"
+                  title={`${atmosphere.locationLabelAr} · ${atmosphere.weatherLabelAr} · رياح ${atmosphere.windSpeedMs} m/s`}
+                >
+                  {atmosphere.weather === 'storm' ? (
+                    <CloudLightning className="h-4 w-4 text-amber-400 shrink-0" />
+                  ) : atmosphere.weather === 'rain' ? (
+                    <CloudRain className="h-4 w-4 text-sky-400 shrink-0" />
+                  ) : atmosphere.weather === 'dust' ? (
+                    <Wind className="h-4 w-4 text-amber-300 shrink-0" />
+                  ) : !atmosphere.isDay ? (
+                    <Moon className="h-4 w-4 text-sky-300 shrink-0" />
+                  ) : atmosphere.weather === 'cloudy' || atmosphere.weather === 'fog' ? (
+                    <Cloud className="h-4 w-4 text-slate-300 shrink-0" />
+                  ) : atmosphere.weather === 'partly_cloudy' ? (
+                    <CloudSun className="h-4 w-4 text-amber-300 shrink-0" />
+                  ) : (
+                    <Sun className="h-4 w-4 text-amber-400 shrink-0" />
+                  )}
+                  <span className="font-mono-num text-[11px]">{atmosphere.temperatureC}°</span>
+                  <span className="hidden md:inline text-[11px] text-stone-300">
+                    {atmosphere.weatherLabelAr}
+                  </span>
+                </button>
+
+                {weatherMenuOpen && (
+                  <div className="absolute right-0 mt-1.5 w-52 rounded-2xl border border-stone-700 bg-stone-950/98 p-2 shadow-2xl space-y-1.5 z-40">
+                    <div className="border-b border-stone-800 pb-1.5 text-[10px] text-stone-400">
+                      <div>{atmosphere.locationLabelAr}</div>
+                      <div className="text-stone-200 font-bold">
+                        {atmosphere.weatherLabelAr} · رياح {atmosphere.windSpeedMs} m/s
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1 text-[11px]">
+                      {(
+                        [
+                          { id: 'auto', label: 'تلقائي (واقعي)' },
+                          { id: 'day', label: 'نهار مشمس' },
+                          { id: 'night', label: 'ليل مظلم' },
+                          { id: 'cloudy', label: 'غيوم' },
+                          { id: 'fog', label: 'ضباب' },
+                          { id: 'night_fog', label: 'ليل وضباب' },
+                          { id: 'rain', label: 'مطر' },
+                          { id: 'storm', label: 'عاصفة رعدية' },
+                          { id: 'dust', label: 'غبار' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => handleSelectAtmospherePreset(opt.id)}
+                          className={`rounded-lg px-2 py-1.5 text-right font-bold cursor-pointer ${
+                            atmoPreset === opt.id
+                              ? 'bg-amber-500 text-stone-950'
+                              : 'bg-stone-900 text-stone-200 hover:bg-stone-800'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
 
             <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
               {/* Combined Departments Icon-Only Button */}
@@ -1045,48 +1442,21 @@ export default function App() {
                 <span className="hidden sm:inline">المحاكاة والأعطال</span>
               </button>
 
-              {/* Independent Icon 2: المشاكل وعلاجها */}
-              <button
-                type="button"
-                onClick={() => {
+              {/* Merged Search + Operational Problems & Solutions */}
+              <SearchAndTroubleshootingBar
+                sim={simState}
+                onSelectEquipment={(eqId) => handleFocusAndInspect(eqId)}
+                onOpenTroubleshooting={(problemId) => {
                   if (guidedCalibration) {
                     setPausedCalibration(guidedCalibration);
                     setGuidedCalibration(null);
                     engineRef.current?.setCalibrationAnchorId(null);
                   }
-                  setShowTroubleshooting((v) => !v);
+                  setTroubleshootingInitialId(problemId ?? null);
+                  setShowTroubleshooting(true);
                   setShowFaultPicker(false);
                 }}
-                className={`flex min-h-[40px] items-center gap-1.5 rounded-xl border px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                  showTroubleshooting
-                    ? 'border-sky-400 bg-sky-950/92 text-sky-100'
-                    : 'border-sky-700/70 bg-stone-900/92 text-sky-200 hover:bg-stone-800'
-                }`}
-                title="المشاكل وعلاجها"
-              >
-                <BookOpen className="h-4 w-4 text-sky-400" />
-                <span className="hidden sm:inline">المشاكل وعلاجها</span>
-              </button>
-
-              {/* Night Mode Toggle */}
-              <button
-                type="button"
-                onClick={handleToggleNightMode}
-                className={`flex min-h-[40px] items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                  nightMode
-                    ? 'border-indigo-500 bg-indigo-950/92 text-indigo-200 hover:bg-indigo-900'
-                    : 'border-stone-700 bg-stone-900/92 text-stone-200 hover:bg-stone-800'
-                }`}
-                title={nightMode ? 'الوضع النهاري' : 'الوضع الليلي'}
-                aria-label={nightMode ? 'الوضع النهاري' : 'الوضع الليلي'}
-              >
-                {nightMode ? (
-                  <Sun className="h-4 w-4 text-amber-300" />
-                ) : (
-                  <Moon className="h-4 w-4 text-indigo-300" />
-                )}
-                <span className="hidden md:inline">{nightMode ? 'نهاري' : 'ليلي'}</span>
-              </button>
+              />
 
               {/* Return to Initial Station Settings */}
               <button
@@ -1101,6 +1471,16 @@ export default function App() {
               </button>
             </div>
           </header>
+
+          {/* Outdoor Universal Active Fault Guidance Bar */}
+          {!showFaultPicker && !showTroubleshooting && activeFaultGuides.length > 0 && (
+            <div className="pointer-events-none fixed top-14 inset-x-0 z-20 flex justify-center px-3">
+              <ActiveFaultGuideBar
+                guides={activeFaultGuides}
+                onNavigate={handleNavigateFaultGuide}
+              />
+            </div>
+          )}
 
           {/* Brief Action Notice Toast */}
           {taskNotice && (
@@ -1151,13 +1531,54 @@ export default function App() {
           {!showFaultPicker &&
             !showTroubleshooting &&
             !guidedCalibration &&
-            (selectedPipe || selectedEquipmentId) && (
+            (selectedPipe || selectedEquipmentId || showElecDialog || showInstDialog) && (
               <div
                 ref={mainOverlayRef}
                 style={{ top: 0, left: 0 }}
                 className="pointer-events-none fixed z-20"
               >
-                {selectedPipe ? (
+                {showElecDialog ? (
+                  <ElectricalBuildingDialog
+                    open={true}
+                    onEnterBuilding={() => {
+                      setShowElecDialog(false);
+                      setSelectedEquipmentId(null);
+                      engineRef.current?.clearMainAnchor();
+                      engineRef.current?.enterElectricalRoom();
+                    }}
+                    onOpenControlWindow={() => {
+                      setShowElecDialog(false);
+                      setSelectedEquipmentId(null);
+                      engineRef.current?.clearMainAnchor();
+                      setShowElecControlWindow(true);
+                    }}
+                    onClose={() => {
+                      setShowElecDialog(false);
+                      engineRef.current?.clearMainAnchor();
+                    }}
+                  />
+                ) : showInstDialog ? (
+                  <InstrumentationDialog
+                    open={true}
+                    onEnterPlcRoom={() => {
+                      setShowInstDialog(false);
+                      setSelectedEquipmentId(null);
+                      engineRef.current?.clearMainAnchor();
+                      engineRef.current?.enterPlcRoom();
+                    }}
+                    onOpenPlcWindow={() => {
+                      setShowInstDialog(false);
+                      setSelectedEquipmentId(null);
+                      engineRef.current?.clearMainAnchor();
+                      setPlcActionWarning(null);
+                      setShowPlcModal(true);
+                    }}
+                    onClose={() => {
+                      setShowInstDialog(false);
+                      engineRef.current?.clearMainAnchor();
+                    }}
+                  />
+                ) : selectedPipe ? (
                   <PipePathPopup
                     key={selectedPipe.id}
                     pipe={selectedPipe}
@@ -1251,6 +1672,26 @@ export default function App() {
                       onStartGuidedCalibration={handleStartGuidedCalibration}
                       pausedCalibration={pausedCalibration}
                       onResumeGuidedCalibration={handleResumeGuidedCalibration}
+                      onEnterElectricalRoom={() => {
+                        setSelectedEquipmentId(null);
+                        engineRef.current?.enterElectricalRoom();
+                      }}
+                      onOpenControlWindow={() => {
+                        setSelectedEquipmentId(null);
+                        setShowElecControlWindow(true);
+                      }}
+                      onOpenRuhrModal={(tab = 'info') => {
+                        setRuhrModalTab(tab);
+                        setShowRuhrModal(true);
+                      }}
+                      onEnterPlcRoom={() => {
+                        setSelectedEquipmentId(null);
+                        engineRef.current?.enterPlcRoom();
+                      }}
+                      onOpenPlcWindow={() => {
+                        setPlcActionWarning(null);
+                        setShowPlcModal(true);
+                      }}
                     />
                   )
                 )}
@@ -1296,12 +1737,20 @@ export default function App() {
             onStopSimulation={handleStopFaultSimulation}
             onFocusFault={(sc) => engineRef.current?.focusFaultScenario(sc)}
             onFocusCarryOverSep={(sid) => engineRef.current?.focusCarryOverSeparator(sid)}
+            onFocusMusterPoint={() => {
+              setActivePreset('muster_point');
+              engineRef.current?.goToPreset('muster_point');
+            }}
           />
 
-          {/* Troubleshooting Guide Modal (8 Problems + أرني مكانها) */}
+          {/* Troubleshooting Guide Modal (9 Problems + أرني مكانها) */}
           {showTroubleshooting && (
             <TroubleshootingModal
-              onClose={() => setShowTroubleshooting(false)}
+              initialExpandedId={troubleshootingInitialId}
+              onClose={() => {
+                setShowTroubleshooting(false);
+                setTroubleshootingInitialId(null);
+              }}
               onShowLocation={handleShowTroubleshootingLocation}
             />
           )}
@@ -1537,6 +1986,192 @@ export default function App() {
           </div>
         </>
       )}
+
+      {/* Synchronized Outdoor Switchgear & Ruhr Control Window */}
+      <ElectricalControlWindow
+        open={entered && showElecControlWindow}
+        sim={simState}
+        onOperateControl={(controlId) =>
+          engineRef.current?.operateSwitchgear(controlId) ?? null
+        }
+        onSetRuhrMode={(mode) => engineRef.current?.setRuhrMode(mode)}
+        onTriggerRoFault={() =>
+          engineRef.current?.updateSimulation((prev) => triggerRoFault(prev))
+        }
+        onClearRoFault={() =>
+          engineRef.current?.updateSimulation((prev) => clearRoFault(prev))
+        }
+        onEnterBuilding={() => {
+          setShowElecControlWindow(false);
+          engineRef.current?.enterElectricalRoom();
+        }}
+        onOpenRuhrModal={() => {
+          setRuhrModalTab('info');
+          setShowRuhrModal(true);
+        }}
+        onClose={() => setShowElecControlWindow(false)}
+      />
+
+      {/* Floating 3-Tab Ruhr Pump Info / Steps / Live CADe SIMU Schematic */}
+      <RuhrPanelModal
+        open={entered && showRuhrModal}
+        initialTab={ruhrModalTab}
+        sim={simState}
+        onOperateControl={(controlId) =>
+          engineRef.current?.operateSwitchgear(controlId) ?? null
+        }
+        onSetRuhrMode={(mode) => engineRef.current?.setRuhrMode(mode)}
+        onSetFault={(key, active) =>
+          engineRef.current?.updateSimulation((prev) =>
+            setRuhrFaultFlag(prev, key, active),
+          )
+        }
+        onSetEmkoTemp={(idx, tempC) =>
+          engineRef.current?.updateSimulation((prev) =>
+            setRuhrEmkoTempOverride(prev, idx, tempC),
+          )
+        }
+        onStartPracticalWalkthrough={() => {
+          setShowRuhrModal(false);
+          setShowElecDialog(false);
+          setShowElecControlWindow(false);
+          setSelectedEquipmentId(null);
+          setSelectedPipe(null);
+          setRuhrWalkthroughStep(0);
+        }}
+        onOpenControlWindow={() => setShowElecControlWindow(true)}
+        onEnterElectricalRoom={() => engineRef.current?.enterElectricalRoom()}
+        onClose={() => setShowRuhrModal(false)}
+      />
+
+      {/* MISSAN OIL COMPANY (MOC) PLC Process Diagram Modal */}
+      <PlcProcessModal
+        open={entered && showPlcModal}
+        sim={simState}
+        actionWarning={plcActionWarning}
+        onAction={(action) => {
+          const warn = engineRef.current?.operatePlc(action) ?? null;
+          setPlcActionWarning(warn);
+        }}
+        onTogglePowerStation={() => {
+          setPlcActionWarning(null);
+          engineRef.current?.togglePowerStationBreaker();
+        }}
+        onLocateIn3D={(eqId) => {
+          setShowPlcModal(false);
+          if (insidePlcRoom) engineRef.current?.exitPlcRoom();
+          if (insideElecRoom) engineRef.current?.exitElectricalRoom();
+          window.setTimeout(() => {
+            handleFocusAndInspect(eqId);
+          }, insidePlcRoom || insideElecRoom ? 280 : 30);
+        }}
+        onClose={() => {
+          setPlcActionWarning(null);
+          setShowPlcModal(false);
+        }}
+      />
+
+      {/* Cross-Boundary Small Floating Ruhr 6-Step Guided Walkthrough Box Beside Target Element */}
+      {entered && ruhrWalkthroughStep !== null && (() => {
+        const titles = [
+          '1 · تجهيز البنل (ON بالروهر)',
+          '2 · السلكتر الأخضر (24VDC)',
+          '3 · كتم البزر (Silent)',
+          '4 · تصفير الحماية (Reset)',
+          '5 · تحويل صمام الغازيات ع الروهر',
+          simState.switchgear.ruhr.modeSelector !== '2'
+            ? '6 · تحويل للوضع 2 ثم I'
+            : '6 · تشغيل المضخة (بوش I)',
+        ];
+        const hints = [
+          'اضغط ON في قسم الروهر بالسويج گير (تأكد من إغلاق القاطع الرئيسي أولاً).',
+          'أدر السلكتر سويج الأخضر لتشغيل دائرة السيطرة 24VDC.',
+          'اضغط زر Silent الأخضر لإطفاء صوت البزر.',
+          'اضغط زر Reset الأخضر لتجهيز الريليات وإضاءة Ready.',
+          'اضغط الصمام الأصفر المزدوج وحوّله لمسار الروهر.',
+          simState.switchgear.ruhr.modeSelector !== '2'
+            ? 'أدر المفتاح الأسود إلى الوضع 2 (Remote) ثم اضغط زر I.'
+            : 'اضغط البوش بوتن I الأخضر لإقلاع مضخة الروهر.',
+        ];
+        return (
+          <div
+            ref={ruhrStepOverlayRef}
+            style={{ top: 0, left: 0 }}
+            className="pointer-events-none fixed z-[45]"
+          >
+            <div
+              dir="rtl"
+              className="pointer-events-auto w-[min(258px,calc(100vw-24px))] rounded-2xl border-2 border-cyan-400/90 bg-stone-950/96 p-2.5 shadow-2xl space-y-1.5"
+            >
+              <div className="flex items-center justify-between gap-1.5 border-b border-stone-800 pb-1">
+                <div className="flex items-center gap-1.5 text-cyan-300 text-[11px] font-extrabold">
+                  <Play className="h-3.5 w-3.5 fill-current shrink-0" />
+                  <span>خطوة {ruhrWalkthroughStep + 1} / 6</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRuhrWalkthroughStep(null);
+                    engineRef.current?.setHighlightedSgControl(null);
+                    engineRef.current?.setRuhrStepAnchor(null);
+                  }}
+                  className="rounded-lg p-1 text-stone-400 hover:bg-stone-800 hover:text-white cursor-pointer"
+                  aria-label="إنهاء التشغيل العملي"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div className="text-xs font-extrabold text-stone-50 leading-snug">
+                {titles[ruhrWalkthroughStep]}
+              </div>
+              <p className="text-[11px] text-stone-300 leading-snug">
+                {hints[ruhrWalkthroughStep]}
+              </p>
+
+              <div className="flex flex-wrap items-center justify-between gap-1.5 pt-0.5">
+                {ruhrWalkthroughStep === 4 ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      engineRef.current?.updateSimulation((prev) =>
+                        setManualValveOpening(prev, 'ruhr_gas_air_valve', 1.0),
+                      )
+                    }
+                    className="min-h-[34px] flex items-center gap-1 rounded-xl bg-cyan-500 px-2.5 py-1 text-[11px] font-extrabold text-stone-950 hover:bg-cyan-400 cursor-pointer"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    <span>تحويل ع الروهر</span>
+                  </button>
+                ) : (
+                  <span />
+                )}
+
+                <div className="flex items-center gap-1">
+                  {ruhrWalkthroughStep > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setRuhrWalkthroughStep((s) => (s !== null && s > 0 ? s - 1 : s))}
+                      className="min-h-[32px] rounded-lg border border-stone-700 bg-stone-800 px-2 py-1 text-[11px] font-bold text-stone-200 hover:bg-stone-700 cursor-pointer"
+                    >
+                      السابق
+                    </button>
+                  )}
+                  {ruhrWalkthroughStep < 5 && (
+                    <button
+                      type="button"
+                      onClick={() => setRuhrWalkthroughStep((s) => (s !== null && s < 5 ? s + 1 : s))}
+                      className="min-h-[32px] rounded-lg border border-amber-500/70 bg-stone-800 px-2 py-1 text-[11px] font-bold text-amber-300 hover:bg-stone-700 cursor-pointer"
+                    >
+                      تخطي
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
