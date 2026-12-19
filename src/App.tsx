@@ -11,6 +11,7 @@ import {
   ArrowRight,
   ArrowUp,
   Bell,
+  BookOpen,
   Building2,
   CheckCircle2,
   ChevronDown,
@@ -51,6 +52,10 @@ import {
 } from './data/updateNotes';
 import { UpdateNoticeModal } from './components/UpdateNoticeModal';
 import { TankPumpsWalkthroughCard } from './components/TankPumpsWalkthroughCard';
+import {
+  OperatingGuideTab,
+  OperatingStepsGuideModal,
+} from './components/OperatingStepsGuideModal';
 import { TANK_PUMPS_WALKTHROUGH_STEPS } from './data/tankPumpsWalkthroughSteps';
 const APP_ICON_URL = './assets/aistudio/icon_05b049dc.jpg';
 const INTRO_VIDEO_URL = './assets/aistudio/video__17__d5d7d8fc.mp4';
@@ -167,6 +172,8 @@ export default function App() {
   const [ruhrModalTab, setRuhrModalTab] = useState<RuhrModalTab>('info');
   const [ruhrWalkthroughStep, setRuhrWalkthroughStep] = useState<number | null>(null);
   const [tankPumpsWalkthroughStep, setTankPumpsWalkthroughStep] = useState<number | null>(null);
+  const [showOperatingGuide, setShowOperatingGuide] = useState(false);
+  const [operatingGuideTab, setOperatingGuideTab] = useState<OperatingGuideTab>('tank_pumps');
   const liveBaseAtmosphereRef = useRef<LiveAtmosphereState>(buildClockFallbackAtmosphere());
   const [atmoPreset, setAtmoPreset] = useState<AtmospherePresetId>('auto');
   const [atmosphere, setAtmosphere] = useState<LiveAtmosphereState>(() =>
@@ -364,6 +371,11 @@ export default function App() {
         setShowElecDialog(true);
       },
       onOpenRuhrModal: () => {
+        setShowOperatingGuide(false);
+        setShowPlcModal(false);
+        setShowElecControlWindow(false);
+        setShowElecDialog(false);
+        setShowInstDialog(false);
         setRuhrModalTab('info');
         setShowRuhrModal(true);
       },
@@ -375,6 +387,11 @@ export default function App() {
         setInsidePlcRoom(inside);
       },
       onOpenPlcModal: () => {
+        setShowOperatingGuide(false);
+        setShowRuhrModal(false);
+        setShowElecControlWindow(false);
+        setShowElecDialog(false);
+        setShowInstDialog(false);
         setPlcActionWarning(null);
         setShowPlcModal(true);
       },
@@ -428,11 +445,18 @@ export default function App() {
     readyToInitEngine,
     entered,
     insideElecRoom,
+    insidePlcRoom,
     inspectedSgItem,
     ruhrWalkthroughStep,
+    tankPumpsWalkthroughStep,
     selectedEquipmentId,
     selectedPipe,
     showElecDialog,
+    showInstDialog,
+    showOperatingGuide,
+    showPlcModal,
+    showRuhrModal,
+    showElecControlWindow,
     guidedCalibration,
     showFaultPicker,
     showTroubleshooting,
@@ -453,13 +477,73 @@ export default function App() {
     }
   }, [pausedCalibration]);
 
+  const closeAllForWalkthrough = () => {
+    setShowPlcModal(false);
+    setShowRuhrModal(false);
+    setShowElecControlWindow(false);
+    setShowFaultPicker(false);
+    setShowTroubleshooting(false);
+    setShowOperatingGuide(false);
+    setShowElecDialog(false);
+    setShowInstDialog(false);
+    setSelectedEquipmentId(null);
+    setSelectedPipe(null);
+    if (guidedCalibrationRef.current) {
+      setPausedCalibration(guidedCalibrationRef.current);
+      setGuidedCalibration(null);
+      engineRef.current?.setCalibrationAnchorId(null);
+    }
+  };
+
+  // Guided Tank Pumps 6-step outdoor field walkthrough camera tracking
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (tankPumpsWalkthroughStep === null) {
+      if (ruhrWalkthroughStep === null) {
+        engine.setRuhrStepAnchor(null);
+        engine.highlightEquipment(null);
+      }
+      return;
+    }
+
+    const spec = TANK_PUMPS_WALKTHROUGH_STEPS[tankPumpsWalkthroughStep];
+    if (!spec) return;
+
+    const wasIndoor = insideElecRoom || insidePlcRoom;
+    if (insideElecRoom) engine.exitElectricalRoom();
+    if (insidePlcRoom) engine.exitPlcRoom();
+
+    const focusStep = () => {
+      const eng = engineRef.current;
+      if (!eng) return;
+      const isBuilding =
+        spec.target3dId === 'power_station' || spec.target3dId === 'inst_building';
+      if (isBuilding) {
+        eng.highlightEquipment(spec.target3dId);
+        eng.zoomToEquipment(spec.target3dId);
+      } else {
+        eng.focusCalibrationTarget(spec.target3dId);
+      }
+      eng.setRuhrStepAnchor(spec.target3dId);
+    };
+
+    if (wasIndoor) {
+      const timer = window.setTimeout(focusStep, 280);
+      return () => window.clearTimeout(timer);
+    }
+    focusStep();
+  }, [tankPumpsWalkthroughStep, insideElecRoom, insidePlcRoom, ruhrWalkthroughStep]);
+
   // Guided Ruhr Pump 6-step cross-boundary walkthrough automation
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
     if (ruhrWalkthroughStep === null) {
       engine.setHighlightedSgControl(null);
-      engine.setRuhrStepAnchor(null);
+      if (tankPumpsWalkthroughStep === null) {
+        engine.setRuhrStepAnchor(null);
+      }
       return;
     }
 
@@ -562,7 +646,7 @@ export default function App() {
     }, insideElecRoom ? 40 : 280);
 
     return () => window.clearTimeout(focusTimer);
-  }, [ruhrWalkthroughStep, insideElecRoom, simState]);
+  }, [ruhrWalkthroughStep, tankPumpsWalkthroughStep, insideElecRoom, simState]);
 
   const handleToggleCameraMode = () => {
     const next: CameraMode = cameraMode === 'orbit' ? 'buttons' : 'orbit';
@@ -615,8 +699,11 @@ export default function App() {
     setShowPlcModal(false);
     setShowElecControlWindow(false);
     setShowRuhrModal(false);
+    setShowOperatingGuide(false);
     setRuhrWalkthroughStep(null);
+    setTankPumpsWalkthroughStep(null);
     engineRef.current?.setHighlightedSgControl(null);
+    engineRef.current?.setRuhrStepAnchor(null);
     engineRef.current?.setCalibrationAnchorId(null);
     engineRef.current?.highlightEquipment(null);
     engineRef.current?.setEntered(false);
@@ -737,10 +824,14 @@ export default function App() {
   const handleLaunchFault = (scenario: Exclude<ActiveFaultScenario, 'none'>) => {
     setShowFaultPicker(false);
     setShowTroubleshooting(false);
+    setShowOperatingGuide(false);
+    setTankPumpsWalkthroughStep(null);
+    setRuhrWalkthroughStep(null);
     setGuidedCalibration(null);
     setSelectedEquipmentId(null);
     setSelectedPipe(null);
     engineRef.current?.setCalibrationAnchorId(null);
+    engineRef.current?.setRuhrStepAnchor(null);
     if (!selectionEnabled) {
       setSelectionEnabled(true);
       engineRef.current?.setSelectionEnabled(true);
@@ -783,8 +874,11 @@ export default function App() {
     setShowPlcModal(false);
     setShowElecControlWindow(false);
     setShowRuhrModal(false);
+    setShowOperatingGuide(false);
+    setTankPumpsWalkthroughStep(null);
     setRuhrWalkthroughStep(null);
     engineRef.current?.setHighlightedSgControl(null);
+    engineRef.current?.setRuhrStepAnchor(null);
     setShowResetConfirm(false);
     handleNotifyTask('تمت إعادة المحطة إلى الإعدادات الأولية.');
   };
@@ -1463,6 +1557,29 @@ export default function App() {
                 <span className="hidden sm:inline">المحاكاة والأعطال</span>
               </button>
 
+              {/* Permanent Written Operating Steps Guide Button */}
+              <button
+                type="button"
+                onClick={() => {
+                  setShowFaultPicker(false);
+                  setShowTroubleshooting(false);
+                  setShowElecDialog(false);
+                  setShowInstDialog(false);
+                  setOperatingGuideTab(insideElecRoom ? 'ruhr' : 'tank_pumps');
+                  setShowOperatingGuide(true);
+                }}
+                className={`flex min-h-[40px] items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  showOperatingGuide
+                    ? 'border-emerald-400 bg-emerald-950/92 text-emerald-200'
+                    : 'border-emerald-700/70 bg-stone-900/92 text-emerald-300 hover:bg-stone-800'
+                }`}
+                title="خطوات التشغيل المكتوبة"
+                aria-label="خطوات التشغيل المكتوبة"
+              >
+                <BookOpen className="h-4 w-4 text-emerald-400" />
+                <span className="hidden md:inline">خطوات التشغيل</span>
+              </button>
+
               {/* Merged Search + Operational Problems & Solutions */}
               <SearchAndTroubleshootingBar
                 sim={simState}
@@ -1552,6 +1669,12 @@ export default function App() {
           {!showFaultPicker &&
             !showTroubleshooting &&
             !guidedCalibration &&
+            !showOperatingGuide &&
+            !showPlcModal &&
+            !showRuhrModal &&
+            !showElecControlWindow &&
+            tankPumpsWalkthroughStep === null &&
+            ruhrWalkthroughStep !== 4 &&
             (selectedPipe || selectedEquipmentId || showElecDialog || showInstDialog) && (
               <div
                 ref={mainOverlayRef}
@@ -1720,7 +1843,15 @@ export default function App() {
             )}
 
           {/* Small Floating Guided Calibration Step Overlay */}
-          {!showFaultPicker && !showTroubleshooting && guidedCalibration && (
+          {!showFaultPicker &&
+            !showTroubleshooting &&
+            !showOperatingGuide &&
+            !showPlcModal &&
+            !showRuhrModal &&
+            !showElecControlWindow &&
+            tankPumpsWalkthroughStep === null &&
+            ruhrWalkthroughStep === null &&
+            guidedCalibration && (
             <GuidedCalibrationOverlay
               overlayRef={calOverlayRef}
               session={guidedCalibration}
@@ -2053,11 +2184,8 @@ export default function App() {
           )
         }
         onStartPracticalWalkthrough={() => {
-          setShowRuhrModal(false);
-          setShowElecDialog(false);
-          setShowElecControlWindow(false);
-          setSelectedEquipmentId(null);
-          setSelectedPipe(null);
+          closeAllForWalkthrough();
+          setTankPumpsWalkthroughStep(null);
           setRuhrWalkthroughStep(0);
         }}
         onOpenControlWindow={() => setShowElecControlWindow(true)}
@@ -2088,6 +2216,8 @@ export default function App() {
         }}
         onStartWalkthrough={() => {
           setPlcActionWarning(null);
+          closeAllForWalkthrough();
+          setRuhrWalkthroughStep(null);
           setTankPumpsWalkthroughStep(0);
         }}
         onClose={() => {
@@ -2096,51 +2226,99 @@ export default function App() {
         }}
       />
 
-      {entered && tankPumpsWalkthroughStep !== null && (
-        <TankPumpsWalkthroughCard
-          step={tankPumpsWalkthroughStep}
+      {/* Permanent Written Operating Steps Guide Modal */}
+      {entered && showOperatingGuide && (
+        <OperatingStepsGuideModal
+          key={operatingGuideTab}
+          open={true}
+          initialTab={operatingGuideTab}
           sim={simState}
-          onExecuteStep={(idx) => {
-            const eng = engineRef.current;
-            if (!eng) return;
-            setPlcActionWarning(null);
-            if (idx === 0) {
-              if (!simState.powerStationBreakerClosed) eng.togglePowerStationBreaker();
-            } else if (idx === 1) {
-              eng.operatePlc({ type: 'set_mode', mode: 'manual' });
-            } else if (idx === 2) {
-              eng.operatePlc({ type: 'set_mov', id: 'mov_001', open: true });
-            } else if (idx === 3) {
-              eng.operatePlc({ type: 'set_mov', id: 'mov_002', open: true });
-            } else if (idx === 4) {
-              eng.operatePlc({ type: 'set_pump', id: 'p101a', run: true });
-            } else if (idx === 5) {
-              eng.operatePlc({ type: 'set_mov', id: 'mov_006', open: true });
-              eng.operatePlc({ type: 'set_mov', id: 'mov_007', open: true });
-              window.setTimeout(() => {
-                engineRef.current?.operatePlc({ type: 'set_pump', id: 'p102a', run: true });
-              }, 650);
-            }
-            if (idx < TANK_PUMPS_WALKTHROUGH_STEPS.length - 1) {
-              window.setTimeout(() => {
-                setTankPumpsWalkthroughStep((cur) => (cur === idx ? idx + 1 : cur));
-              }, 450);
-            }
+          onStartTankPumpsWalkthrough={() => {
+            closeAllForWalkthrough();
+            setRuhrWalkthroughStep(null);
+            setTankPumpsWalkthroughStep(0);
           }}
-          onPrev={() =>
-            setTankPumpsWalkthroughStep((s) => (s !== null && s > 0 ? s - 1 : s))
-          }
-          onNext={() =>
-            setTankPumpsWalkthroughStep((s) =>
-              s !== null && s < TANK_PUMPS_WALKTHROUGH_STEPS.length - 1 ? s + 1 : s,
-            )
-          }
-          onClose={() => setTankPumpsWalkthroughStep(null)}
+          onStartRuhrWalkthrough={() => {
+            closeAllForWalkthrough();
+            setTankPumpsWalkthroughStep(null);
+            setRuhrWalkthroughStep(0);
+          }}
+          onLocateEquipment={(eqId) => {
+            setShowOperatingGuide(false);
+            const wasIndoor = insideElecRoom || insidePlcRoom;
+            if (insideElecRoom) engineRef.current?.exitElectricalRoom();
+            if (insidePlcRoom) engineRef.current?.exitPlcRoom();
+            window.setTimeout(() => {
+              handleFocusAndInspect(eqId);
+            }, wasIndoor ? 280 : 30);
+          }}
+          onClose={() => setShowOperatingGuide(false)}
         />
       )}
 
+      {/* Floating Field-Tracked Tank Pumps 6-Step Walkthrough Card */}
+      {entered &&
+        tankPumpsWalkthroughStep !== null &&
+        ruhrWalkthroughStep === null &&
+        !showOperatingGuide && (
+          <div
+            ref={ruhrStepOverlayRef}
+            style={{ top: 0, left: 0 }}
+            className="pointer-events-none fixed z-[45]"
+          >
+            <TankPumpsWalkthroughCard
+              step={tankPumpsWalkthroughStep}
+              sim={simState}
+              onExecuteStep={(idx) => {
+                const eng = engineRef.current;
+                if (!eng) return;
+                setPlcActionWarning(null);
+                if (idx === 0) {
+                  if (!simState.powerStationBreakerClosed) eng.togglePowerStationBreaker();
+                } else if (idx === 1) {
+                  eng.operatePlc({ type: 'set_mode', mode: 'manual' });
+                } else if (idx === 2) {
+                  eng.operatePlc({ type: 'set_mov', id: 'mov_001', open: true });
+                } else if (idx === 3) {
+                  eng.operatePlc({ type: 'set_mov', id: 'mov_002', open: true });
+                } else if (idx === 4) {
+                  eng.operatePlc({ type: 'set_pump', id: 'p101a', run: true });
+                } else if (idx === 5) {
+                  eng.operatePlc({ type: 'set_mov', id: 'mov_006', open: true });
+                  eng.operatePlc({ type: 'set_mov', id: 'mov_007', open: true });
+                  window.setTimeout(() => {
+                    engineRef.current?.operatePlc({ type: 'set_pump', id: 'p102a', run: true });
+                  }, 650);
+                }
+                if (idx < TANK_PUMPS_WALKTHROUGH_STEPS.length - 1) {
+                  window.setTimeout(() => {
+                    setTankPumpsWalkthroughStep((cur) => (cur === idx ? idx + 1 : cur));
+                  }, 450);
+                }
+              }}
+              onPrev={() =>
+                setTankPumpsWalkthroughStep((s) => (s !== null && s > 0 ? s - 1 : s))
+              }
+              onNext={() =>
+                setTankPumpsWalkthroughStep((s) =>
+                  s !== null && s < TANK_PUMPS_WALKTHROUGH_STEPS.length - 1 ? s + 1 : s,
+                )
+              }
+              onOpenGuide={() => {
+                setOperatingGuideTab('tank_pumps');
+                setShowOperatingGuide(true);
+              }}
+              onClose={() => {
+                setTankPumpsWalkthroughStep(null);
+                engineRef.current?.setRuhrStepAnchor(null);
+                engineRef.current?.highlightEquipment(null);
+              }}
+            />
+          </div>
+        )}
+
       {/* Cross-Boundary Small Floating Ruhr 6-Step Guided Walkthrough Box Beside Target Element */}
-      {entered && ruhrWalkthroughStep !== null && (() => {
+      {entered && ruhrWalkthroughStep !== null && !showOperatingGuide && (() => {
         const titles = [
           '1 · تجهيز البنل (ON بالروهر)',
           '2 · السلكتر الأخضر (24VDC)',
@@ -2176,18 +2354,32 @@ export default function App() {
                   <Play className="h-3.5 w-3.5 fill-current shrink-0" />
                   <span>خطوة {ruhrWalkthroughStep + 1} / 6</span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRuhrWalkthroughStep(null);
-                    engineRef.current?.setHighlightedSgControl(null);
-                    engineRef.current?.setRuhrStepAnchor(null);
-                  }}
-                  className="rounded-lg p-1 text-stone-400 hover:bg-stone-800 hover:text-white cursor-pointer"
-                  aria-label="إنهاء التشغيل العملي"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOperatingGuideTab('ruhr');
+                      setShowOperatingGuide(true);
+                    }}
+                    className="flex h-6 items-center gap-1 rounded-md border border-stone-700 bg-stone-800 px-1.5 text-[10px] font-bold text-stone-200 hover:bg-stone-700 cursor-pointer"
+                    title="عرض خطوات تشغيل الروهر مكتوبة"
+                  >
+                    <BookOpen className="h-3 w-3 text-cyan-300" />
+                    <span>الخطوات</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRuhrWalkthroughStep(null);
+                      engineRef.current?.setHighlightedSgControl(null);
+                      engineRef.current?.setRuhrStepAnchor(null);
+                    }}
+                    className="rounded-lg p-1 text-stone-400 hover:bg-stone-800 hover:text-white cursor-pointer"
+                    aria-label="إنهاء التشغيل العملي"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
 
               <div className="text-xs font-extrabold text-stone-50 leading-snug">

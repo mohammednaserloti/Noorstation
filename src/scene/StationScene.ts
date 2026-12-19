@@ -1719,7 +1719,7 @@ export class StationSceneEngine {
       if (picked.equipmentId === 'elec_building') {
         this.audio.playClickSound('elec_building');
         this.highlightEquipment(null);
-        this.selectedAnchorWorld = this.computeEquipmentAnchorWorld('elec_building', picked.hit?.point);
+        this.selectedAnchorWorld = this.computeEquipmentAnchorWorld('elec_building');
         this.callbacks.onSelectPipe?.(null);
         this.callbacks.onSelectEquipment?.(null);
         this.updateFloatingOverlays();
@@ -1729,7 +1729,7 @@ export class StationSceneEngine {
       if (picked.equipmentId === 'inst_building') {
         this.audio.playClickSound('inst_building');
         this.highlightEquipment(null);
-        this.selectedAnchorWorld = this.computeEquipmentAnchorWorld('inst_building', picked.hit?.point);
+        this.selectedAnchorWorld = this.computeEquipmentAnchorWorld('inst_building');
         this.callbacks.onSelectPipe?.(null);
         this.callbacks.onSelectEquipment?.(null);
         this.updateFloatingOverlays();
@@ -1971,10 +1971,10 @@ export class StationSceneEngine {
   public setRuhrStepAnchor(targetId: string | null): void {
     if (!targetId) {
       this.ruhrStepAnchorWorld = null;
-    } else if (targetId === 'ruhr_gas_air_valve') {
-      this.ruhrStepAnchorWorld = this.computeEquipmentAnchorWorld('ruhr_gas_air_valve');
-    } else {
+    } else if (this.insideElecBuilding) {
       this.ruhrStepAnchorWorld = this.elecRoom?.getControlWorldPosition(targetId) ?? null;
+    } else {
+      this.ruhrStepAnchorWorld = this.computeEquipmentAnchorWorld(targetId);
     }
     this.updateFloatingOverlays();
   }
