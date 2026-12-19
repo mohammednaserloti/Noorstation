@@ -50,6 +50,8 @@ import {
   UPDATE_NOTICE_STORAGE_KEY,
 } from './data/updateNotes';
 import { UpdateNoticeModal } from './components/UpdateNoticeModal';
+import { TankPumpsWalkthroughCard } from './components/TankPumpsWalkthroughCard';
+import { TANK_PUMPS_WALKTHROUGH_STEPS } from './data/tankPumpsWalkthroughSteps';
 const APP_ICON_URL = './assets/aistudio/icon_05b049dc.jpg';
 const INTRO_VIDEO_URL = './assets/aistudio/video__17__d5d7d8fc.mp4';
 const CALIBRATION_PAUSE_STORAGE_KEY = 'noor_simu_paused_calibration_v1';
@@ -164,6 +166,7 @@ export default function App() {
   const [showRuhrModal, setShowRuhrModal] = useState(false);
   const [ruhrModalTab, setRuhrModalTab] = useState<RuhrModalTab>('info');
   const [ruhrWalkthroughStep, setRuhrWalkthroughStep] = useState<number | null>(null);
+  const [tankPumpsWalkthroughStep, setTankPumpsWalkthroughStep] = useState<number | null>(null);
   const liveBaseAtmosphereRef = useRef<LiveAtmosphereState>(buildClockFallbackAtmosphere());
   const [atmoPreset, setAtmoPreset] = useState<AtmospherePresetId>('auto');
   const [atmosphere, setAtmosphere] = useState<LiveAtmosphereState>(() =>
@@ -329,6 +332,18 @@ export default function App() {
           setShowFaultPicker(false);
           setShowTroubleshooting(false);
         }
+      },
+      onEmptyClick: () => {
+        setSelectedEquipmentId(null);
+        setSelectedPipe(null);
+        setShowElecDialog(false);
+        setShowInstDialog(false);
+        setShowFaultPicker(false);
+        setShowTroubleshooting(false);
+        setShowResetConfirm(false);
+        setWeatherMenuOpen(false);
+        setInspectedSgItem(null);
+        engineRef.current?.clearMainAnchor();
       },
       onSimulationTick: (sim) => setSimState(sim),
       onContextLost: (lost) => setContextLost(lost),
@@ -865,14 +880,19 @@ export default function App() {
     simState.pumpsTrippedByLowLevel;
 
   const bindHoldButton = (action: CameraButtonAction) => ({
-    onPointerDown: (e: React.PointerEvent) => {
+    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
       e.preventDefault();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore capture failures on synthetic pointers
+      }
       engineRef.current?.setButtonAction(action);
     },
     onPointerUp: () => engineRef.current?.setButtonAction(null),
     onPointerLeave: () => engineRef.current?.setButtonAction(null),
     onPointerCancel: () => engineRef.current?.setButtonAction(null),
-    onClick: () => engineRef.current?.stepButtonAction(action, 0.08),
+    onClick: () => engineRef.current?.stepButtonAction(action, 0.14),
   });
 
   return (
@@ -1801,7 +1821,7 @@ export default function App() {
 
           {/* On-Screen Directional 360 Camera Buttons Pad */}
           {cameraMode === 'buttons' && (
-            <div className="pointer-events-auto absolute left-3 bottom-36 sm:bottom-32 z-20 rounded-2xl border border-stone-700/90 bg-stone-900/92 p-3 shadow-xl">
+            <div className="pointer-events-auto select-none touch-none absolute left-3 bottom-36 sm:bottom-32 z-20 rounded-2xl border border-stone-700/90 bg-stone-900/92 p-3 shadow-xl">
               <div className="text-[11px] font-medium text-stone-400 mb-2 text-center">
                 توجيه الكاميرا 360°
               </div>
@@ -2066,11 +2086,58 @@ export default function App() {
             handleFocusAndInspect(eqId);
           }, insidePlcRoom || insideElecRoom ? 280 : 30);
         }}
+        onStartWalkthrough={() => {
+          setPlcActionWarning(null);
+          setTankPumpsWalkthroughStep(0);
+        }}
         onClose={() => {
           setPlcActionWarning(null);
           setShowPlcModal(false);
         }}
       />
+
+      {entered && tankPumpsWalkthroughStep !== null && (
+        <TankPumpsWalkthroughCard
+          step={tankPumpsWalkthroughStep}
+          sim={simState}
+          onExecuteStep={(idx) => {
+            const eng = engineRef.current;
+            if (!eng) return;
+            setPlcActionWarning(null);
+            if (idx === 0) {
+              if (!simState.powerStationBreakerClosed) eng.togglePowerStationBreaker();
+            } else if (idx === 1) {
+              eng.operatePlc({ type: 'set_mode', mode: 'manual' });
+            } else if (idx === 2) {
+              eng.operatePlc({ type: 'set_mov', id: 'mov_001', open: true });
+            } else if (idx === 3) {
+              eng.operatePlc({ type: 'set_mov', id: 'mov_002', open: true });
+            } else if (idx === 4) {
+              eng.operatePlc({ type: 'set_pump', id: 'p101a', run: true });
+            } else if (idx === 5) {
+              eng.operatePlc({ type: 'set_mov', id: 'mov_006', open: true });
+              eng.operatePlc({ type: 'set_mov', id: 'mov_007', open: true });
+              window.setTimeout(() => {
+                engineRef.current?.operatePlc({ type: 'set_pump', id: 'p102a', run: true });
+              }, 650);
+            }
+            if (idx < TANK_PUMPS_WALKTHROUGH_STEPS.length - 1) {
+              window.setTimeout(() => {
+                setTankPumpsWalkthroughStep((cur) => (cur === idx ? idx + 1 : cur));
+              }, 450);
+            }
+          }}
+          onPrev={() =>
+            setTankPumpsWalkthroughStep((s) => (s !== null && s > 0 ? s - 1 : s))
+          }
+          onNext={() =>
+            setTankPumpsWalkthroughStep((s) =>
+              s !== null && s < TANK_PUMPS_WALKTHROUGH_STEPS.length - 1 ? s + 1 : s,
+            )
+          }
+          onClose={() => setTankPumpsWalkthroughStep(null)}
+        />
+      )}
 
       {/* Cross-Boundary Small Floating Ruhr 6-Step Guided Walkthrough Box Beside Target Element */}
       {entered && ruhrWalkthroughStep !== null && (() => {

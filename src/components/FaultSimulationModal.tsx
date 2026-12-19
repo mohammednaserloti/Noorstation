@@ -128,8 +128,14 @@ export const FaultSimulationModal: React.FC<FaultSimulationModalProps> = ({
   if (sim.faultResolvedReport) {
     const rep = sim.faultResolvedReport;
     return (
-      <div className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-stone-950/75 p-4">
-        <div className="w-full max-w-md rounded-2xl border border-emerald-600/80 bg-stone-900 p-5 shadow-2xl space-y-3.5">
+      <div
+        className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-stone-950/75 p-4"
+        onClick={onStopSimulation}
+      >
+        <div
+          className="w-full max-w-md rounded-2xl border border-emerald-600/80 bg-stone-900 p-5 shadow-2xl space-y-3.5"
+          onClick={(e) => e.stopPropagation()}
+        >
           <div className="flex items-center gap-2.5 text-emerald-400">
             <CheckCircle2 className="h-6 w-6 shrink-0" />
             <h2 className="text-base sm:text-lg font-bold text-stone-50">
@@ -250,6 +256,9 @@ export const FaultSimulationModal: React.FC<FaultSimulationModalProps> = ({
       const pumpGasBlocked = (!pgTrain.upBlockOpen || !pgTrain.downBlockOpen) && !pgTrain.bypassOpen;
       if (pumpGasBlocked) {
         return 'صمام خط غاز تشغيل المضخات مغلق؛ أعد فتحه لكي تضخ المضخات وتخفض مستوى S3.';
+      }
+      if ((sim.manualValves.ruhr_gas_air_valve ?? 0) >= 0.5) {
+        return 'صمام تحويل الهواء محوّل إلى الروهر مما قطع هواء صمام غاز المضخات الترددية وأغلقه؛ أرجعه إلى «مسار الغازيات» أو شغّل مضخة الروهر الكهربائية.';
       }
       if (airLost) {
         return 'فُقد هواء السيطرة مما أغلق صمام غاز المضخات (ATO) تلقائياً؛ استعد هواء السيطرة أو افتح الباي باص.';
@@ -447,8 +456,14 @@ export const FaultSimulationModal: React.FC<FaultSimulationModalProps> = ({
 
   // 3. Fault Scenario Picker Modal
   return (
-    <div className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-stone-950/75 p-3 sm:p-4">
-      <div className="w-full max-w-xl rounded-2xl border border-stone-700 bg-stone-900 shadow-2xl overflow-hidden flex flex-col max-h-[88vh]">
+    <div
+      className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-stone-950/75 p-3 sm:p-4"
+      onClick={onClosePicker}
+    >
+      <div
+        className="w-full max-w-xl rounded-2xl border border-stone-700 bg-stone-900 shadow-2xl overflow-hidden flex flex-col max-h-[88vh]"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-center justify-between border-b border-stone-800 px-4 py-3">
           <div className="flex items-center gap-2">
             <AlertTriangle className="h-5 w-5 text-amber-400" />

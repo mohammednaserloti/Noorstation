@@ -17,6 +17,8 @@ import {
   RUHR_LEFT_DOOR_LAMPS,
 } from '../data/ruhrPanelModel';
 import { RuhrPanelFaults, SimulationState } from '../scene/types';
+import { getRuhrEmkoInfo, getRuhrLampInfo } from '../data/panelElementInfo';
+import { PanelElementInfo, PanelElementInfoCard } from './PanelElementInfoCard';
 import { RuhrCircuitSimulator } from './RuhrCircuitSimulator';
 
 export type RuhrModalTab = 'info' | 'steps' | 'circuit';
@@ -49,10 +51,12 @@ export const RuhrPanelModal: React.FC<RuhrPanelModalProps> = ({
   onClose,
 }) => {
   const [tab, setTab] = useState<RuhrModalTab>(initialTab);
+  const [selectedInfo, setSelectedInfo] = useState<PanelElementInfo | null>(null);
 
   useEffect(() => {
     if (open) {
       setTab(initialTab);
+      setSelectedInfo(null);
     }
   }, [open, initialTab]);
 
@@ -181,7 +185,15 @@ export const RuhrPanelModal: React.FC<RuhrPanelModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-4">
+        <div
+          className="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-4"
+          onClick={() => setSelectedInfo(null)}
+        >
+          {selectedInfo && tab === 'info' && (
+            <div className="sticky top-0 z-10">
+              <PanelElementInfoCard info={selectedInfo} onClose={() => setSelectedInfo(null)} />
+            </div>
+          )}
           {tab === 'info' && (
             <div className="space-y-4 text-xs sm:text-sm">
               <div className="rounded-xl border border-stone-700 bg-stone-900/85 p-3.5 space-y-2">
@@ -217,9 +229,18 @@ export const RuhrPanelModal: React.FC<RuhrPanelModalProps> = ({
                             ? 'bg-red-500'
                             : 'bg-amber-400';
                     return (
-                      <div
+                      <button
+                        type="button"
                         key={l.id}
-                        className="flex items-center justify-between gap-2 rounded-lg border border-stone-800 bg-stone-950/75 px-2.5 py-2"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedInfo(getRuhrLampInfo(l, lit));
+                        }}
+                        className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-right cursor-pointer transition-colors ${
+                          selectedInfo?.id === l.id
+                            ? 'border-cyan-400 bg-cyan-950/60'
+                            : 'border-stone-800 bg-stone-950/75 hover:border-cyan-600/70'
+                        }`}
                       >
                         <div className="flex items-center gap-2 min-w-0">
                           <span
@@ -232,7 +253,7 @@ export const RuhrPanelModal: React.FC<RuhrPanelModalProps> = ({
                         <span dir="ltr" className="font-mono text-[10px] text-stone-400 shrink-0">
                           {l.label} {l.schematicRef ? `(${l.schematicRef})` : ''}
                         </span>
-                      </div>
+                      </button>
                     );
                   })}
                 </div>
@@ -256,7 +277,16 @@ export const RuhrPanelModal: React.FC<RuhrPanelModalProps> = ({
                       {RUHR_EMKO_CHANNELS.map((ch) => {
                         const val = ruhr.emkoTempOverrides[ch.index] ?? ruhr.emkoTemps[ch.index] ?? ch.ambientC;
                         return (
-                          <tr key={ch.tag} className="border-b border-stone-800/70">
+                          <tr
+                            key={ch.tag}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedInfo(getRuhrEmkoInfo(ch.index, val, ev.power24V));
+                            }}
+                            className={`border-b border-stone-800/70 cursor-pointer transition-colors ${
+                              selectedInfo?.id === `emko_${ch.tag}` ? 'bg-cyan-950/50' : 'hover:bg-stone-800/60'
+                            }`}
+                          >
                             <td dir="ltr" className="py-1.5 px-2 font-mono font-bold text-sky-300">{ch.tag}</td>
                             <td className="py-1.5 px-2 text-stone-200">{ch.titleAr}</td>
                             <td dir="ltr" className="py-1.5 px-2 font-mono font-bold text-stone-100">

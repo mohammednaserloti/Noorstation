@@ -30,8 +30,14 @@ export const TroubleshootingModal: React.FC<TroubleshootingModalProps> = ({
   };
 
   return (
-    <div className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-stone-950/80 p-2.5 sm:p-4">
-      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-stone-700 bg-stone-900 shadow-2xl">
+    <div
+      className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-stone-950/80 p-2.5 sm:p-4"
+      onClick={onClose}
+    >
+      <div
+        className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-stone-700 bg-stone-900 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-stone-800 px-4 py-3">
           <div className="flex items-center gap-2">

@@ -295,6 +295,11 @@ export const ManualValvePopup: React.FC<ManualValvePopupProps> = ({
               تحويل ع الروهر
             </button>
           </div>
+          {meta.openingPct >= 50 && (
+            <div className="rounded-lg border border-amber-500/70 bg-amber-950/70 px-2 py-1 text-[10px] font-bold text-amber-200 leading-snug">
+              تنبيه خلل: تم قطع هواء صمام غاز المضخات الترددية (ATO) وإغلاقه لصالح صمام الروهر الهوائي.
+            </div>
+          )}
         </div>
       ) : (
         <div className="mt-2 space-y-1.5 rounded-xl border border-stone-800 bg-stone-950/80 p-2">

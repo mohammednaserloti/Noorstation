@@ -146,6 +146,44 @@ const STATIC_CATALOG: Record<string, EquipmentInfo> = {
       { label: 'وحدة القياس', value: 'متر مكعب (m³)' },
     ],
   },
+  export_metering_merge_tee: {
+    id: 'export_metering_merge_tee',
+    nameAr: 'نقطة دمج خطوط التصدير (مشترك)',
+    nameEn: 'Shared Export Merge Tee',
+    tagCode: 'TEE-EXP-SHRD',
+    category: 'manifold',
+    cutawayType: 'gate_valve',
+    statusLabel: 'تجمع تصدير المضخات الترددية والخزانات',
+    statusTone: 'active',
+    functionAr:
+      'نقطة التقاء (Tee) تجمع مسار التصدير المباشر القادم من المضخات الترددية مع خط الإنتاج العائد من مضخات الخزانات قبل دخولهما منظومة العدادات.',
+    howItWorksAr:
+      'يدخل كلا الخطين إلى هذه الوصلة الملحومة ثم يخرجان في خط تصدير واحد مشترك يمر عبر عداد التصدير (Metering System) لضمان احتساب الإنتاج الكلي للمحطة.',
+    specs: [
+      { label: 'المدخل 1', value: 'المضخات الترددية (Path 1)' },
+      { label: 'المدخل 2', value: 'خط عودة مضخات الخزانات' },
+      { label: 'المخرج', value: 'منظومة العدادات المشتركة (PMS-EXP)' },
+    ],
+  },
+  roher_pneumatic_valve: {
+    id: 'roher_pneumatic_valve',
+    nameAr: 'صمام الروهر الهوائي',
+    nameEn: 'Roher Pneumatic Actuator Valve',
+    tagCode: 'PCV-ROHER-AIR',
+    category: 'control_valve',
+    cutawayType: 'control_valve',
+    statusLabel: 'يتلقى هواء السيطرة من صمام التحويل',
+    statusTone: 'standby',
+    functionAr:
+      'صمام هوائي مخصص لخط مضخة الروهر، يستلم تغذية هواء السيطرة عند تحويل صمام الهواء الأصفر المزدوج باتجاه الروهر.',
+    howItWorksAr:
+      'يمتد خط الهواء الأزرق مباشرةً من T-junction بعد صمام التحويل إلى مشغّل الصمام الهوائي فوق منصة مضخة الروهر. تحويل الهواء إليه يقطع الهواء عن صمام غاز المضخات الترددية.',
+    specs: [
+      { label: 'المشغل', value: 'Diaphragm Pneumatic Actuator' },
+      { label: 'المصدر', value: 'صمام تحويل الهواء (HV-AIR-RUHR)' },
+      { label: 'التأثير المتبادل', value: 'قطع هواء صمام غاز المضخات عند التحويل' },
+    ],
+  },
   export_metering_pd: {
     id: 'export_metering_pd',
     nameAr: 'منظومة قياس التصدير (Metering System)',
@@ -153,10 +191,10 @@ const STATIC_CATALOG: Record<string, EquipmentInfo> = {
     tagCode: 'PMS-EXP · m³',
     category: 'meter',
     cutawayType: 'pd_meter',
-    statusLabel: 'في الخدمة · قياس النفط المصدّر',
+    statusLabel: 'في الخدمة · قياس التصدير الكلي المشترك',
     statusTone: 'active',
     functionAr:
-      'حساب الكميات النهائية للنفط المعزول والمدفوع من المضخات الترددية نحو خط التصدير الرئيسي.',
+      'حساب الكميات النهائية للنفط المصدّر من كلا المسارين: المضخات الترددية وخط عودة الخزانات (تصدير مشترك في خط واحد).',
     howItWorksAr:
       'يدخل النفط من مجمع دفع المضخات عبر العداد ليُحسب الحجم الكلي بوحدة m³ قبل خروجه عبر صمام التصدير الرئيسي إلى الأنبوب الناقل.',
     specs: [
@@ -1410,7 +1448,7 @@ export function getManualValveMeta(
     ruhr_gas_air_valve: {
       titleAr: 'صمام تحويل هواء الغازيات ع الروهر',
       tagCode: 'HV-AIR-RUHR',
-      whatItDoesAr: 'صمام يدوي على خط إشارة الهواء لصمام سيطرة غاز المضخات (من S3 12813)؛ الوضع الافتراضي (0%) لتشغيل الغازيات، وتحويله (100%) يوجّه المسار نحو تشغيل مضخة الروهر.',
+      whatItDoesAr: 'صمام يدوي على خط هواء السيطرة القادم من S3 12813؛ عند تحويله نحو الروهر (100%) يوجّه الهواء إلى صمام الروهر الهوائي ويقطع هواء صمام غاز المضخات الترددية فيُغلق تلقائياً (Fail-Closed ATO) ويُظهر تنبيه خلل.',
       locationAr: 'بجوار صمام سيطرة غاز المضخات الترددية (ATO) في مدخل سقيفة المضخات',
     },
     export_line_valve: {

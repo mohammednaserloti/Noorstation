@@ -126,8 +126,8 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'electrical_air',
     labelAr: 'الكهرباء والهواء',
-    position: [-36, 15, 10],
-    target: [-52, 1.6, -8],
+    position: [-36, 15, 60],
+    target: [-52, 1.6, 42],
   },
   {
     id: 'flare',
@@ -165,6 +165,7 @@ export interface StationEngineCallbacks {
   onFocusTag?: (tag: EquipmentTag | null) => void;
   onSelectEquipment?: (equipmentId: string | null) => void;
   onSelectPipe?: (pipe: PipeSelectionInfo | null) => void;
+  onEmptyClick?: () => void;
   onSimulationTick?: (sim: SimulationState) => void;
   onContextLost?: (lost: boolean) => void;
   onInsideElecChange?: (inside: boolean, bayId: SwitchgearBayId) => void;
@@ -224,6 +225,8 @@ export class StationSceneEngine {
   private pointerDownInfo: { x: number; y: number; time: number } | null = null;
   private isControlsDragging = false;
   private touchDragActive = false;
+  private activeTouchIds = new Set<number>();
+  private multiTouchGesture = false;
   private lastTapTime = 0;
   private lastTapPos = { x: 0, y: 0 };
   private lastHoverCheck = 0;
@@ -348,19 +351,9 @@ export class StationSceneEngine {
     this.controls.target.set(...initial.target);
     this.controls.enabled = false;
     this.controls.enableDamping = !this.isSoftwareGl;
-    this.controls.dampingFactor = 0.18;
-    this.controls.rotateSpeed = 1.25;
-    this.controls.panSpeed = 1.3;
-    this.controls.zoomSpeed = 1.3;
-    this.controls.maxPolarAngle = Math.PI / 2 - 0.025;
-    this.controls.minPolarAngle = 0.08;
-    this.controls.minDistance = 3.2;
-    this.controls.maxDistance = 640;
-    this.controls.screenSpacePanning = false;
-    this.controls.touches = {
-      ONE: THREE.TOUCH.ROTATE,
-      TWO: THREE.TOUCH.DOLLY_PAN,
-    };
+    this.controls.zoomToCursor = true;
+    this.controls.keyPanSpeed = 18;
+    this.applyOutdoorControlTuning();
 
     this.controls.addEventListener('start', () => {
       this.isControlsDragging = true;
@@ -532,18 +525,7 @@ export class StationSceneEngine {
         if (this.elecExteriorShell) this.elecExteriorShell.visible = true;
         this.camera.fov = 48;
         this.camera.updateProjectionMatrix();
-        this.controls.dampingFactor = 0.18;
-        this.controls.panSpeed = 1.3;
-        this.controls.zoomSpeed = 1.3;
-        this.controls.minDistance = 3.2;
-        this.controls.maxDistance = 640;
-        this.controls.minPolarAngle = 0.08;
-        this.controls.maxPolarAngle = Math.PI / 2 - 0.025;
-        this.controls.screenSpacePanning = false;
-        this.controls.touches = {
-          ONE: THREE.TOUCH.ROTATE,
-          TWO: THREE.TOUCH.DOLLY_PAN,
-        };
+        this.applyOutdoorControlTuning();
         this.scene.environmentIntensity = this.exteriorEnvIntensity;
         this.clearLongPress();
         this.callbacks.onInspectSwitchgearItem?.(null, null);
@@ -557,16 +539,8 @@ export class StationSceneEngine {
         if (this.instExteriorShell) this.instExteriorShell.visible = true;
         this.camera.fov = 48;
         this.camera.updateProjectionMatrix();
-        this.controls.minDistance = 3.2;
-        this.controls.maxDistance = 640;
+        this.applyOutdoorControlTuning();
         this.scene.environmentIntensity = this.exteriorEnvIntensity;
-        this.controls.minPolarAngle = 0.08;
-        this.controls.maxPolarAngle = Math.PI / 2 - 0.025;
-        this.controls.screenSpacePanning = false;
-        this.controls.touches = {
-          ONE: THREE.TOUCH.ROTATE,
-          TWO: THREE.TOUCH.DOLLY_PAN,
-        };
         this.callbacks.onInsidePlcChange?.(false);
       }
       this.transitionPos = null;
@@ -615,9 +589,10 @@ export class StationSceneEngine {
     this.camera.updateProjectionMatrix();
 
     this.controls.enableDamping = !this.isSoftwareGl;
-    this.controls.dampingFactor = 0.14;
-    this.controls.panSpeed = 0.6;
-    this.controls.zoomSpeed = 0.78;
+    this.controls.dampingFactor = 0.095;
+    this.controls.rotateSpeed = 0.75;
+    this.controls.panSpeed = 1.05;
+    this.controls.zoomSpeed = 1.15;
     this.controls.minDistance = 0.65;
     this.controls.maxDistance = 13.8;
     this.controls.minPolarAngle = 0.55;
@@ -648,19 +623,8 @@ export class StationSceneEngine {
     this.camera.fov = 48;
     this.camera.updateProjectionMatrix();
 
-    this.controls.dampingFactor = 0.18;
-    this.controls.panSpeed = 1.3;
-    this.controls.zoomSpeed = 1.3;
-    this.controls.minDistance = 3.2;
-    this.controls.maxDistance = 640;
+    this.applyOutdoorControlTuning();
     this.scene.environmentIntensity = this.exteriorEnvIntensity;
-    this.controls.minPolarAngle = 0.08;
-    this.controls.maxPolarAngle = Math.PI / 2 - 0.025;
-    this.controls.screenSpacePanning = false;
-    this.controls.touches = {
-      ONE: THREE.TOUCH.ROTATE,
-      TWO: THREE.TOUCH.DOLLY_PAN,
-    };
 
     this.callbacks.onInspectSwitchgearItem?.(null, null);
     this.transitionPos = this.outdoorSavedPos.clone();
@@ -744,7 +708,10 @@ export class StationSceneEngine {
     this.camera.fov = 56;
     this.camera.updateProjectionMatrix();
     this.controls.enableDamping = !this.isSoftwareGl;
-    this.controls.dampingFactor = 0.16;
+    this.controls.dampingFactor = 0.095;
+    this.controls.rotateSpeed = 0.8;
+    this.controls.panSpeed = 1.15;
+    this.controls.zoomSpeed = 1.2;
     this.controls.minDistance = 0.9;
     this.controls.maxDistance = 5.0;
     this.controls.minPolarAngle = 0.65;
@@ -772,17 +739,8 @@ export class StationSceneEngine {
 
     this.camera.fov = 48;
     this.camera.updateProjectionMatrix();
-    this.controls.dampingFactor = 0.18;
-    this.controls.minDistance = 3.2;
-    this.controls.maxDistance = 640;
+    this.applyOutdoorControlTuning();
     this.scene.environmentIntensity = this.exteriorEnvIntensity;
-    this.controls.minPolarAngle = 0.08;
-    this.controls.maxPolarAngle = Math.PI / 2 - 0.025;
-    this.controls.screenSpacePanning = false;
-    this.controls.touches = {
-      ONE: THREE.TOUCH.ROTATE,
-      TWO: THREE.TOUCH.DOLLY_PAN,
-    };
 
     this.transitionPos = this.outdoorSavedPos.clone();
     this.transitionTarget = this.outdoorSavedTarget.clone();
@@ -1042,7 +1000,9 @@ export class StationSceneEngine {
     } else if (alertKey === 'overpressure_psv') {
       this.faultBeaconGroup.position.set(-12, 4.6 + bob, -3.5);
     } else if (alertKey === 'power_blackout') {
-      this.faultBeaconGroup.position.set(-48.5, 5.2 + bob, -20.5);
+      this.faultBeaconGroup.position.set(-48.5, 5.2 + bob, 29.5);
+    } else if (alertKey === 'air_loss') {
+      this.faultBeaconGroup.position.set(-56.5, 4.6 + bob, 29.5);
     } else if (alertKey === 'h2s_pump_leak') {
       this.faultBeaconGroup.position.set(31.2, 3.2 + bob, 2.6);
     } else {
@@ -1506,13 +1466,26 @@ export class StationSceneEngine {
       Boolean(center.pipeInfo);
     if (centerIsSpecificPart) return center;
 
-    // Probe a tight cross-halo so narrow valves/gauges/pipes don't fail by a few pixels on touch
-    const offsets: [number, number][] = [
-      [haloPx, 0],
-      [-haloPx, 0],
-      [0, haloPx],
-      [0, -haloPx],
-    ];
+    // Probe a cross/diagonal halo so narrow valves/gauges/pipes are effortless to tap on touch
+    const diag = haloPx * 0.72;
+    const offsets: [number, number][] =
+      haloPx >= 14
+        ? [
+            [haloPx, 0],
+            [-haloPx, 0],
+            [0, haloPx],
+            [0, -haloPx],
+            [diag, diag],
+            [-diag, diag],
+            [diag, -diag],
+            [-diag, -diag],
+          ]
+        : [
+            [haloPx, 0],
+            [-haloPx, 0],
+            [0, haloPx],
+            [0, -haloPx],
+          ];
     for (const [dx, dy] of offsets) {
       const probe = this.castAtScreenPoint(clientX + dx, clientY + dy);
       if (probe.equipmentId && !this.isBackgroundVesselOrPad(probe.equipmentId)) {
@@ -1570,6 +1543,16 @@ export class StationSceneEngine {
 
   private onPointerDown = (e: PointerEvent): void => {
     this.audio.unlock();
+    if (e.pointerType === 'touch' || e.pointerType === 'pen') {
+      this.activeTouchIds.add(e.pointerId);
+      if (this.activeTouchIds.size >= 2) {
+        this.multiTouchGesture = true;
+        this.touchDragActive = true;
+        this.pointerDownInfo = null;
+        this.clearLongPress();
+        return;
+      }
+    }
     if (!e.isPrimary) return;
     this.touchDragActive = false;
     this.pointerDownInfo = { x: e.clientX, y: e.clientY, time: performance.now() };
@@ -1584,7 +1567,7 @@ export class StationSceneEngine {
         if (controlId) {
           this.longPressTimer = window.setTimeout(() => {
             this.longPressTimer = null;
-            if (this.disposed || !this.insideElecBuilding || !this.pointerDownInfo) return;
+            if (this.disposed || !this.insideElecBuilding || !this.pointerDownInfo || this.multiTouchGesture) return;
             this.longPressFired = true;
             this.audio.playUiClickSound();
             const itemInfo =
@@ -1600,9 +1583,34 @@ export class StationSceneEngine {
     }
   };
 
+  private onPointerCancel = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch' || e.pointerType === 'pen') {
+      this.activeTouchIds.delete(e.pointerId);
+      if (this.activeTouchIds.size === 0) {
+        this.multiTouchGesture = false;
+      }
+    }
+    this.clearLongPress();
+    this.pointerDownInfo = null;
+    this.touchDragActive = true;
+  };
+
   private onPointerUp = (e: PointerEvent): void => {
     this.audio.unlock();
     this.clearLongPress();
+    const isTouch = e.pointerType === 'touch' || e.pointerType === 'pen';
+    if (isTouch) {
+      this.activeTouchIds.delete(e.pointerId);
+      const wasMulti = this.multiTouchGesture || this.activeTouchIds.size > 0;
+      if (this.activeTouchIds.size === 0) {
+        this.multiTouchGesture = false;
+      }
+      if (wasMulti) {
+        this.pointerDownInfo = null;
+        this.touchDragActive = true;
+        return;
+      }
+    }
     if (!e.isPrimary || !this.pointerDownInfo) return;
     const dist = Math.hypot(
       e.clientX - this.pointerDownInfo.x,
@@ -1617,8 +1625,7 @@ export class StationSceneEngine {
         this.touchDragActive = true;
         return;
       }
-      const isTouch = e.pointerType === 'touch' || e.pointerType === 'pen';
-      if (dist > (isTouch ? 24 : 12) || dt > 420) {
+      if (dist > (isTouch ? 28 : 12) || dt > (isTouch ? 550 : 420)) {
         this.touchDragActive = true;
         return;
       }
@@ -1684,8 +1691,7 @@ export class StationSceneEngine {
     }
 
     if (this.insidePlcBuilding) {
-      const isTouch = e.pointerType === 'touch' || e.pointerType === 'pen';
-      if (dist > (isTouch ? 24 : 12) || dt > (isTouch ? 650 : 450)) {
+      if (dist > (isTouch ? 28 : 12) || dt > (isTouch ? 680 : 450)) {
         this.touchDragActive = true;
         return;
       }
@@ -1702,14 +1708,13 @@ export class StationSceneEngine {
       return;
     }
 
-    const isTouch = e.pointerType === 'touch' || e.pointerType === 'pen';
-    if (dist > (isTouch ? 24 : 12) || dt > (isTouch ? 700 : 480)) {
+    if (dist > (isTouch ? 28 : 12) || dt > (isTouch ? 720 : 480)) {
       this.touchDragActive = true;
       return;
     }
     if (!this.selectionEnabled) return;
 
-    const picked = this.raycastAtClientPoint(e.clientX, e.clientY, isTouch ? 10 : 5);
+    const picked = this.raycastAtClientPoint(e.clientX, e.clientY, isTouch ? 18 : 6);
     if (picked.equipmentId) {
       if (picked.equipmentId === 'elec_building') {
         this.audio.playClickSound('elec_building');
@@ -1754,16 +1759,18 @@ export class StationSceneEngine {
       this.highlightPipe(picked.pipeInfo.id, picked.hit?.point);
       this.callbacks.onSelectEquipment?.(null);
       this.callbacks.onSelectPipe?.(picked.pipeInfo);
-    } else if (this.selectedEquipmentId || this.selectedPipeId) {
+    } else {
       this.highlightEquipment(null);
+      this.selectedAnchorWorld = null;
       this.callbacks.onSelectPipe?.(null);
       this.callbacks.onSelectEquipment?.(null);
+      this.callbacks.onEmptyClick?.();
     }
   };
 
   private onPointerMove = (e: PointerEvent): void => {
     if (this.pointerDownInfo && this.longPressTimer !== null) {
-      if (Math.hypot(e.clientX - this.pointerDownInfo.x, e.clientY - this.pointerDownInfo.y) > 10) {
+      if (Math.hypot(e.clientX - this.pointerDownInfo.x, e.clientY - this.pointerDownInfo.y) > 16) {
         this.clearLongPress();
       }
     }
@@ -1826,7 +1833,7 @@ export class StationSceneEngine {
     const now = performance.now();
     const dt = now - this.lastTapTime;
     const dist = Math.hypot(t.clientX - this.lastTapPos.x, t.clientY - this.lastTapPos.y);
-    if (dt < 380 && dist < 36) {
+    if (dt < 420 && dist < 48) {
       this.lastTapTime = 0;
       if (this.insidePlcBuilding) {
         const rect = this.renderer.domElement.getBoundingClientRect();
@@ -1838,7 +1845,7 @@ export class StationSceneEngine {
           this.callbacks.onOpenPlcModal?.();
         }
       } else {
-        this.zoomToScreenPoint(t.clientX, t.clientY);
+        this.zoomToScreenPoint(t.clientX, t.clientY, 18);
       }
     } else {
       this.lastTapTime = now;
@@ -1890,6 +1897,7 @@ export class StationSceneEngine {
     const canvas = this.renderer.domElement;
     canvas.addEventListener('pointerdown', this.onPointerDown);
     canvas.addEventListener('pointerup', this.onPointerUp);
+    canvas.addEventListener('pointercancel', this.onPointerCancel);
     canvas.addEventListener('pointermove', this.onPointerMove);
     canvas.addEventListener('dblclick', this.onDblClick);
     canvas.addEventListener('touchend', this.onTouchEnd, { passive: true });
@@ -2225,8 +2233,24 @@ export class StationSceneEngine {
     this.transitionPos = newPos;
   }
 
-  private zoomToScreenPoint(clientX: number, clientY: number): void {
-    const picked = this.raycastAtClientPoint(clientX, clientY);
+  private applyOutdoorControlTuning(): void {
+    this.controls.dampingFactor = 0.085;
+    this.controls.rotateSpeed = 0.9;
+    this.controls.panSpeed = 1.75;
+    this.controls.zoomSpeed = 1.65;
+    this.controls.minDistance = 2.2;
+    this.controls.maxDistance = 640;
+    this.controls.minPolarAngle = 0.08;
+    this.controls.maxPolarAngle = Math.PI / 2 - 0.025;
+    this.controls.screenSpacePanning = false;
+    this.controls.touches = {
+      ONE: THREE.TOUCH.ROTATE,
+      TWO: THREE.TOUCH.DOLLY_PAN,
+    };
+  }
+
+  private zoomToScreenPoint(clientX: number, clientY: number, haloPx = 6): void {
+    const picked = this.raycastAtClientPoint(clientX, clientY, haloPx);
     let hitPoint: THREE.Vector3 | null = null;
 
     if (picked.hit) {
@@ -2719,6 +2743,7 @@ export class StationSceneEngine {
     const canvas = this.renderer.domElement;
     canvas.removeEventListener('pointerdown', this.onPointerDown);
     canvas.removeEventListener('pointerup', this.onPointerUp);
+    canvas.removeEventListener('pointercancel', this.onPointerCancel);
     canvas.removeEventListener('pointermove', this.onPointerMove);
     canvas.removeEventListener('dblclick', this.onDblClick);
     canvas.removeEventListener('touchend', this.onTouchEnd);

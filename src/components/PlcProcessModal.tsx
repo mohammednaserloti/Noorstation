@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   AlertTriangle,
   BellOff,
   CheckCheck,
   Focus,
   Gauge,
+  Play,
   Power,
   RotateCcw,
   Volume2,
@@ -12,8 +13,10 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { getPlcElementInfo } from '../data/panelElementInfo';
 import { PlcMovId, PlcPumpId, SimulationState } from '../scene/types';
 import { PlcAction } from '../simulation/stationSimulation';
+import { PanelElementInfo, PanelElementInfoCard } from './PanelElementInfoCard';
 
 interface PlcProcessModalProps {
   open: boolean;
@@ -22,6 +25,7 @@ interface PlcProcessModalProps {
   onAction: (action: PlcAction) => void;
   onTogglePowerStation: () => void;
   onLocateIn3D: (equipmentId: string) => void;
+  onStartWalkthrough?: () => void;
   onClose: () => void;
 }
 
@@ -44,9 +48,16 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
   onAction,
   onTogglePowerStation,
   onLocateIn3D,
+  onStartWalkthrough,
   onClose,
 }) => {
+  const [selectedInfo, setSelectedInfo] = useState<PanelElementInfo | null>(null);
   if (!open) return null;
+
+  const showElInfo = (id: string) => {
+    const info = getPlcElementInfo(id, sim);
+    if (info) setSelectedInfo(info);
+  };
 
   const plc = sim.plc;
   const sg = sim.switchgear;
@@ -72,7 +83,17 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
         }`}
       >
         <div className="flex w-full items-center justify-between gap-1 text-[10px]">
-          <span className="font-mono-num font-extrabold text-amber-300">{label}</span>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              showElInfo(id);
+            }}
+            className="font-mono-num font-extrabold text-amber-300 hover:underline cursor-pointer"
+            title={`عرض معلومات وفائدة ${label}`}
+          >
+            {label}
+          </button>
           <button
             type="button"
             onClick={() => onAction({ type: 'toggle_mov_remote', id })}
@@ -135,7 +156,15 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
         }`}
       >
         <div className="flex items-center justify-between gap-1.5">
-          <div>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              showElInfo(id);
+            }}
+            className="text-right cursor-pointer hover:opacity-90"
+            title={`عرض تفاصيل وفائدة ${tag}`}
+          >
             <div className="flex items-center gap-1.5">
               <span
                 className={`inline-block h-2.5 w-2.5 rounded-full ${
@@ -146,12 +175,12 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
                       : 'bg-slate-500'
                 }`}
               />
-              <span className="font-mono-num text-xs font-extrabold text-white">
+              <span className="font-mono-num text-xs font-extrabold text-white underline decoration-dotted decoration-cyan-400/70">
                 {tag}
               </span>
             </div>
             <div className="text-[10px] text-slate-300">{titleAr}</div>
-          </div>
+          </button>
 
           <button
             type="button"
@@ -218,9 +247,13 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
   return (
     <div
       dir="rtl"
+      onClick={onClose}
       className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-stone-950/80 backdrop-blur-sm p-2 sm:p-4"
     >
-      <div className="flex max-h-[94vh] w-full max-w-[1120px] flex-col overflow-hidden rounded-2xl border border-sky-500/60 bg-slate-950 text-slate-100 shadow-2xl">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[94vh] w-full max-w-[1120px] flex-col overflow-hidden rounded-2xl border border-sky-500/60 bg-slate-950 text-slate-100 shadow-2xl"
+      >
         {/* Top MISSAN OIL COMPANY (MOC) Header Bar */}
         <div
           dir="ltr"
@@ -307,8 +340,11 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
         </div>
 
         {/* Scrollable SCADA Canvas */}
-        <div className="flex-1 overflow-y-auto p-3 space-y-3">
-          {/* Power Station Feed Strip + Blocked Action Warning */}
+        <div
+          className="flex-1 overflow-y-auto p-3 space-y-3"
+          onClick={() => setSelectedInfo(null)}
+        >
+          {/* Power Station Feed Strip + Guided Walkthrough Launch */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-2 text-xs">
             <div className="flex items-center gap-2">
               <Zap className={`h-4 w-4 ${powerStationLive ? 'text-emerald-400' : 'text-red-400'}`} />
@@ -322,7 +358,20 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
               </span>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {onStartWalkthrough && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onStartWalkthrough();
+                  }}
+                  className="flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-extrabold text-stone-950 hover:bg-amber-400 cursor-pointer"
+                >
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                  <span>محاكاة التشغيل خطوة بخطوة</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onTogglePowerStation}
@@ -346,6 +395,12 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
             </div>
           </div>
 
+          {selectedInfo && (
+            <div className="sticky top-0 z-10">
+              <PanelElementInfoCard info={selectedInfo} onClose={() => setSelectedInfo(null)} />
+            </div>
+          )}
+
           {actionWarning && (
             <div className="flex items-center gap-2 rounded-xl border border-amber-500/80 bg-amber-950/75 px-3 py-2 text-xs font-bold text-amber-200">
               <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
@@ -366,7 +421,14 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
                 { id: 'flow_tank_a', label: 'TANK A', val: sim.flowTankALevel },
                 { id: 'flow_tank_b', label: 'TANK B', val: sim.flowTankBLevel },
               ].map((t) => (
-                <div key={t.id} className="rounded-xl border border-slate-700 bg-slate-950/80 p-2 space-y-1.5">
+                <div
+                  key={t.id}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    showElInfo(t.id);
+                  }}
+                  className="rounded-xl border border-slate-700 bg-slate-950/80 p-2 space-y-1.5 cursor-pointer hover:border-cyan-500/70"
+                >
                   <div className="flex items-center justify-between text-[11px] font-mono-num">
                     <span className="font-bold text-white">{t.label}</span>
                     <span className="font-extrabold text-emerald-300">{t.val.toFixed(1)}%</span>
@@ -379,7 +441,10 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
                   </div>
                   <button
                     type="button"
-                    onClick={() => onLocateIn3D(t.id)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onLocateIn3D(t.id);
+                    }}
                     className="w-full rounded-md bg-slate-800 py-0.5 text-[10px] text-amber-300 hover:bg-slate-700 cursor-pointer"
                   >
                     تقريب 3D
@@ -398,7 +463,14 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
               <div className="rounded-xl border border-slate-700 bg-slate-950/75 p-2 space-y-2">
                 <div className="grid grid-cols-2 gap-1.5 items-center">
                   {renderMovCard('mov_001', 'MOV-001', true)}
-                  <div className="rounded-xl border border-slate-600 bg-slate-800/90 p-1.5 text-center space-y-1">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      showElInfo('strainer_a');
+                    }}
+                    className="rounded-xl border border-slate-600 bg-slate-800/90 p-1.5 text-center space-y-1 cursor-pointer hover:border-cyan-400"
+                  >
                     <div className="text-[10px] font-extrabold text-slate-100">STR-A</div>
                     <div className="text-[9px] text-slate-400">PDT-001A</div>
                     <div
@@ -408,7 +480,7 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
                     >
                       {plc.pdt001a.toFixed(2)} bar
                     </div>
-                  </div>
+                  </button>
                 </div>
               </div>
 
@@ -416,7 +488,14 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
               <div className="rounded-xl border border-slate-700 bg-slate-950/75 p-2 space-y-2">
                 <div className="grid grid-cols-2 gap-1.5 items-center">
                   {renderMovCard('mov_003', 'MOV-003', true)}
-                  <div className="rounded-xl border border-slate-600 bg-slate-800/90 p-1.5 text-center space-y-1">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      showElInfo('strainer_b');
+                    }}
+                    className="rounded-xl border border-slate-600 bg-slate-800/90 p-1.5 text-center space-y-1 cursor-pointer hover:border-cyan-400"
+                  >
                     <div className="text-[10px] font-extrabold text-slate-100">STR-B</div>
                     <div className="text-[9px] text-slate-400">PDT-001B</div>
                     <div
@@ -426,7 +505,7 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
                     >
                       {plc.pdt001b.toFixed(2)} bar
                     </div>
-                  </div>
+                  </button>
                 </div>
               </div>
 
@@ -472,12 +551,17 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
               {renderPumpCard('p102b', 'P-102B', 'Main Export Pump B', 'main', 'Booster + MOV-008/009')}
 
               {/* Export Destination Banner */}
-              <div
+              <button
+                type="button"
                 dir="ltr"
-                className="rounded-xl border border-emerald-500/70 bg-emerald-950/45 p-2.5 text-center space-y-1"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  showElInfo('export_header');
+                }}
+                className="w-full rounded-xl border border-emerald-500/70 bg-emerald-950/45 p-2.5 text-center space-y-1 cursor-pointer hover:border-emerald-300"
               >
                 <div className="text-[11px] font-black tracking-wide text-emerald-300">
-                  CRUDE OIL TO BUZRGAN - FAO LINE
+                  TO SHARED METERING STATION (COMMON EXPORT)
                 </div>
                 <div className="flex flex-wrap items-center justify-center gap-3 text-[11px] font-mono-num">
                   <span>
@@ -490,35 +574,76 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
                     TOTAL: <strong className="text-amber-300">{plc.buzrganTotalM3.toFixed(1)} m³</strong>
                   </span>
                 </div>
-              </div>
+              </button>
             </div>
           </div>
 
           {/* Field Transmitters & Speed/Flow Setpoints Row */}
           <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2 rounded-xl border border-slate-800 bg-slate-900/80 p-2.5 text-[11px] font-mono-num">
-            <div className="rounded-lg bg-slate-950/80 px-2.5 py-1.5 flex justify-between">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                showElInfo('pt010');
+              }}
+              className="rounded-lg bg-slate-950/80 px-2.5 py-1.5 flex justify-between cursor-pointer hover:ring-1 hover:ring-cyan-500"
+            >
               <span className="text-slate-400">PT-010</span>
               <span className="font-bold text-cyan-300">{plc.pt010.toFixed(1)} bar</span>
-            </div>
-            <div className="rounded-lg bg-slate-950/80 px-2.5 py-1.5 flex justify-between">
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                showElInfo('pt012');
+              }}
+              className="rounded-lg bg-slate-950/80 px-2.5 py-1.5 flex justify-between cursor-pointer hover:ring-1 hover:ring-cyan-500"
+            >
               <span className="text-slate-400">PT-012</span>
               <span className="font-bold text-cyan-300">{plc.pt012.toFixed(1)} bar</span>
-            </div>
-            <div className="rounded-lg bg-slate-950/80 px-2.5 py-1.5 flex justify-between">
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                showElInfo('pt014');
+              }}
+              className="rounded-lg bg-slate-950/80 px-2.5 py-1.5 flex justify-between cursor-pointer hover:ring-1 hover:ring-cyan-500"
+            >
               <span className="text-slate-400">PT-014</span>
               <span className="font-bold text-amber-300">{plc.pt014.toFixed(1)} bar</span>
-            </div>
-            <div className="rounded-lg bg-slate-950/80 px-2.5 py-1.5 flex justify-between">
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                showElInfo('pt016');
+              }}
+              className="rounded-lg bg-slate-950/80 px-2.5 py-1.5 flex justify-between cursor-pointer hover:ring-1 hover:ring-cyan-500"
+            >
               <span className="text-slate-400">PT-016</span>
               <span className="font-bold text-amber-300">{plc.pt016.toFixed(1)} bar</span>
-            </div>
-            <div className="rounded-lg bg-slate-950/80 px-2.5 py-1.5 flex justify-between">
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                showElInfo('pt019');
+              }}
+              className="rounded-lg bg-slate-950/80 px-2.5 py-1.5 flex justify-between cursor-pointer hover:ring-1 hover:ring-cyan-500"
+            >
               <span className="text-slate-400">PT-019A/B</span>
               <span className="font-bold text-emerald-300">
                 {plc.pt019a.toFixed(1)}/{plc.pt019b.toFixed(1)}
               </span>
-            </div>
-            <div className="rounded-lg bg-slate-950/80 px-2.5 py-1.5 flex items-center justify-between gap-1">
+            </button>
+            <div
+              onClick={(e) => {
+                e.stopPropagation();
+                showElInfo('sic');
+              }}
+              className="rounded-lg bg-slate-950/80 px-2.5 py-1.5 flex items-center justify-between gap-1 cursor-pointer hover:ring-1 hover:ring-amber-500"
+            >
               <Gauge className="h-3.5 w-3.5 text-amber-400 shrink-0" />
               <span className="text-slate-400">SIC</span>
               <input

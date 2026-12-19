@@ -15,7 +15,9 @@ import {
   isRuhrBaySupplied,
   RUHR_EMKO_CHANNELS,
 } from '../data/ruhrPanelModel';
+import { getRuhrCircuitElementInfo } from '../data/panelElementInfo';
 import { RuhrPanelFaults, SimulationState } from '../scene/types';
+import { PanelElementInfo, PanelElementInfoCard } from './PanelElementInfoCard';
 
 interface RuhrCircuitSimulatorProps {
   sim: SimulationState;
@@ -46,9 +48,15 @@ export const RuhrCircuitSimulator: React.FC<RuhrCircuitSimulatorProps> = ({
   onSetEmkoTemp,
 }) => {
   const [actionMsg, setActionMsg] = useState<string | null>(null);
+  const [selectedInfo, setSelectedInfo] = useState<PanelElementInfo | null>(null);
   const ruhr = sim.switchgear.ruhr;
   const roSupplied = isRuhrBaySupplied(sim);
   const ev = evaluateRuhrPanel(ruhr, sim.simTimeSec, roSupplied);
+
+  const selectInfo = (id: string) => {
+    const info = getRuhrCircuitElementInfo(id, sim);
+    if (info) setSelectedInfo(info);
+  };
 
   const handleOp = (id: string) => {
     const blocked = onOperateControl(id);
@@ -218,6 +226,8 @@ export const RuhrCircuitSimulator: React.FC<RuhrCircuitSimulatorProps> = ({
         )}
       </div>
 
+      <PanelElementInfoCard info={selectedInfo} onClose={() => setSelectedInfo(null)} />
+
       {/* Live CADe SIMU Schematic SVG */}
       <div dir="ltr" className="rounded-xl border border-stone-700 bg-[#090d16] p-2.5 overflow-x-auto">
         <svg
@@ -252,24 +262,28 @@ export const RuhrCircuitSimulator: React.FC<RuhrCircuitSimulatorProps> = ({
           <line x1="124" y1="112" x2="124" y2="210" stroke={cAc} strokeWidth="2.5" />
 
           {/* -Q6 3P Breaker */}
-          <rect x="34" y="140" width="108" height="36" rx="6" fill="#1e293b" stroke={cAc} strokeWidth="2" />
-          <text x="88" y="162" textAnchor="middle" fill="#f8fafc" fontSize="12" fontWeight="bold">-Q6 (3P CB)</text>
+          <g className="cursor-pointer" onClick={() => selectInfo('q6')}>
+            <rect x="34" y="140" width="108" height="36" rx="6" fill="#1e293b" stroke={cAc} strokeWidth="2" />
+            <text x="88" y="162" textAnchor="middle" fill="#f8fafc" fontSize="12" fontWeight="bold">-Q6 (3P CB)</text>
+          </g>
 
           {/* -KM1 Main Contactor */}
-          <rect
-            x="34"
-            y="210"
-            width="108"
-            height="44"
-            rx="6"
-            fill={ev.running ? '#064e3b' : '#1e293b'}
-            stroke={ev.running ? '#34d399' : '#64748b'}
-            strokeWidth="2"
-          />
-          <text x="88" y="230" textAnchor="middle" fill="#f8fafc" fontSize="12" fontWeight="bold">-KM1</text>
-          <text x="88" y="246" textAnchor="middle" fill={ev.running ? '#6ee7b7' : '#94a3b8'} fontSize="10">
-            {ev.running ? 'CLOSED' : 'OPEN'}
-          </text>
+          <g className="cursor-pointer" onClick={() => selectInfo('km1')}>
+            <rect
+              x="34"
+              y="210"
+              width="108"
+              height="44"
+              rx="6"
+              fill={ev.running ? '#064e3b' : '#1e293b'}
+              stroke={ev.running ? '#34d399' : '#64748b'}
+              strokeWidth="2"
+            />
+            <text x="88" y="230" textAnchor="middle" fill="#f8fafc" fontSize="12" fontWeight="bold">-KM1</text>
+            <text x="88" y="246" textAnchor="middle" fill={ev.running ? '#6ee7b7' : '#94a3b8'} fontSize="10">
+              {ev.running ? 'CLOSED' : 'OPEN'}
+            </text>
+          </g>
 
           {/* Lines to -M1 */}
           <line x1="52" y1="254" x2="52" y2="318" stroke={cRun} strokeWidth="2.5" />
@@ -277,16 +291,18 @@ export const RuhrCircuitSimulator: React.FC<RuhrCircuitSimulatorProps> = ({
           <line x1="124" y1="254" x2="124" y2="318" stroke={cRun} strokeWidth="2.5" />
 
           {/* -M1 Motor */}
-          <circle
-            cx="88"
-            cy="352"
-            r="34"
-            fill={ev.running ? '#065f46' : '#1e293b'}
-            stroke={cRun}
-            strokeWidth="2.5"
-          />
-          <text x="88" y="349" textAnchor="middle" fill="#f8fafc" fontSize="13" fontWeight="bold">M 3~</text>
-          <text x="88" y="366" textAnchor="middle" fill={ev.running ? '#a7f3d0' : '#94a3b8'} fontSize="10">-M1 (ROHR)</text>
+          <g className="cursor-pointer" onClick={() => selectInfo('m1')}>
+            <circle
+              cx="88"
+              cy="352"
+              r="34"
+              fill={ev.running ? '#065f46' : '#1e293b'}
+              stroke={cRun}
+              strokeWidth="2.5"
+            />
+            <text x="88" y="349" textAnchor="middle" fill="#f8fafc" fontSize="13" fontWeight="bold">M 3~</text>
+            <text x="88" y="366" textAnchor="middle" fill={ev.running ? '#a7f3d0' : '#94a3b8'} fontSize="10">-M1 (ROHR)</text>
+          </g>
           <text x="88" y="405" textAnchor="middle" fill="#cbd5e1" fontSize="10">
             {ev.running ? `I=${ruhr.currentA[0].toFixed(1)}A · 28 m³/h` : '0.0 A · IDLE'}
           </text>
@@ -297,14 +313,16 @@ export const RuhrCircuitSimulator: React.FC<RuhrCircuitSimulatorProps> = ({
           <circle cx="196" cy="144" r="7" fill={ev.power220V ? '#3b82f6' : '#1e293b'} stroke="#93c5fd" strokeWidth="1.5" />
           <text x="210" y="148" fill="#93c5fd" fontSize="10">220V</text>
 
-          <rect x="158" y="164" width="84" height="46" rx="6" fill="#1e293b" stroke={cAc} strokeWidth="2" />
-          <text x="200" y="185" textAnchor="middle" fill="#f8fafc" fontSize="11" fontWeight="bold">-V1 PSU</text>
-          <text x="200" y="200" textAnchor="middle" fill="#cbd5e1" fontSize="9">220VAC-&gt;24VDC</text>
+          <g className="cursor-pointer" onClick={() => selectInfo('v1')}>
+            <rect x="158" y="164" width="84" height="46" rx="6" fill="#1e293b" stroke={cAc} strokeWidth="2" />
+            <text x="200" y="185" textAnchor="middle" fill="#f8fafc" fontSize="11" fontWeight="bold">-V1 PSU</text>
+            <text x="200" y="200" textAnchor="middle" fill="#cbd5e1" fontSize="9">220VAC-&gt;24VDC</text>
+          </g>
 
           <line x1="200" y1="210" x2="200" y2="248" stroke={ev.power220V ? '#10b981' : '#475569'} strokeWidth="2" />
 
           {/* Green Selector Switch (clickable!) */}
-          <g className="cursor-pointer" onClick={() => handleOp('ruhr_green_selector')}>
+          <g className="cursor-pointer" onClick={() => { selectInfo('green_sel'); handleOp('ruhr_green_selector'); }}>
             <rect
               x="156"
               y="248"
@@ -324,12 +342,16 @@ export const RuhrCircuitSimulator: React.FC<RuhrCircuitSimulatorProps> = ({
           </g>
 
           {/* -Q1..-Q5 Control MCBs */}
-          <rect x="156" y="302" width="88" height="32" rx="5" fill="#1e293b" stroke={c24} strokeWidth="1.5" />
-          <text x="200" y="322" textAnchor="middle" fill="#e2e8f0" fontSize="10">-Q1..-Q5 MCBs</text>
+          <g className="cursor-pointer" onClick={() => selectInfo('mcb_ctrl')}>
+            <rect x="156" y="302" width="88" height="32" rx="5" fill="#1e293b" stroke={c24} strokeWidth="1.5" />
+            <text x="200" y="322" textAnchor="middle" fill="#e2e8f0" fontSize="10">-Q1..-Q5 MCBs</text>
+          </g>
 
           {/* -H1 24V Lamp */}
-          <circle cx="176" cy="364" r="10" fill={ev.power24V ? '#22c55e' : '#1e293b'} stroke="#86efac" strokeWidth="1.5" />
-          <text x="193" y="368" fill="#cbd5e1" fontSize="11">-H1 (24V)</text>
+          <g className="cursor-pointer" onClick={() => selectInfo('h1')}>
+            <circle cx="176" cy="364" r="10" fill={ev.power24V ? '#22c55e' : '#1e293b'} stroke="#86efac" strokeWidth="1.5" />
+            <text x="193" y="368" fill="#cbd5e1" fontSize="11">-H1 (24V)</text>
+          </g>
 
           {/* Feed horizontal 24VDC bus across Sections 2 & 3 */}
           <line x1="200" y1="286" x2="200" y2="302" stroke={c24} strokeWidth="2.5" />
@@ -368,7 +390,7 @@ export const RuhrCircuitSimulator: React.FC<RuhrCircuitSimulatorProps> = ({
 
           {/* Rung B: -S5 / -S24 Emergency & ESD -> -K2 / -K3 -> -H3 */}
           <line x1="305" y1="186" x2="305" y2="210" stroke={c24} strokeWidth="2" />
-          <g className="cursor-pointer" onClick={() => onSetFault('esd', !ruhr.faults.esd)}>
+          <g className="cursor-pointer" onClick={() => { selectInfo('k2_esd'); onSetFault('esd', !ruhr.faults.esd); }}>
             <rect
               x="290"
               y="210"
@@ -391,7 +413,7 @@ export const RuhrCircuitSimulator: React.FC<RuhrCircuitSimulatorProps> = ({
 
           {/* Rung C: -S4 Reset -> -K4 / -K5 -> -H2 Ready */}
           <line x1="305" y1="244" x2="305" y2="280" stroke={c24} strokeWidth="2" />
-          <g className="cursor-pointer" onClick={() => handleOp('ruhr_btn_reset')}>
+          <g className="cursor-pointer" onClick={() => { selectInfo('k4_reset'); handleOp('ruhr_btn_reset'); }}>
             <rect
               x="290"
               y="280"
@@ -449,7 +471,7 @@ export const RuhrCircuitSimulator: React.FC<RuhrCircuitSimulatorProps> = ({
           <line x1="466" y1="375" x2="486" y2="375" stroke={modeAllowsStart && ev.ready ? '#34d399' : '#475569'} strokeWidth="2" />
 
           {/* -S3 Start Pushbutton */}
-          <g className="cursor-pointer" onClick={() => handleOp('ruhr_btn_start')}>
+          <g className="cursor-pointer" onClick={() => { selectInfo('s3_start'); handleOp('ruhr_btn_start'); }}>
             <rect
               x="486"
               y="354"

@@ -1235,8 +1235,15 @@ export function operateSwitchgearControl(
     } else {
       const ev = evaluateRuhrPanel(ruhr, prev.simTimeSec, roSupplied);
       if (ev.anyTripCondition) {
+        const tripReasons: string[] = [];
+        if (ev.suctionPsTripped) tripReasons.push('ضغط السحب (-S5)');
+        if (ev.dischargePsTripped) tripReasons.push('ضغط الطرد');
+        if (ev.mccFault) tripReasons.push('قاطع MCC');
+        if (ev.esdTripped) tripReasons.push('طوارئ ESD');
+        if (ev.spareTrip) tripReasons.push('Spare Trip');
+        if (ev.anyTempTrip) tripReasons.push('حرارة EMKO (HH)');
         blockedReason =
-          'يوجد عطل أو قفل حماية نشط (ESD / MCC / P.S. / حرارة HH) — عالج السبب أولاً قبل الضغط على Reset.';
+          `يوجد فصل حماية نشط (${tripReasons.join('، ')}) — عالج السبب أو أزل العطل ثم اضغط Reset.`;
       } else {
         ruhr.resetLatched = true;
         ruhr.buzzerLatched = false;
@@ -1253,6 +1260,7 @@ export function operateSwitchgearControl(
     ruhr.sparePressCount += 1;
   } else if (controlId === 'ruhr_btn_start') {
     const ev = evaluateRuhrPanel(ruhr, prev.simTimeSec, roSupplied);
+    const roherSucOpen = (prev.manualValves.roher_suction_valve ?? 1) > 0.04;
     if (!roSupplied) {
       blockedReason = 'لا توجد تغذية كهربائية من قسم الروهر — اضغط ON في السويج گير أولاً.';
     } else if (!ruhr.greenSelectorOn) {
@@ -1266,6 +1274,10 @@ export function operateSwitchgearControl(
       blockedReason = 'البنل غير جاهز — اضغط Silent ثم Reset حتى تضيء لمبة Ready الخضراء.';
     } else if (ev.anyTripCondition) {
       blockedReason = 'يوجد فصل حماية نشط (Trip) يمنع إقلاع المضخة!';
+    } else if (!roherSucOpen) {
+      blockedReason = 'صمام سحب مضخة الروهر مغلق — افتحه أولاً لتجنب فصل حماية ضغط السحب (-S5).';
+    } else if (prev.separators.sep_3.level <= 2.2) {
+      blockedReason = 'مستوى العازلة الثالثة S3 منخفض جداً — لا يمكن تشغيل مضخة الروهر على الجفاف.';
     } else {
       ruhr.runCmd = true;
       ruhr.motorRunning = true;
@@ -1431,6 +1443,11 @@ export function triggerRoFault(prev: SimulationState): SimulationState {
 }
 
 export function clearRoFault(prev: SimulationState): SimulationState {
+  const busUp =
+    prev.switchgear.sourceSelector === 'utility'
+      ? prev.powerOk && prev.switchgear.utilityBreakerClosed && !prev.switchgear.faults?.utilityLoss
+      : prev.generatorsRunning.a || prev.generatorsRunning.b;
+  const restoredRoV = busUp ? 381 : 0;
   return {
     ...prev,
     switchgear: {
@@ -1438,6 +1455,25 @@ export function clearRoFault(prev: SimulationState): SimulationState {
       ro: {
         ...prev.switchgear.ro,
         faultActive: false,
+        emergencyLatched: false,
+        powerOn: busUp,
+        voltageV: restoredRoV,
+      },
+      ruhr: {
+        ...prev.switchgear.ruhr,
+        emkoTemps: [...prev.switchgear.ruhr.emkoTemps],
+        emkoTempOverrides: [null, null, null, null, null, null, null],
+        currentA: [...prev.switchgear.ruhr.currentA] as [number, number, number],
+        faults: {
+          suctionPs: false,
+          dischargePs: false,
+          mcc: false,
+          esd: false,
+          spareTrip: false,
+        },
+        buzzerLatched: false,
+        buzzerSilenced: false,
+        voltageV: prev.switchgear.ro.running && busUp ? restoredRoV : 0,
       },
     },
   };
@@ -2434,7 +2470,10 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
     !sep3.floatTopValveOpen ||
     !sep3.floatBottomValveOpen;
 
-  if (!airUsable) {
+  // When the dual selector air valve (ruhr_gas_air_valve) is switched to Roher,
+  // it diverts instrument air away from the reciprocating pumps gas control valve (ATO -> fail-closed).
+  const pumpsAirDivertedToRoher = (next.manualValves.ruhr_gas_air_valve ?? 0) >= 0.5;
+  if (!airUsable || pumpsAirDivertedToRoher) {
     next.pumpsGasSignalPsi = approach(next.pumpsGasSignalPsi, 0, 3.2, dt);
     next.pumpsGasCvOpening = approach(next.pumpsGasCvOpening, 0, 3.2, dt);
   } else if (!pgCtrl.autoMode || pumpGasTrain.manualCvOverride !== null) {
@@ -2673,6 +2712,11 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
   const buzrganFlowM3h = plc.ft010a + plc.ft010b;
   plc.buzrganTotalM3 += (buzrganFlowM3h / 3600) * dt;
   plc.transferActive = plc.pumps.p102a.running || plc.pumps.p102b.running;
+
+  // Both Reciprocating Pumps export (Path 1) and Flow Tanks export return to the
+  // single shared Metering Station & Export Pipeline.
+  next.exportRateM3h = recipToMeterFlow + buzrganFlowM3h;
+  next.exportTotalM3 += (buzrganFlowM3h / 3600) * dt;
 
   // Flow Tanks A & B Level Balance
   const boosterDrawM3h =
@@ -2946,11 +2990,19 @@ export function getPipeFlowRate(
       return sim.airTankBar > 1.2 && getV('air_header_valve', 1) > 0.04 ? getV('air_header_valve', 1) : 0;
     }
     const airVal = getV('air_header_valve', sim.airHeaderValveOpen ? 1 : 0);
-    return sim.airTankBar > 1.2 && sim.instrumentAirOk && airVal > 0.04 ? airVal : 0;
+    const airOk = sim.airTankBar > 1.2 && sim.instrumentAirOk && airVal > 0.04;
+    if (pipeId === 'pipe_air_to_roher_pneumatic') {
+      return airOk && getV('ruhr_gas_air_valve', 0) >= 0.5 ? 1.1 : 0;
+    }
+    return airOk ? airVal : 0;
   }
   if (fluidType === 'pneumatic_signal') {
     const airVal = getV('air_header_valve', sim.airHeaderValveOpen ? 1 : 0);
-    return sim.airTankBar > 1.4 && sim.instrumentAirOk && airVal > 0.04 ? 0.85 : 0;
+    const sigOk = sim.airTankBar > 1.4 && sim.instrumentAirOk && airVal > 0.04;
+    if (pipeId === 'pipe_sig_ruhr_air_v_to_cv') {
+      return sigOk && getV('ruhr_gas_air_valve', 0) < 0.5 ? 0.85 : 0;
+    }
+    return sigOk ? 0.85 : 0;
   }
 
   // Water drains -> المعدة
@@ -3076,8 +3128,15 @@ export function getPipeFlowRate(
         ? getV('pump_c_suction_valve', 1) * 1.05
         : 0;
     }
-    if (pipeId === 'pipe_export_valve_to_tiein' || pipeId.includes('recip_to_meter')) {
+    if (pipeId === 'pipe_export_valve_to_tiein' || pipeId.includes('recip_to_meter') || pipeId === 'pipe_pumps_to_export_meter') {
       return nextMeterFlow(sim, expOpen, getV('pumps_to_meter_valve', 1));
+    }
+    if (
+      pipeId === 'pipe_merge_tee_to_meter' ||
+      pipeId === 'pipe_metering_feed_to_pd' ||
+      pipeId === 'pipe_export_meter_to_tiein'
+    ) {
+      return sim.exportRateM3h > 0.5 ? clamp(sim.exportRateM3h / 55, 0.25, 1.7) : 0;
     }
     if (pipeId.includes('pumps_to_tanks') || pipeId.includes('tank_feed')) {
       const toTanks = getV('pumps_to_tanks_valve', 1);
@@ -3117,7 +3176,7 @@ export function getPipeFlowRate(
     if (pipeId.includes('mov_009') || pipeId.includes('p102b') || pipeId.includes('ft010b')) {
       return plc.pumps.p102b.running && plc.movs.mov_009.opening > 0.2 ? clamp(plc.ft010b / 36, 0.4, 1.6) : 0;
     }
-    if (pipeId.includes('buzrgan') || pipeId.includes('main_hdr')) {
+    if (pipeId.includes('buzrgan') || pipeId.includes('main_hdr') || pipeId === 'pipe_tanks_export_to_metering') {
       const totalBuz = plc.ft010a + plc.ft010b;
       return totalBuz > 0.5 ? clamp(totalBuz / 42, 0.35, 1.7) : 0;
     }
@@ -3131,8 +3190,9 @@ export function getPipeFlowRate(
   }
 
   function nextMeterFlow(s: SimulationState, expOpenVal: number, toMeterVal: number): number {
-    return s.exportRateM3h > 0.5 && expOpenVal > 0.04 && toMeterVal > 0.04
-      ? clamp(s.exportRateM3h / 55, 0.2, 1.5)
+    const recipFlow = s.separators.sep_3.oilOutFlow;
+    return recipFlow > 0.5 && expOpenVal > 0.04 && toMeterVal > 0.04
+      ? clamp(recipFlow / 55, 0.2, 1.5)
       : 0;
   }
 

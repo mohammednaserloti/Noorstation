@@ -305,6 +305,24 @@ export function getActiveFaultGuides(sim: SimulationState): FaultGuideEntry[] {
     });
   }
 
+  // 3B. Gas Pumps Air Starvation caused by Ruhr Air Selector Valve
+  if ((sim.manualValves.ruhr_gas_air_valve ?? 0) >= 0.5) {
+    guides.push({
+      id: 'ruhr_air_diverted_fault',
+      severity: 'warning',
+      location: 'outdoor',
+      locationLabelAr: 'صمام تحويل الهواء (بجانب العازلة S3 والروهر)',
+      titleAr: 'خلل: انقطاع هواء صمام غاز المضخات (محوّل إلى الروهر)',
+      causeAr:
+        'تحويل صمام الهواء اليدوي إلى مسار مضخة الروهر قطع إشارة الهواء (3-15 psi) عن صمام غاز المضخات الترددية فأُغلق تلقائياً (Fail-Closed ATO) وتوقفت المضخات الترددية.',
+      fixStepsAr: [
+        'إن كنت تريد إعادة تشغيل المضخات الترددية: أرجع الصمام الأصفر المزدوج إلى «مسار الغازيات».',
+        'وإن كنت تشغّل الروهر: تأكد من فتح صمام سحب الروهر وعمل مضخة الروهر الكهربائية لتعويض الضخ.',
+      ],
+      outdoorTargetId: 'ruhr_gas_air_valve',
+    });
+  }
+
   // 4. Power Station Shed Breaker Off
   if (!sim.powerStationBreakerClosed) {
     guides.push({

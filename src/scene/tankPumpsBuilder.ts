@@ -723,16 +723,6 @@ export function buildTankPumpsAndSatelliteZones(
       cvGroup.add(fl);
     }
 
-    const plate = new THREE.Mesh(
-      new THREE.PlaneGeometry(2.1, 0.48),
-      new THREE.MeshBasicMaterial({
-        map: createNameplateTexture('صمام مانع رجوع', label, '#7f1d1d', '#fef08a', maxAniso),
-        side: THREE.DoubleSide,
-      }),
-    );
-    plate.position.set(cx, cy + 1.05, cz);
-    cvGroup.add(plate);
-
     tagInteractiveObject(cvGroup, 'flare_check_valve');
     g.add(cvGroup);
   }
@@ -807,15 +797,6 @@ export function buildTankPumpsAndSatelliteZones(
       g.add(col);
     }
   }
-  const mSign = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.8, 0.8),
-    new THREE.MeshBasicMaterial({
-      map: createNameplateTexture('منظومة العدادات', 'METERING STATION · EXPORT', '#064e3b', '#ecfdf5', maxAniso),
-      side: THREE.DoubleSide,
-    }),
-  );
-  mSign.position.set(meterX, 4.45, meterZ + 3.0);
-  g.add(mSign);
 
   // =========================================================================
   // 5. ENLARGED FLOW TANKS A & B (الخزانات) — ACROSS MAIN BLVD (Z > 166)
@@ -906,17 +887,6 @@ export function buildTankPumpsAndSatelliteZones(
     levelBar.position.set(tx - tankRadius - 0.14, barBaseY + barMaxH * 0.5, tz);
     tg.add(levelBar);
 
-    const plate = new THREE.Mesh(
-      new THREE.PlaneGeometry(4.2, 0.92),
-      new THREE.MeshBasicMaterial({
-        map: createNameplateTexture(label, 'FLOW TANK · خزانات الجريان', '#0f172a', '#fde047', maxAniso),
-        side: THREE.DoubleSide,
-      }),
-    );
-    plate.rotation.y = -Math.PI / 2;
-    plate.position.set(tx - tankRadius - 0.2, 6.2, tz + 2.4);
-    tg.add(plate);
-
     tagInteractiveObject(tg, id);
     g.add(tg);
     return { levelBar, barBaseY, barMaxH };
@@ -926,16 +896,6 @@ export function buildTankPumpsAndSatelliteZones(
   const tankBZ = 203.0;
   const tankA = buildSingleTank('flow_tank_a', 'FLOW TANK A', bundCenterX, tankAZ);
   const tankB = buildSingleTank('flow_tank_b', 'FLOW TANK B', bundCenterX, tankBZ);
-
-  const tanksBanner = new THREE.Mesh(
-    new THREE.PlaneGeometry(5.8, 1.15),
-    new THREE.MeshBasicMaterial({
-      map: createNameplateTexture('الخزانات', 'CRUDE FLOW TANKS A & B', '#0f172a', '#fef08a', maxAniso),
-      side: THREE.DoubleSide,
-    }),
-  );
-  tanksBanner.position.set(bundCenterX, 11.4, bundCenterZ);
-  g.add(tanksBanner);
 
   // Tank supply & recirculation headers on West side of bund
   createTee(
@@ -1139,16 +1099,6 @@ export function buildTankPumpsAndSatelliteZones(
     pdt.position.set(x, 1.24, z);
     sg.add(pdt);
 
-    const pl = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.8, 0.22),
-      new THREE.MeshBasicMaterial({
-        map: createNameplateTexture(label, 'PDT-001', '#1e293b', '#e2e8f0', maxAniso),
-        side: THREE.DoubleSide,
-      }),
-    );
-    pl.position.set(x, 1.54, z);
-    sg.add(pl);
-
     tagInteractiveObject(sg, id);
     g.add(sg);
 
@@ -1223,16 +1173,6 @@ export function buildTankPumpsAndSatelliteZones(
     beacon.position.set(x, 0.98, z);
     pg.add(beacon);
 
-    const pl = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.15, 0.28),
-      new THREE.MeshBasicMaterial({
-        map: createNameplateTexture(label, sub, '#0f172a', big ? '#fde047' : '#fca5a5', maxAniso),
-        side: THREE.DoubleSide,
-      }),
-    );
-    pl.position.set(x, 1.32, z - 0.35);
-    pg.add(pl);
-
     tagInteractiveObject(pg, id);
     g.add(pg);
 
@@ -1295,18 +1235,18 @@ export function buildTankPumpsAndSatelliteZones(
     waypoints: [new THREE.Vector3(89.0, 0.42, tankBZ)],
   });
 
-  // 4 parallel rows rotated 90° (flow East -> West along -X):
-  //   Booster A (P-101A) Z=186.5 | Booster B (P-101B) Z=191.5 | Main A (P-102A) Z=196.5 | Main B (P-102B) Z=201.5
+  // 4 parallel rows rotated 90° (flow East -> West along -X), ordered RIGHT (+Z) -> LEFT (-Z):
+  //   Booster A (P-101A) Z=201.5 | Booster B (P-101B) Z=196.5 | Main A (P-102A) Z=191.5 | Main B (P-102B) Z=186.5
   const movSpecs: { id: PlcMovId; label: string; x: number; y: number; z: number; dir: THREE.Vector3 }[] = [
-    { id: 'mov_001', label: 'MOV-001 Strainer A Inlet', x: 83.2, y: 0.42, z: 186.5, dir: new THREE.Vector3(-1, 0, 0) },
-    { id: 'mov_002', label: 'MOV-002 P-101A Outlet', x: 74.2, y: 0.42, z: 186.5, dir: new THREE.Vector3(-1, 0, 0) },
-    { id: 'mov_003', label: 'MOV-003 Strainer B Inlet', x: 83.2, y: 0.42, z: 191.5, dir: new THREE.Vector3(-1, 0, 0) },
-    { id: 'mov_004', label: 'MOV-004 P-101B Outlet', x: 74.2, y: 0.42, z: 191.5, dir: new THREE.Vector3(-1, 0, 0) },
+    { id: 'mov_001', label: 'MOV-001 Strainer A Inlet', x: 83.2, y: 0.42, z: 201.5, dir: new THREE.Vector3(-1, 0, 0) },
+    { id: 'mov_002', label: 'MOV-002 P-101A Outlet', x: 74.2, y: 0.42, z: 201.5, dir: new THREE.Vector3(-1, 0, 0) },
+    { id: 'mov_003', label: 'MOV-003 Strainer B Inlet', x: 83.2, y: 0.42, z: 196.5, dir: new THREE.Vector3(-1, 0, 0) },
+    { id: 'mov_004', label: 'MOV-004 P-101B Outlet', x: 74.2, y: 0.42, z: 196.5, dir: new THREE.Vector3(-1, 0, 0) },
     { id: 'mov_005', label: 'MOV-005 Recirculation to Tanks', x: 81.2, y: 1.05, z: 194.0, dir: new THREE.Vector3(1, 0, 0) },
-    { id: 'mov_006', label: 'MOV-006 P-102A Inlet', x: 83.2, y: 0.42, z: 196.5, dir: new THREE.Vector3(-1, 0, 0) },
-    { id: 'mov_007', label: 'MOV-007 P-102A Outlet', x: 74.2, y: 0.42, z: 196.5, dir: new THREE.Vector3(-1, 0, 0) },
-    { id: 'mov_008', label: 'MOV-008 P-102B Inlet', x: 83.2, y: 0.42, z: 201.5, dir: new THREE.Vector3(-1, 0, 0) },
-    { id: 'mov_009', label: 'MOV-009 P-102B Outlet', x: 74.2, y: 0.42, z: 201.5, dir: new THREE.Vector3(-1, 0, 0) },
+    { id: 'mov_006', label: 'MOV-006 P-102A Inlet', x: 83.2, y: 0.42, z: 191.5, dir: new THREE.Vector3(-1, 0, 0) },
+    { id: 'mov_007', label: 'MOV-007 P-102A Outlet', x: 74.2, y: 0.42, z: 191.5, dir: new THREE.Vector3(-1, 0, 0) },
+    { id: 'mov_008', label: 'MOV-008 P-102B Inlet', x: 83.2, y: 0.42, z: 186.5, dir: new THREE.Vector3(-1, 0, 0) },
+    { id: 'mov_009', label: 'MOV-009 P-102B Outlet', x: 74.2, y: 0.42, z: 186.5, dir: new THREE.Vector3(-1, 0, 0) },
   ];
 
   for (const ms of movSpecs) {
@@ -1333,18 +1273,18 @@ export function buildTankPumpsAndSatelliteZones(
     });
   }
 
-  buildStrainer('strainer_a', 'STRAINER A', 80.7, 186.5);
-  buildStrainer('strainer_b', 'STRAINER B', 80.7, 191.5);
-  buildSkidPump('p101a', 'P-101A', 'BOOSTER A', redPumpMat, 77.5, 186.5, false);
-  buildSkidPump('p101b', 'P-101B', 'BOOSTER B', redPumpMat, 77.5, 191.5, false);
-  buildSkidPump('p102a', 'P-102A', 'MAIN A', yellowPumpMat, 77.5, 196.5, true);
-  buildSkidPump('p102b', 'P-102B', 'MAIN B', yellowPumpMat, 77.5, 201.5, true);
+  buildStrainer('strainer_a', 'STRAINER A', 80.7, 201.5);
+  buildStrainer('strainer_b', 'STRAINER B', 80.7, 196.5);
+  buildSkidPump('p101a', 'P-101A', 'BOOSTER A', redPumpMat, 77.5, 201.5, false);
+  buildSkidPump('p101b', 'P-101B', 'BOOSTER B', redPumpMat, 77.5, 196.5, false);
+  buildSkidPump('p102a', 'P-102A', 'MAIN A', yellowPumpMat, 77.5, 191.5, true);
+  buildSkidPump('p102b', 'P-102B', 'MAIN B', yellowPumpMat, 77.5, 186.5, true);
 
-  // Booster Common Discharge Header at West side of Boosters (X=71.8, Z=189.0)
+  // Booster Common Discharge Header at West side of Boosters (X=71.8, Z=199.0)
   createTee(
     'booster_dis_hdr',
     'Booster Common Discharge Header',
-    new THREE.Vector3(71.8, 0.42, 189.0),
+    new THREE.Vector3(71.8, 0.42, 199.0),
     0.11,
     materials.pipeOil,
     graph,
@@ -1352,11 +1292,11 @@ export function buildTankPumpsAndSatelliteZones(
     ['from_mov2', 'from_mov4', 'to_mov5', 'to_mov6', 'to_mov8'],
   );
 
-  // Main Export Common Header at West side of Main Pumps (X=71.8, Z=199.0)
+  // Main Export Common Header at West side of Main Pumps (X=71.8, Z=189.0)
   createTee(
     'buzrgan_export_hdr',
     'Main Pumps Export Header',
-    new THREE.Vector3(71.8, 0.42, 199.0),
+    new THREE.Vector3(71.8, 0.42, 189.0),
     0.12,
     materials.pipeOil,
     graph,
@@ -1368,37 +1308,22 @@ export function buildTankPumpsAndSatelliteZones(
     new THREE.BoxGeometry(0.75, 0.85, 0.75),
     materials.concreteDark,
   );
-  buzMonument.position.set(64.5, 0.42, 199.0);
+  buzMonument.position.set(64.5, 0.42, 189.0);
   g.add(buzMonument);
   const buzFlange = createFlangeMesh(0.12, new THREE.Vector3(1, 0, 0), materials);
-  buzFlange.position.set(64.5, 0.42, 199.0);
+  buzFlange.position.set(64.5, 0.42, 189.0);
   g.add(buzFlange);
-  const buzPlate = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.8, 0.6),
-    new THREE.MeshBasicMaterial({
-      map: createNameplateTexture(
-        'BUZRGAN - FAO LINE',
-        'CRUDE OIL EXPORT HEADER',
-        '#064e3b',
-        '#ecfdf5',
-        maxAniso,
-      ),
-      side: THREE.DoubleSide,
-    }),
-  );
-  buzPlate.position.set(64.5, 1.48, 199.0);
-  g.add(buzPlate);
 
   graph.registerNozzle({
     id: 'buzrgan_fao_tiein',
     ownerId: 'buzrgan_line',
     label: 'Crude Oil to Buzrgan-Fao Pipeline',
-    worldPos: new THREE.Vector3(64.5, 0.42, 199.0),
+    worldPos: new THREE.Vector3(64.5, 0.42, 189.0),
     direction: new THREE.Vector3(1, 0, 0),
     radius: 0.12,
   });
 
-  // Booster A branch (Z = 186.5)
+  // Booster A branch (Z = 201.5, Rightmost)
   graph.addPipe({
     id: 'pipe_tank_to_mov1',
     label: 'Suction Header to MOV-001',
@@ -1407,7 +1332,7 @@ export function buildTankPumpsAndSatelliteZones(
     radius: 0.095,
     fluidType: 'oil',
     waypoints: [
-      new THREE.Vector3(89.0, 0.42, 186.5),
+      new THREE.Vector3(89.0, 0.42, 201.5),
     ],
   });
   graph.addPipe({
@@ -1441,10 +1366,10 @@ export function buildTankPumpsAndSatelliteZones(
     toNozzleId: 'booster_dis_hdr_from_mov2',
     radius: 0.095,
     fluidType: 'oil',
-    waypoints: [new THREE.Vector3(71.8, 0.42, 186.5)],
+    waypoints: [new THREE.Vector3(71.8, 0.42, 201.5)],
   });
 
-  // Booster B branch (Z = 191.5)
+  // Booster B branch (Z = 196.5)
   graph.addPipe({
     id: 'pipe_tank_to_mov3',
     label: 'Suction Header to MOV-003',
@@ -1453,7 +1378,7 @@ export function buildTankPumpsAndSatelliteZones(
     radius: 0.095,
     fluidType: 'oil',
     waypoints: [
-      new THREE.Vector3(89.0, 0.42, 191.5),
+      new THREE.Vector3(89.0, 0.42, 196.5),
     ],
   });
   graph.addPipe({
@@ -1487,7 +1412,7 @@ export function buildTankPumpsAndSatelliteZones(
     toNozzleId: 'booster_dis_hdr_from_mov4',
     radius: 0.095,
     fluidType: 'oil',
-    waypoints: [new THREE.Vector3(71.8, 0.42, 191.5)],
+    waypoints: [new THREE.Vector3(71.8, 0.42, 196.5)],
   });
 
   // MOV-005 Recirculation branch returning overhead East to Flow Tanks
@@ -1512,7 +1437,7 @@ export function buildTankPumpsAndSatelliteZones(
     fluidType: 'oil',
   });
 
-  // Main Pump Branches A (Z = 196.5) & B (Z = 201.5) fed overhead from Booster Header
+  // Main Pump Branches A (Z = 191.5) & B (Z = 186.5, Leftmost) fed overhead from Booster Header
   graph.addPipe({
     id: 'pipe_booster_hdr_to_mov6',
     label: 'Booster Header to MOV-006',
@@ -1523,8 +1448,8 @@ export function buildTankPumpsAndSatelliteZones(
     waypoints: [
       new THREE.Vector3(71.8, 1.48, 194.0),
       new THREE.Vector3(85.6, 1.48, 194.0),
-      new THREE.Vector3(85.6, 1.48, 196.5),
-      new THREE.Vector3(85.6, 0.42, 196.5),
+      new THREE.Vector3(85.6, 1.48, 191.5),
+      new THREE.Vector3(85.6, 0.42, 191.5),
     ],
   });
   graph.addPipe({
@@ -1550,7 +1475,7 @@ export function buildTankPumpsAndSatelliteZones(
     toNozzleId: 'buzrgan_export_hdr_from_mov7',
     radius: 0.095,
     fluidType: 'oil',
-    waypoints: [new THREE.Vector3(71.8, 0.42, 196.5)],
+    waypoints: [new THREE.Vector3(71.8, 0.42, 191.5)],
   });
 
   graph.addPipe({
@@ -1563,8 +1488,8 @@ export function buildTankPumpsAndSatelliteZones(
     waypoints: [
       new THREE.Vector3(71.8, 1.48, 194.0),
       new THREE.Vector3(85.6, 1.48, 194.0),
-      new THREE.Vector3(85.6, 1.48, 201.5),
-      new THREE.Vector3(85.6, 0.42, 201.5),
+      new THREE.Vector3(85.6, 1.48, 186.5),
+      new THREE.Vector3(85.6, 0.42, 186.5),
     ],
   });
   graph.addPipe({
@@ -1590,7 +1515,7 @@ export function buildTankPumpsAndSatelliteZones(
     toNozzleId: 'buzrgan_export_hdr_from_mov9',
     radius: 0.095,
     fluidType: 'oil',
-    waypoints: [new THREE.Vector3(71.8, 0.42, 201.5)],
+    waypoints: [new THREE.Vector3(71.8, 0.42, 186.5)],
   });
 
   graph.addPipe({
@@ -1818,22 +1743,6 @@ export function buildTankPumpsAndSatelliteZones(
   psBeacon.position.set(psX + 4.5, 4.15, psZ + psD * 0.5 + 0.16);
   psGroup.add(psBeacon);
 
-  const psSign = new THREE.Mesh(
-    new THREE.PlaneGeometry(6.8, 1.15),
-    new THREE.MeshBasicMaterial({
-      map: createNameplateTexture(
-        'POWER STATION · 15×30m',
-        'بناية مغلقة · محولتان + سويج گير داخلي',
-        '#0f172a',
-        '#fde047',
-        maxAniso,
-      ),
-      side: THREE.DoubleSide,
-    }),
-  );
-  psSign.position.set(psX, psEaveH + 0.9, psZ + psD * 0.5 + 0.25);
-  psGroup.add(psSign);
-
   // Underground Power Cable Trench Marker from Power Station east & south across Main Blvd to Tank Pumps (77, 194)
   const cableDuctEW = new THREE.Mesh(new THREE.BoxGeometry(62, 0.08, 0.48), materials.safetyYellow);
   cableDuctEW.position.set(42, 0.04, 158.8);
@@ -1895,27 +1804,19 @@ export function buildTankPumpsAndSatelliteZones(
   gfBody.receiveShadow = true;
   instExteriorShell.add(gfBody);
 
-  // Ground-floor room doors & windows representing multiple ground rooms
-  for (const dx of [-4.6, -1.6, 1.6, 4.6]) {
-    const gfDoor = new THREE.Mesh(new THREE.BoxGeometry(1.15, 2.25, 0.08), materials.steelStruct);
-    gfDoor.position.set(instX + dx, 1.36, instZ + instD * 0.5 + 0.04);
-    instExteriorShell.add(gfDoor);
+  // Single main ground-floor entrance door + flanking ground-floor windows
+  const gfDoorFrame = new THREE.Mesh(new THREE.BoxGeometry(1.68, 2.46, 0.1), materials.steelDark);
+  gfDoorFrame.position.set(instX, 1.47, instZ + instD * 0.5 + 0.03);
+  instExteriorShell.add(gfDoorFrame);
 
-    const gfLabel = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.1, 0.28),
-      new THREE.MeshBasicMaterial({
-        map: createNameplateTexture(
-          dx < -3 ? 'مخزن' : dx < 0 ? 'مختبر' : dx < 3 ? 'مكاتب' : 'بطاريات',
-          'ROOM',
-          '#1e293b',
-          '#f8fafc',
-          maxAniso,
-        ),
-        side: THREE.DoubleSide,
-      }),
-    );
-    gfLabel.position.set(instX + dx, 2.72, instZ + instD * 0.5 + 0.06);
-    instExteriorShell.add(gfLabel);
+  const gfDoor = new THREE.Mesh(new THREE.BoxGeometry(1.42, 2.3, 0.08), materials.steelStruct);
+  gfDoor.position.set(instX, 1.39, instZ + instD * 0.5 + 0.06);
+  instExteriorShell.add(gfDoor);
+
+  for (const wx of [-4.6, -2.5, 2.5, 4.6]) {
+    const gfWin = new THREE.Mesh(new THREE.PlaneGeometry(1.55, 1.2), instWinMat);
+    gfWin.position.set(instX + wx, 2.05, instZ + instD * 0.5 + 0.03);
+    instExteriorShell.add(gfWin);
   }
 
   // Story slab trim band (Y = 3.64)
@@ -1966,16 +1867,6 @@ export function buildTankPumpsAndSatelliteZones(
   instExteriorShell.add(gableMesh);
 
   // (Exterior staircase removed per user request)
-
-  const instPlate = new THREE.Mesh(
-    new THREE.PlaneGeometry(5.6, 1.05),
-    new THREE.MeshBasicMaterial({
-      map: createNameplateTexture('بناية الدقيقة', 'GABLE ROOF · 2ND FLOOR PLC ROOM', '#0f172a', '#38bdf8', maxAniso),
-      side: THREE.DoubleSide,
-    }),
-  );
-  instPlate.position.set(instX, 8.2, instZ + instD * 0.5 + 0.35);
-  instExteriorShell.add(instPlate);
 
   tagInteractiveObject(instRoot, 'inst_building');
   g.add(instRoot);
@@ -2181,16 +2072,6 @@ export function buildTankPumpsAndSatelliteZones(
   prodDoor.position.set(prodX, 1.45, prodZ + prodD * 0.5 + 0.04);
   prodGroup.add(prodDoor);
 
-  const prodPlate = new THREE.Mesh(
-    new THREE.PlaneGeometry(5.2, 0.95),
-    new THREE.MeshBasicMaterial({
-      map: createNameplateTexture('بناية الإنتاج', '2-STORY PRODUCTION BUILDING', '#0f172a', '#fde047', maxAniso),
-      side: THREE.DoubleSide,
-    }),
-  );
-  prodPlate.position.set(prodX, prodH + 0.98, prodZ + prodD * 0.5 + 0.1);
-  prodGroup.add(prodPlate);
-
   tagInteractiveObject(prodGroup, 'admin_building');
   g.add(prodGroup);
   tags.push({
@@ -2229,17 +2110,6 @@ export function buildTankPumpsAndSatelliteZones(
   const fRoof = new THREE.Mesh(new THREE.BoxGeometry(8.8, 0.24, 11.8), materials.steelDark);
   fRoof.position.set(fireX, 4.92, fireZ);
   fireGroup.add(fRoof);
-
-  const fPlate = new THREE.Mesh(
-    new THREE.PlaneGeometry(4.8, 0.88),
-    new THREE.MeshBasicMaterial({
-      map: createNameplateTexture('بناية الإطفاء', 'FIRE STATION · يسار بناية الإنتاج', '#7f1d1d', '#fef08a', maxAniso),
-      side: THREE.DoubleSide,
-    }),
-  );
-  fPlate.rotation.y = Math.PI / 2;
-  fPlate.position.set(fireX + 4.18, 5.55, fireZ);
-  fireGroup.add(fPlate);
   tagInteractiveObject(fireGroup, 'fire_bldg');
   g.add(fireGroup);
   tags.push({
@@ -2264,15 +2134,6 @@ export function buildTankPumpsAndSatelliteZones(
   const fwRoof = new THREE.Mesh(new THREE.ConeGeometry(3.25, 0.8, 22), materials.valveRed);
   fwRoof.position.set(fwX, 5.4, fwZ);
   g.add(fwRoof);
-  const fwPlate = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.6, 0.72),
-    new THREE.MeshBasicMaterial({
-      map: createNameplateTexture('خزان مياه الإطفاء', 'FIRE WATER TANK', '#7f1d1d', '#fef08a', maxAniso),
-      side: THREE.DoubleSide,
-    }),
-  );
-  fwPlate.position.set(fwX, 6.2, fwZ);
-  g.add(fwPlate);
 
   // برج الاتصالات (West yard)
   const telX = -82.0;
@@ -2300,15 +2161,6 @@ export function buildTankPumpsAndSatelliteZones(
   );
   telBeacon.position.set(telX, 22.3, telZ);
   telGroup.add(telBeacon);
-  const telPlate = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.0, 0.68),
-    new THREE.MeshBasicMaterial({
-      map: createNameplateTexture('برج الاتصالات', 'TELECOM TOWER', '#0f172a', '#fde047', maxAniso),
-      side: THREE.DoubleSide,
-    }),
-  );
-  telPlate.position.set(telX, 3.2, telZ + 2.2);
-  telGroup.add(telPlate);
   tagInteractiveObject(telGroup, 'telecom_tower');
   g.add(telGroup);
   tags.push({
@@ -2333,16 +2185,6 @@ export function buildTankPumpsAndSatelliteZones(
     gPost.position.set(gateX, 2.4, pz);
     gateGroup.add(gPost);
   }
-  const archSign = new THREE.Mesh(
-    new THREE.PlaneGeometry(6.4, 1.15),
-    new THREE.MeshBasicMaterial({
-      map: createNameplateTexture('بوابة الدخول · محطة النور', 'AL-NOOR OIL STATION', '#064e3b', '#fef08a', maxAniso),
-      side: THREE.DoubleSide,
-    }),
-  );
-  archSign.rotation.y = Math.PI / 2;
-  archSign.position.set(gateX, 4.9, gateZ);
-  gateGroup.add(archSign);
   tagInteractiveObject(gateGroup, 'entrance_gate');
   g.add(gateGroup);
   tags.push({
@@ -2383,16 +2225,6 @@ export function buildTankPumpsAndSatelliteZones(
   );
   mpCanopy.position.set(mpX, 3.18, mpZ);
   musterGroup.add(mpCanopy);
-
-  const mpBoard = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.6, 0.95),
-    new THREE.MeshBasicMaterial({
-      map: createNameplateTexture('نقطة التجمع', 'MUSTER POINT · SAFE ZONE', '#064e3b', '#ecfdf5', maxAniso),
-      side: THREE.DoubleSide,
-    }),
-  );
-  mpBoard.position.set(mpX, 3.85, mpZ - 2.6);
-  musterGroup.add(mpBoard);
 
   const mastX = mpX + 4.0;
   const mastZ = mpZ - 2.8;
