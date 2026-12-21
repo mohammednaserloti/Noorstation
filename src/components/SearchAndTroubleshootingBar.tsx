@@ -15,6 +15,7 @@ import {
 import { getAllSearchableEquipment } from '../data/equipmentCatalog';
 import { TROUBLESHOOTING_ITEMS } from '../data/troubleshootingData';
 import { SimulationState } from '../scene/types';
+import { answerWithLocalSmartAssistant } from '../utils/localSmartAssistant';
 
 interface SearchAndTroubleshootingBarProps {
   sim: SimulationState;
@@ -49,6 +50,9 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
   const [query, setQuery] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
   const [aiAnswer, setAiAnswer] = useState<string | null>(null);
+  const [aiSource, setAiSource] = useState<'remote' | 'local' | null>(null);
+  const [aiMatchedProblemId, setAiMatchedProblemId] = useState<string | null>(null);
+  const [aiMatchedEquipmentId, setAiMatchedEquipmentId] = useState<string | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
   const [aiRequestedQuery, setAiRequestedQuery] = useState<string>('');
   const [dropdownMaxH, setDropdownMaxH] = useState<number | null>(null);
@@ -56,6 +60,8 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
   const inputRef = useRef<HTMLInputElement | null>(null);
   const activeAbortRef = useRef<AbortController | null>(null);
   const lastCompletedQueryRef = useRef<string>('');
+  const simRef = useRef<SimulationState>(sim);
+  simRef.current = sim;
 
   useEffect(() => {
     const onPointerDown = (e: PointerEvent) => {
@@ -134,6 +140,17 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
   const hasNoLocalMatches =
     trimmedQuery.length >= 2 && matchedProblems.length === 0 && matchedEquipment.length === 0;
 
+  const applyLocalAssistant = useCallback((cleanQuery: string) => {
+    const local = answerWithLocalSmartAssistant(cleanQuery, simRef.current);
+    lastCompletedQueryRef.current = cleanQuery;
+    setAiAnswer(local.answer);
+    setAiSource('local');
+    setAiMatchedProblemId(local.matchedProblemId ?? null);
+    setAiMatchedEquipmentId(local.matchedEquipmentId ?? null);
+    setAiError(null);
+    setAiLoading(false);
+  }, []);
+
   const runAiSearch = useCallback(async (targetQuery: string, force = false) => {
     const clean = targetQuery.trim();
     if (clean.length < 2) return;
@@ -147,20 +164,20 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
     setAiLoading(true);
     setAiError(null);
     setAiAnswer(null);
+    setAiSource(null);
+    setAiMatchedProblemId(null);
+    setAiMatchedEquipmentId(null);
 
     const url = resolveAiSearchUrl();
     const isStandaloneWithoutBackend =
       Capacitor.isNativePlatform() && url === '/api/search-ai';
 
     if (isStandaloneWithoutBackend) {
-      setAiLoading(false);
-      setAiError(
-        'البحث بالذكاء الاصطناعي يعمل فقط عند فتح التطبيق عبر خادم الويب المتصل بالإنترنت. داخل نسخة الهاتف (APK) يمكنك استخدام البحث المحلي ودليل المشاكل دون إنترنت.',
-      );
+      applyLocalAssistant(clean);
       return;
     }
 
-    const timeoutId = window.setTimeout(() => controller.abort(), 25000);
+    const timeoutId = window.setTimeout(() => controller.abort(), 14000);
     try {
       const resp = await fetch(url, {
         method: 'POST',
@@ -174,42 +191,29 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
         ? ((await resp.json().catch(() => ({}))) as { answer?: string; error?: string })
         : {};
 
-      if (!resp.ok) {
-        if (resp.status === 404 && !contentType.includes('application/json')) {
-          throw new Error(
-            'خدمة البحث بالذكاء الاصطناعي غير متوفرة في هذه النسخة الثابتة (تعمل عند فتح التطبيق عبر خادم الويب).',
-          );
-        }
-        throw new Error(data.error || 'تعذر الحصول على إجابة من الذكاء الاصطناعي.');
-      }
-
       const answerText = (data.answer || '').trim();
-      if (!answerText) {
-        throw new Error('لم يصل رد واضح من خدمة الذكاء الاصطناعي، أعد المحاولة.');
+      if (!resp.ok || !answerText) {
+        if (!controller.signal.aborted) {
+          applyLocalAssistant(clean);
+        }
+        return;
       }
 
       if (!controller.signal.aborted) {
         lastCompletedQueryRef.current = clean;
         setAiAnswer(answerText);
+        setAiSource('remote');
+        setAiLoading(false);
       }
-    } catch (err: unknown) {
+    } catch {
       if (controller.signal.aborted && activeAbortRef.current !== controller) {
         return;
       }
-      const isAbort = err instanceof Error && err.name === 'AbortError';
-      const msg = isAbort
-        ? 'انتهت مهلة الاتصال بخدمة الذكاء الاصطناعي. حاول مرة أخرى.'
-        : err instanceof Error
-          ? err.message
-          : 'تعذر الاتصال بخدمة البحث الذكي حالياً.';
-      setAiError(msg);
+      applyLocalAssistant(clean);
     } finally {
       window.clearTimeout(timeoutId);
-      if (activeAbortRef.current === controller) {
-        setAiLoading(false);
-      }
     }
-  }, []);
+  }, [applyLocalAssistant]);
 
   // Reset AI state when user clears or changes query significantly
   useEffect(() => {
@@ -219,6 +223,9 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
       setAiRequestedQuery('');
       setAiLoading(false);
       setAiAnswer(null);
+      setAiSource(null);
+      setAiMatchedProblemId(null);
+      setAiMatchedEquipmentId(null);
       setAiError(null);
       return;
     }
@@ -227,18 +234,21 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
       activeAbortRef.current?.abort();
       setAiLoading(false);
       setAiAnswer(null);
+      setAiSource(null);
+      setAiMatchedProblemId(null);
+      setAiMatchedEquipmentId(null);
       setAiError(null);
     }
   }, [trimmedQuery, aiRequestedQuery]);
 
-  // Automatic fallback to AI when there are no local matches
+  // Automatic smart answer when there are no exact local matches
   useEffect(() => {
     if (!expanded || !hasNoLocalMatches) return;
     if (lastCompletedQueryRef.current === trimmedQuery) return;
 
     const timer = window.setTimeout(() => {
       void runAiSearch(trimmedQuery);
-    }, 650);
+    }, 380);
 
     return () => {
       window.clearTimeout(timer);
@@ -360,8 +370,13 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-[11px] font-bold text-violet-200">
                 <Sparkles className="h-3.5 w-3.5 text-violet-300 shrink-0" />
-                <span>إجابة الذكاء الاصطناعي</span>
+                <span>المساعد الذكي للمحطة</span>
               </div>
+              {!aiLoading && aiSource && (
+                <span className="text-[10px] text-violet-300/80">
+                  {aiSource === 'remote' ? 'متصل بالخادم' : 'إجابة محلية فورية'}
+                </span>
+              )}
               {!aiLoading && aiError && (
                 <button
                   type="button"
@@ -377,14 +392,46 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
             {aiLoading && (
               <div className="flex items-center gap-2 text-xs text-stone-300">
                 <Loader2 className="h-4 w-4 animate-spin text-violet-300 shrink-0" />
-                <span>جاري البحث بالذكاء الاصطناعي عن «{trimmedQuery}»…</span>
+                <span>جاري البحث عن أفضل إجابة لـ «{trimmedQuery}»…</span>
               </div>
             )}
 
             {!aiLoading && aiAnswer && (
-              <p className="text-xs leading-relaxed text-stone-100 whitespace-pre-line">
-                {aiAnswer}
-              </p>
+              <div className="space-y-2">
+                <p className="text-xs leading-relaxed text-stone-100 whitespace-pre-line">
+                  {aiAnswer}
+                </p>
+                {(aiMatchedEquipmentId || aiMatchedProblemId) && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    {aiMatchedEquipmentId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExpanded(false);
+                          onSelectEquipment(aiMatchedEquipmentId);
+                        }}
+                        className="flex items-center gap-1 rounded-lg border border-emerald-600/70 bg-emerald-950/55 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-900/70 cursor-pointer"
+                      >
+                        <MapPin className="h-3.5 w-3.5 text-emerald-400" />
+                        <span>عرض المعدة في 3D</span>
+                      </button>
+                    )}
+                    {aiMatchedProblemId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExpanded(false);
+                          onOpenTroubleshooting(aiMatchedProblemId);
+                        }}
+                        className="flex items-center gap-1 rounded-lg border border-amber-600/70 bg-amber-950/55 px-2.5 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-900/70 cursor-pointer"
+                      >
+                        <Wrench className="h-3.5 w-3.5 text-amber-400" />
+                        <span>فتح دليل العلاج</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             )}
 
             {!aiLoading && aiError && (

@@ -502,61 +502,52 @@ export function createInitialSimulationState(): SimulationState {
   };
 }
 
-export function saveSimulationState(sim: SimulationState): void {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) return;
-    const payload = {
-      v: 1,
-      testActive: sim.testActive,
-      manifoldToTestOpen: sim.manifoldToTestOpen,
-      manifoldToSep1Open: sim.manifoldToSep1Open,
-      manualValves: sim.manualValves,
-      cvControllers: sim.cvControllers,
-      instrumentAirOk: sim.instrumentAirOk,
-      airHeaderValveOpen: sim.airHeaderValveOpen,
-      powerOk: sim.powerOk,
-      activeElecComp: sim.activeElecComp,
-      dieselRunning: sim.dieselRunning,
-      generatorsRunning: sim.generatorsRunning,
-      airTankBar: sim.airTankBar,
-      airTankDrainOpen: sim.airTankDrainOpen,
-      scrubberDrainOpen: sim.scrubberDrainOpen,
-      sumpPumpRunning: sim.sumpPumpRunning,
-      highFlareLit: sim.highFlareLit,
-      lowFlareLit: sim.lowFlareLit,
-      pumpsRunning: sim.pumpsRunning,
-      pumpsTrippedByLowLevel: sim.pumpsTrippedByLowLevel,
-      pumpsGasCvOpening: sim.pumpsGasCvOpening,
-      pumpsGasSignalPsi: sim.pumpsGasSignalPsi,
-      testPdUpOpen: sim.testPdUpOpen,
-      testPdDownOpen: sim.testPdDownOpen,
-      testPdBypassOpen: sim.testPdBypassOpen,
-      testPdTotalM3: sim.testPdTotalM3,
-      exportTotalM3: sim.exportTotalM3,
-      sumpLevel: sim.sumpLevel,
-      flowTankALevel: sim.flowTankALevel,
-      flowTankBLevel: sim.flowTankBLevel,
-      powerStationBreakerClosed: sim.powerStationBreakerClosed,
-      waterSealLevelPct: sim.waterSealLevelPct,
-      plc: sim.plc,
-      separators: sim.separators,
-      switchgear: sim.switchgear,
-      speed: sim.speed,
-    };
-    window.localStorage.setItem(STATION_STORAGE_KEY, JSON.stringify(payload));
-  } catch {
-    // Ignore storage quota / private mode failures
-  }
+export function buildSimulationSnapshot(sim: SimulationState): Record<string, unknown> {
+  return {
+    v: 1,
+    testActive: sim.testActive,
+    manifoldToTestOpen: sim.manifoldToTestOpen,
+    manifoldToSep1Open: sim.manifoldToSep1Open,
+    manualValves: sim.manualValves,
+    cvControllers: sim.cvControllers,
+    instrumentAirOk: sim.instrumentAirOk,
+    airHeaderValveOpen: sim.airHeaderValveOpen,
+    powerOk: sim.powerOk,
+    activeElecComp: sim.activeElecComp,
+    dieselRunning: sim.dieselRunning,
+    generatorsRunning: sim.generatorsRunning,
+    airTankBar: sim.airTankBar,
+    airTankDrainOpen: sim.airTankDrainOpen,
+    scrubberDrainOpen: sim.scrubberDrainOpen,
+    sumpPumpRunning: sim.sumpPumpRunning,
+    highFlareLit: sim.highFlareLit,
+    lowFlareLit: sim.lowFlareLit,
+    pumpsRunning: sim.pumpsRunning,
+    pumpsTrippedByLowLevel: sim.pumpsTrippedByLowLevel,
+    pumpsGasCvOpening: sim.pumpsGasCvOpening,
+    pumpsGasSignalPsi: sim.pumpsGasSignalPsi,
+    testPdUpOpen: sim.testPdUpOpen,
+    testPdDownOpen: sim.testPdDownOpen,
+    testPdBypassOpen: sim.testPdBypassOpen,
+    testPdTotalM3: sim.testPdTotalM3,
+    exportTotalM3: sim.exportTotalM3,
+    sumpLevel: sim.sumpLevel,
+    flowTankALevel: sim.flowTankALevel,
+    flowTankBLevel: sim.flowTankBLevel,
+    powerStationBreakerClosed: sim.powerStationBreakerClosed,
+    waterSealLevelPct: sim.waterSealLevelPct,
+    plc: sim.plc,
+    separators: sim.separators,
+    switchgear: sim.switchgear,
+    speed: sim.speed,
+  };
 }
 
-export function loadSimulationState(): SimulationState {
+export function applySimulationSnapshot(raw: unknown): SimulationState {
   const base = createInitialSimulationState();
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return base;
-    const raw = window.localStorage.getItem(STATION_STORAGE_KEY);
-    if (!raw) return base;
-    const parsed = JSON.parse(raw) as Partial<SimulationState>;
-    if (!parsed || typeof parsed !== 'object') return base;
+    if (!raw || typeof raw !== 'object') return base;
+    const parsed = raw as Partial<SimulationState>;
 
     const mergedManual = { ...base.manualValves, ...(parsed.manualValves || {}) };
     const mergedCv = { ...base.cvControllers };
@@ -690,6 +681,28 @@ export function loadSimulationState(): SimulationState {
       restored = setManualValveOpening(restored, vid, mergedManual[vid]);
     });
     return restored;
+  } catch {
+    return base;
+  }
+}
+
+export function saveSimulationState(sim: SimulationState): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(STATION_STORAGE_KEY, JSON.stringify(buildSimulationSnapshot(sim)));
+  } catch {
+    // Ignore storage quota / private mode failures
+  }
+}
+
+export function loadSimulationState(): SimulationState {
+  const base = createInitialSimulationState();
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return base;
+    const raw = window.localStorage.getItem(STATION_STORAGE_KEY);
+    if (!raw) return base;
+    const parsed = JSON.parse(raw) as unknown;
+    return applySimulationSnapshot(parsed);
   } catch {
     return base;
   }

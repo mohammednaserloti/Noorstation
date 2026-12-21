@@ -589,10 +589,10 @@ export class StationSceneEngine {
     this.camera.updateProjectionMatrix();
 
     this.controls.enableDamping = !this.isSoftwareGl;
-    this.controls.dampingFactor = 0.095;
-    this.controls.rotateSpeed = 0.75;
-    this.controls.panSpeed = 1.05;
-    this.controls.zoomSpeed = 1.15;
+    this.controls.dampingFactor = 0.072;
+    this.controls.rotateSpeed = 0.9;
+    this.controls.panSpeed = 1.25;
+    this.controls.zoomSpeed = 1.35;
     this.controls.minDistance = 0.65;
     this.controls.maxDistance = 13.8;
     this.controls.minPolarAngle = 0.55;
@@ -708,10 +708,10 @@ export class StationSceneEngine {
     this.camera.fov = 56;
     this.camera.updateProjectionMatrix();
     this.controls.enableDamping = !this.isSoftwareGl;
-    this.controls.dampingFactor = 0.095;
-    this.controls.rotateSpeed = 0.8;
-    this.controls.panSpeed = 1.15;
-    this.controls.zoomSpeed = 1.2;
+    this.controls.dampingFactor = 0.072;
+    this.controls.rotateSpeed = 0.95;
+    this.controls.panSpeed = 1.35;
+    this.controls.zoomSpeed = 1.4;
     this.controls.minDistance = 0.9;
     this.controls.maxDistance = 5.0;
     this.controls.minPolarAngle = 0.65;
@@ -1651,7 +1651,7 @@ export class StationSceneEngine {
         this.touchDragActive = true;
         return;
       }
-      if (dist > (isTouch ? 28 : 12) || dt > (isTouch ? 550 : 420)) {
+      if (dist > (isTouch ? 34 : 12) || dt > (isTouch ? 620 : 420)) {
         this.touchDragActive = true;
         return;
       }
@@ -1717,7 +1717,7 @@ export class StationSceneEngine {
     }
 
     if (this.insidePlcBuilding) {
-      if (dist > (isTouch ? 28 : 12) || dt > (isTouch ? 680 : 450)) {
+      if (dist > (isTouch ? 34 : 12) || dt > (isTouch ? 720 : 450)) {
         this.touchDragActive = true;
         return;
       }
@@ -1734,13 +1734,13 @@ export class StationSceneEngine {
       return;
     }
 
-    if (dist > (isTouch ? 28 : 12) || dt > (isTouch ? 720 : 480)) {
+    if (dist > (isTouch ? 34 : 12) || dt > (isTouch ? 760 : 480)) {
       this.touchDragActive = true;
       return;
     }
     if (!this.selectionEnabled) return;
 
-    const picked = this.raycastAtClientPoint(e.clientX, e.clientY, isTouch ? 18 : 6);
+    const picked = this.raycastAtClientPoint(e.clientX, e.clientY, isTouch ? 24 : 7);
     if (picked.equipmentId) {
       if (picked.equipmentId === 'elec_building') {
         this.audio.playClickSound('elec_building');
@@ -1859,7 +1859,7 @@ export class StationSceneEngine {
     const now = performance.now();
     const dt = now - this.lastTapTime;
     const dist = Math.hypot(t.clientX - this.lastTapPos.x, t.clientY - this.lastTapPos.y);
-    if (dt < 420 && dist < 48) {
+    if (dt < 460 && dist < 56) {
       this.lastTapTime = 0;
       if (this.insidePlcBuilding) {
         const rect = this.renderer.domElement.getBoundingClientRect();
@@ -1871,7 +1871,7 @@ export class StationSceneEngine {
           this.callbacks.onOpenPlcModal?.();
         }
       } else {
-        this.zoomToScreenPoint(t.clientX, t.clientY, 18);
+        this.zoomToScreenPoint(t.clientX, t.clientY, 24);
       }
     } else {
       this.lastTapTime = now;
@@ -2260,10 +2260,11 @@ export class StationSceneEngine {
   }
 
   private applyOutdoorControlTuning(): void {
-    this.controls.dampingFactor = 0.085;
-    this.controls.rotateSpeed = 0.9;
-    this.controls.panSpeed = 1.75;
-    this.controls.zoomSpeed = 1.65;
+    this.controls.enableDamping = !this.isSoftwareGl;
+    this.controls.dampingFactor = 0.068;
+    this.controls.rotateSpeed = 1.05;
+    this.controls.panSpeed = 1.95;
+    this.controls.zoomSpeed = 1.85;
     this.controls.minDistance = 2.2;
     this.controls.maxDistance = 640;
     this.controls.minPolarAngle = 0.08;

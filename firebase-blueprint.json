@@ -1,0 +1,115 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile for authenticated NOOR SIMU operators. Strictly isolated to the owning user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "description": "User email address (PII, owner-read only).",
+          "format": "email",
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Optional display name shown in account modal.",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of initial profile creation (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update."
+        }
+      },
+      "required": ["uid", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "StationSnapshot": {
+      "title": "StationSnapshot",
+      "description": "Cloud-saved simulation state and operator UI preferences owned by a single verified user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning user (immutable).",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "schemaVersion": {
+          "type": "integer",
+          "description": "Snapshot schema version (currently 1)."
+        },
+        "label": {
+          "type": "string",
+          "description": "Arabic label describing this saved state.",
+          "maxLength": 80
+        },
+        "stateData": {
+          "type": "object",
+          "description": "Native Firestore map containing the serialized simulation state fields (valves, pumps, controllers, switchgear, PLC, separators)."
+        },
+        "cameraMode": {
+          "type": "string",
+          "enum": ["orbit", "buttons"],
+          "description": "Saved camera control mode preference."
+        },
+        "atmoPreset": {
+          "type": "string",
+          "enum": ["auto", "day", "night", "cloudy", "fog", "night_fog", "rain", "storm", "dust"],
+          "description": "Saved weather/lighting preset."
+        },
+        "dockOpen": {
+          "type": "boolean",
+          "description": "Whether the bottom camera dock is expanded."
+        },
+        "selectionEnabled": {
+          "type": "boolean",
+          "description": "Whether tapping 3D equipment selection is enabled."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the snapshot was first created (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the snapshot was last saved."
+        }
+      },
+      "required": [
+        "ownerId",
+        "schemaVersion",
+        "label",
+        "stateData",
+        "cameraMode",
+        "atmoPreset",
+        "dockOpen",
+        "selectionEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private profile document storing PII (email) readable and writable only by the owning user."
+    },
+    "/users/{userId}/saves/{saveId}": {
+      "schema": { "$ref": "#/entities/StationSnapshot" },
+      "description": "User-owned station simulation snapshot (e.g. saves/latest) storing native simulation state and preferences."
+    }
+  }
+}

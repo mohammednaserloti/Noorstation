@@ -27,17 +27,25 @@ import {
   Monitor,
   Moon,
   MousePointerClick,
-  Move,
   Play,
   PointerOff,
   RotateCcw,
   Sun,
+  User as UserIcon,
   UserCheck,
   Wind,
   X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
+import {
+  auth,
+  deleteStationSnapshotFromCloud,
+  loadStationSnapshotFromCloud,
+  saveStationSnapshotToCloud,
+} from './firebase';
+import { AccountAuthModal } from './components/AccountAuthModal';
 import { initLiveUpdater, type OtaUpdateInfo } from './utils/otaUpdater';
 import { initUpdateNotificationSystem } from './utils/updateNotifications';
 import { TankPumpsWalkthroughCard } from './components/TankPumpsWalkthroughCard';
@@ -60,6 +68,7 @@ import {
   SwitchgearBayId,
 } from './scene/types';
 import {
+  applySimulationSnapshot,
   clearAllSwitchgearFaults,
   clearRoFault,
   injectFaultScenario,
@@ -196,6 +205,13 @@ export default function App() {
   const [videoPlaying, setVideoPlaying] = useState(false);
   const [readyToInitEngine, setReadyToInitEngine] = useState(false);
   const [readyOtaUpdate, setReadyOtaUpdate] = useState<OtaUpdateInfo | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [authUser, setAuthUser] = useState<FirebaseUser | null>(null);
+  const [authEmailVerified, setAuthEmailVerified] = useState(false);
+  const [showAccountModal, setShowAccountModal] = useState(false);
+  const [lastCloudSaveMs, setLastCloudSaveMs] = useState<number | null>(null);
+  const [hasCloudSave, setHasCloudSave] = useState(false);
+  const [cloudBusy, setCloudBusy] = useState<'none' | 'save' | 'load' | 'delete'>('none');
   const introVideoRef = useRef<HTMLVideoElement | null>(null);
   const showIntroRef = useRef(true);
   showIntroRef.current = showIntroVideo;
@@ -206,6 +222,42 @@ export default function App() {
       setReadyOtaUpdate(info);
     });
   }, []);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (u) => {
+      setAuthUser(u);
+      setAuthEmailVerified(Boolean(u?.emailVerified));
+      setAuthReady(true);
+      if (!u || !u.emailVerified) {
+        setHasCloudSave(false);
+        setLastCloudSaveMs(null);
+      }
+    });
+    return unsub;
+  }, []);
+
+  const authUid = authUser?.uid;
+  useEffect(() => {
+    if (!authReady || !authUser || !authUid || !authEmailVerified) return;
+    let cancelled = false;
+    void loadStationSnapshotFromCloud(authUser)
+      .then((snap) => {
+        if (cancelled) return;
+        if (snap) {
+          setHasCloudSave(true);
+          setLastCloudSaveMs(snap.updatedAtMs);
+        } else {
+          setHasCloudSave(false);
+          setLastCloudSaveMs(null);
+        }
+      })
+      .catch(() => {
+        // Handled cleanly inside firebase.ts error logger; leave UI usable offline
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, authUid, authEmailVerified, authUser]);
 
   // Lock full app viewport height so the mobile soft keyboard never pushes up the screen, 3D view, or camera buttons
   useEffect(() => {
@@ -932,6 +984,66 @@ export default function App() {
     }
   };
 
+  const handleSaveCloudSnapshot = async () => {
+    if (!authUser || !authEmailVerified) {
+      throw new Error('فعّل بريدك الإلكتروني أولاً قبل الحفظ السحابي.');
+    }
+    setCloudBusy('save');
+    try {
+      const res = await saveStationSnapshotToCloud(authUser, simState, {
+        cameraMode,
+        atmoPreset,
+        dockOpen,
+        selectionEnabled,
+        label: 'الحالة الأخيرة للمحطة',
+      });
+      setHasCloudSave(true);
+      setLastCloudSaveMs(res.updatedAtMs);
+      handleNotifyTask('تم حفظ حالة المحطة وإعداداتك في السحابة.');
+    } finally {
+      setCloudBusy('none');
+    }
+  };
+
+  const handleRestoreCloudSnapshot = async () => {
+    if (!authUser || !authEmailVerified) return;
+    setCloudBusy('load');
+    try {
+      const snap = await loadStationSnapshotFromCloud(authUser);
+      if (!snap) {
+        setHasCloudSave(false);
+        setLastCloudSaveMs(null);
+        throw new Error('لا توجد نسخة محفوظة في السحابة حالياً.');
+      }
+      const restored = applySimulationSnapshot(snap.stateData);
+      engineRef.current?.updateSimulation(() => restored);
+      setCameraMode(snap.cameraMode);
+      engineRef.current?.setCameraMode(snap.cameraMode);
+      setAtmoPreset(snap.atmoPreset);
+      setDockOpen(snap.dockOpen);
+      setSelectionEnabled(snap.selectionEnabled);
+      engineRef.current?.setSelectionEnabled(snap.selectionEnabled);
+      setHasCloudSave(true);
+      setLastCloudSaveMs(snap.updatedAtMs);
+      handleNotifyTask('تمت استعادة حالة المحطة وإعداداتك من السحابة.');
+    } finally {
+      setCloudBusy('none');
+    }
+  };
+
+  const handleDeleteCloudSnapshot = async () => {
+    if (!authUser || !authEmailVerified) return;
+    setCloudBusy('delete');
+    try {
+      await deleteStationSnapshotFromCloud(authUser);
+      setHasCloudSave(false);
+      setLastCloudSaveMs(null);
+      handleNotifyTask('تم حذف النسخة السحابية.');
+    } finally {
+      setCloudBusy('none');
+    }
+  };
+
   const handleNavigateFaultGuide = (guide: FaultGuideEntry) => {
     setShowFaultPicker(false);
     setShowTroubleshooting(false);
@@ -1488,6 +1600,36 @@ export default function App() {
                   </div>
                 )}
               </div>
+
+              {/* Account / Email Login & Cloud Save Button */}
+              <button
+                type="button"
+                onClick={() => {
+                  setWeatherMenuOpen(false);
+                  setShowAccountModal(true);
+                }}
+                className={`relative flex h-[40px] w-[40px] items-center justify-center rounded-xl border transition-colors shadow-lg cursor-pointer shrink-0 ${
+                  authEmailVerified
+                    ? 'border-emerald-600/80 bg-stone-900/92 text-emerald-300 hover:bg-stone-800'
+                    : authUser
+                      ? 'border-amber-500/80 bg-stone-900/92 text-amber-300 hover:bg-stone-800'
+                      : 'border-stone-700/80 bg-stone-900/92 text-sky-300 hover:bg-stone-800'
+                }`}
+                title={
+                  authEmailVerified
+                    ? `الحساب: ${authUser?.email ?? ''} (حفظ سحابي جاهز)`
+                    : authUser
+                      ? 'بانتظار تفعيل البريد الإلكتروني'
+                      : 'تسجيل الدخول بالإيميل والحفظ السحابي'
+                }
+                aria-label="الحساب والحفظ السحابي"
+              >
+                {authEmailVerified ? (
+                  <UserCheck className="h-4 w-4" />
+                ) : (
+                  <UserIcon className="h-4 w-4" />
+                )}
+              </button>
             </div>
 
             <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
@@ -1916,18 +2058,28 @@ export default function App() {
             </div>
           )}
 
-          {/* On-Screen Directional 360 Camera Buttons Pad */}
+          {/* On-Screen Directional 360 Camera Buttons Pad (48px mobile touch targets) */}
           {cameraMode === 'buttons' && (
-            <div className="pointer-events-auto select-none touch-none absolute left-3 bottom-36 sm:bottom-32 z-20 rounded-2xl border border-stone-700/90 bg-stone-900/92 p-3 shadow-xl">
-              <div className="text-[11px] font-medium text-stone-400 mb-2 text-center">
-                توجيه الكاميرا 360°
+            <div className="pointer-events-auto select-none touch-none absolute left-3 bottom-32 sm:bottom-28 z-20 rounded-2xl border border-stone-700/90 bg-stone-900/94 p-3 shadow-2xl">
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="text-[11px] font-bold text-stone-300">
+                  التحكم 360°
+                </span>
+                <button
+                  type="button"
+                  onClick={handleToggleCameraMode}
+                  className="flex h-6 w-6 items-center justify-center rounded-lg text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer"
+                  aria-label="إخفاء أزرار التوجيه"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
               </div>
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-3 gap-2">
                 <div />
                 <button
                   type="button"
                   {...bindHoldButton('up')}
-                  className="flex h-11 w-11 items-center justify-center rounded-lg border border-stone-700 bg-stone-800 text-stone-100 active:bg-amber-500 active:text-stone-950 cursor-pointer"
+                  className="flex h-12 w-12 items-center justify-center rounded-xl border border-stone-700 bg-stone-800 text-stone-100 active:bg-amber-500 active:text-stone-950 cursor-pointer"
                   aria-label="أعلى"
                 >
                   <ArrowUp className="h-5 w-5" />
@@ -1935,7 +2087,7 @@ export default function App() {
                 <button
                   type="button"
                   {...bindHoldButton('zoomIn')}
-                  className="flex h-11 w-11 items-center justify-center rounded-lg border border-stone-700 bg-stone-800 text-amber-300 active:bg-amber-500 active:text-stone-950 cursor-pointer"
+                  className="flex h-12 w-12 items-center justify-center rounded-xl border border-stone-700 bg-stone-800 text-amber-300 active:bg-amber-500 active:text-stone-950 cursor-pointer"
                   aria-label="تقريب"
                 >
                   <ZoomIn className="h-5 w-5" />
@@ -1944,7 +2096,7 @@ export default function App() {
                 <button
                   type="button"
                   {...bindHoldButton('right')}
-                  className="flex h-11 w-11 items-center justify-center rounded-lg border border-stone-700 bg-stone-800 text-stone-100 active:bg-amber-500 active:text-stone-950 cursor-pointer"
+                  className="flex h-12 w-12 items-center justify-center rounded-xl border border-stone-700 bg-stone-800 text-stone-100 active:bg-amber-500 active:text-stone-950 cursor-pointer"
                   aria-label="يمين"
                 >
                   <ArrowRight className="h-5 w-5" />
@@ -1952,7 +2104,7 @@ export default function App() {
                 <button
                   type="button"
                   {...bindHoldButton('down')}
-                  className="flex h-11 w-11 items-center justify-center rounded-lg border border-stone-700 bg-stone-800 text-stone-100 active:bg-amber-500 active:text-stone-950 cursor-pointer"
+                  className="flex h-12 w-12 items-center justify-center rounded-xl border border-stone-700 bg-stone-800 text-stone-100 active:bg-amber-500 active:text-stone-950 cursor-pointer"
                   aria-label="أسفل"
                 >
                   <ArrowDown className="h-5 w-5" />
@@ -1960,7 +2112,7 @@ export default function App() {
                 <button
                   type="button"
                   {...bindHoldButton('left')}
-                  className="flex h-11 w-11 items-center justify-center rounded-lg border border-stone-700 bg-stone-800 text-stone-100 active:bg-amber-500 active:text-stone-950 cursor-pointer"
+                  className="flex h-12 w-12 items-center justify-center rounded-xl border border-stone-700 bg-stone-800 text-stone-100 active:bg-amber-500 active:text-stone-950 cursor-pointer"
                   aria-label="يسار"
                 >
                   <ArrowLeft className="h-5 w-5" />
@@ -1969,16 +2121,16 @@ export default function App() {
                 <button
                   type="button"
                   {...bindHoldButton('panRight')}
-                  className="flex h-11 w-11 items-center justify-center rounded-lg border border-stone-700 bg-stone-800/70 text-sky-300 active:bg-amber-500 active:text-stone-950 cursor-pointer"
+                  className="flex h-12 w-12 items-center justify-center rounded-xl border border-stone-700 bg-stone-800/80 text-xs font-bold text-sky-300 active:bg-amber-500 active:text-stone-950 cursor-pointer"
                   title="تحريك لليمين"
                   aria-label="تحريك لليمين"
                 >
-                  <Move className="h-4 w-4" />
+                  يمين
                 </button>
                 <button
                   type="button"
                   {...bindHoldButton('panForward')}
-                  className="flex h-11 w-11 items-center justify-center rounded-lg border border-stone-700 bg-stone-800/70 text-xs font-medium text-sky-300 active:bg-amber-500 active:text-stone-950 cursor-pointer"
+                  className="flex h-12 w-12 items-center justify-center rounded-xl border border-stone-700 bg-stone-800/80 text-xs font-bold text-sky-300 active:bg-amber-500 active:text-stone-950 cursor-pointer"
                   title="تحريك للأمام"
                 >
                   أمام
@@ -1986,7 +2138,7 @@ export default function App() {
                 <button
                   type="button"
                   {...bindHoldButton('zoomOut')}
-                  className="flex h-11 w-11 items-center justify-center rounded-lg border border-stone-700 bg-stone-800 text-amber-300 active:bg-amber-500 active:text-stone-950 cursor-pointer"
+                  className="flex h-12 w-12 items-center justify-center rounded-xl border border-stone-700 bg-stone-800 text-amber-300 active:bg-amber-500 active:text-stone-950 cursor-pointer"
                   aria-label="تبعيد"
                 >
                   <ZoomOut className="h-5 w-5" />
@@ -1995,7 +2147,7 @@ export default function App() {
                 <button
                   type="button"
                   {...bindHoldButton('panLeft')}
-                  className="flex h-11 w-11 items-center justify-center rounded-lg border border-stone-700 bg-stone-800/70 text-xs font-medium text-sky-300 active:bg-amber-500 active:text-stone-950 cursor-pointer"
+                  className="flex h-12 w-12 items-center justify-center rounded-xl border border-stone-700 bg-stone-800/80 text-xs font-bold text-sky-300 active:bg-amber-500 active:text-stone-950 cursor-pointer"
                   title="تحريك لليسار"
                 >
                   يسار
@@ -2003,7 +2155,7 @@ export default function App() {
                 <button
                   type="button"
                   {...bindHoldButton('panBack')}
-                  className="flex h-11 w-11 items-center justify-center rounded-lg border border-stone-700 bg-stone-800/70 text-xs font-medium text-sky-300 active:bg-amber-500 active:text-stone-950 cursor-pointer"
+                  className="flex h-12 w-12 items-center justify-center rounded-xl border border-stone-700 bg-stone-800/80 text-xs font-bold text-sky-300 active:bg-amber-500 active:text-stone-950 cursor-pointer"
                   title="تحريك للخلف"
                 >
                   خلف
@@ -2011,7 +2163,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleResetCamera}
-                  className="flex h-11 w-11 items-center justify-center rounded-lg border border-stone-700 bg-stone-800 text-stone-200 active:bg-amber-500 active:text-stone-950 cursor-pointer"
+                  className="flex h-12 w-12 items-center justify-center rounded-xl border border-stone-700 bg-stone-800 text-stone-200 active:bg-amber-500 active:text-stone-950 cursor-pointer"
                   title="إعادة الكاميرا"
                   aria-label="إعادة الكاميرا"
                 >
@@ -2026,74 +2178,71 @@ export default function App() {
             <button
               type="button"
               onClick={() => setDockOpen((o) => !o)}
-              className="pointer-events-auto mb-1 flex items-center gap-1.5 rounded-t-xl border border-b-0 border-stone-700/80 bg-stone-900/92 px-3.5 py-1 text-xs font-medium text-stone-300 hover:text-stone-50 cursor-pointer"
+              className="pointer-events-auto mb-1 flex min-h-[34px] items-center gap-1.5 rounded-t-xl border border-b-0 border-stone-700/80 bg-stone-900/94 px-4 py-1 text-xs font-bold text-stone-200 hover:text-stone-50 cursor-pointer"
             >
               {dockOpen ? (
                 <>
-                  <ChevronDown className="h-3.5 w-3.5" />
+                  <ChevronDown className="h-4 w-4" />
                   <span>إخفاء شريط الكاميرا</span>
                 </>
               ) : (
                 <>
-                  <ChevronUp className="h-3.5 w-3.5" />
+                  <ChevronUp className="h-4 w-4" />
                   <span>إظهار شريط الكاميرا</span>
                 </>
               )}
             </button>
 
             {dockOpen && (
-              <div className="pointer-events-auto w-full max-w-[940px] rounded-2xl border border-stone-700/85 bg-stone-900/92 p-2.5 shadow-2xl">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={handleToggleCameraMode}
-                      className="flex min-h-[36px] items-center gap-1.5 rounded-lg border border-stone-700 bg-stone-800 px-3 py-1.5 text-xs font-medium text-amber-300 hover:bg-stone-700 whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      {cameraMode === 'orbit' ? (
-                        <>
-                          <Hand className="h-3.5 w-3.5" />
-                          <span>360° لمسي</span>
-                        </>
-                      ) : (
-                        <>
-                          <Gamepad2 className="h-3.5 w-3.5" />
-                          <span>أزرار الشاشة</span>
-                        </>
-                      )}
-                    </button>
+              <div className="pointer-events-auto w-full max-w-[960px] rounded-2xl border border-stone-700/85 bg-stone-900/94 p-2 shadow-2xl">
+                <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto touch-pan-x py-0.5">
+                  <button
+                    type="button"
+                    onClick={handleToggleCameraMode}
+                    className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-stone-700 bg-stone-800 px-3 py-1.5 text-xs font-bold text-amber-300 hover:bg-stone-700 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    {cameraMode === 'orbit' ? (
+                      <>
+                        <Hand className="h-4 w-4" />
+                        <span>360° لمسي</span>
+                      </>
+                    ) : (
+                      <>
+                        <Gamepad2 className="h-4 w-4" />
+                        <span>أزرار الشاشة</span>
+                      </>
+                    )}
+                  </button>
 
-                    <button
-                      type="button"
-                      onClick={handleResetCamera}
-                      className="flex min-h-[36px] items-center gap-1 rounded-lg border border-stone-700 bg-stone-800 px-2.5 py-1.5 text-xs font-medium text-stone-200 hover:bg-stone-700 whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      <span>إعادة</span>
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={handleResetCamera}
+                    className="flex min-h-[42px] items-center gap-1 rounded-xl border border-stone-700 bg-stone-800 px-3 py-1.5 text-xs font-bold text-stone-200 hover:bg-stone-700 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                    <span>إعادة</span>
+                  </button>
 
-                  {/* Preset Viewpoints */}
-                  <div className="flex items-center gap-1 overflow-x-auto py-0.5">
-                    <Compass className="h-3.5 w-3.5 text-stone-400 shrink-0 ml-1" />
-                    {CAMERA_PRESETS.map((preset) => {
-                      const active = activePreset === preset.id;
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          onClick={() => handlePresetClick(preset.id)}
-                          className={`min-h-[36px] rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                            active
-                              ? 'bg-amber-500 text-stone-950 font-bold'
-                              : 'bg-stone-800/90 text-stone-300 hover:bg-stone-700'
-                          }`}
-                        >
-                          {preset.labelAr}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <div className="h-6 w-px bg-stone-700/80 shrink-0 mx-0.5" />
+
+                  <Compass className="h-4 w-4 text-stone-400 shrink-0" />
+                  {CAMERA_PRESETS.map((preset) => {
+                    const active = activePreset === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => handlePresetClick(preset.id)}
+                        className={`min-h-[42px] rounded-xl px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          active
+                            ? 'bg-amber-500 text-stone-950'
+                            : 'bg-stone-800/90 text-stone-200 hover:bg-stone-700'
+                        }`}
+                      >
+                        {preset.labelAr}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -2349,6 +2498,24 @@ export default function App() {
           </div>
         );
       })()}
+
+      <AccountAuthModal
+        open={showAccountModal}
+        user={authUser}
+        emailVerified={authEmailVerified}
+        authReady={authReady}
+        lastSavedAtMs={lastCloudSaveMs}
+        hasCloudSave={hasCloudSave}
+        busyAction={cloudBusy}
+        onClose={() => setShowAccountModal(false)}
+        onSaveCloud={handleSaveCloudSnapshot}
+        onRestoreCloud={handleRestoreCloudSnapshot}
+        onDeleteCloud={handleDeleteCloudSnapshot}
+        onUserRefreshed={(u) => {
+          setAuthUser(u);
+          setAuthEmailVerified(Boolean(u?.emailVerified));
+        }}
+      />
     </div>
   );
 }
