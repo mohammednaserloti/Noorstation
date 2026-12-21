@@ -10,8 +10,6 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
-  Bell,
-  BookOpen,
   Building2,
   CheckCircle2,
   ChevronDown,
@@ -41,21 +39,8 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { initLiveUpdater, type OtaUpdateInfo } from './utils/otaUpdater';
-import {
-  initUpdateNotificationSystem,
-  notifyPhoneAboutUpdate,
-} from './utils/updateNotifications';
-import {
-  APP_UPDATE_SUMMARY_AR,
-  APP_UPDATE_VERSION,
-  UPDATE_NOTICE_STORAGE_KEY,
-} from './data/updateNotes';
-import { UpdateNoticeModal } from './components/UpdateNoticeModal';
+import { initUpdateNotificationSystem } from './utils/updateNotifications';
 import { TankPumpsWalkthroughCard } from './components/TankPumpsWalkthroughCard';
-import {
-  OperatingGuideTab,
-  OperatingStepsGuideModal,
-} from './components/OperatingStepsGuideModal';
 import { TANK_PUMPS_WALKTHROUGH_STEPS } from './data/tankPumpsWalkthroughSteps';
 const APP_ICON_URL = './assets/aistudio/icon_05b049dc.jpg';
 const INTRO_VIDEO_URL = './assets/aistudio/video__17__d5d7d8fc.mp4';
@@ -109,7 +94,6 @@ import {
   PipePathPopup,
   SeparatorPopup,
 } from './components/StationPopups';
-import { DepartmentMenusBar } from './components/DepartmentMenusBar';
 import { FaultSimulationModal } from './components/FaultSimulationModal';
 import { TroubleshootingModal } from './components/TroubleshootingModal';
 import { CalibrationModuleId } from './data/calibrationModules';
@@ -172,8 +156,6 @@ export default function App() {
   const [ruhrModalTab, setRuhrModalTab] = useState<RuhrModalTab>('info');
   const [ruhrWalkthroughStep, setRuhrWalkthroughStep] = useState<number | null>(null);
   const [tankPumpsWalkthroughStep, setTankPumpsWalkthroughStep] = useState<number | null>(null);
-  const [showOperatingGuide, setShowOperatingGuide] = useState(false);
-  const [operatingGuideTab, setOperatingGuideTab] = useState<OperatingGuideTab>('tank_pumps');
   const liveBaseAtmosphereRef = useRef<LiveAtmosphereState>(buildClockFallbackAtmosphere());
   const [atmoPreset, setAtmoPreset] = useState<AtmospherePresetId>('auto');
   const [atmosphere, setAtmosphere] = useState<LiveAtmosphereState>(() =>
@@ -213,45 +195,97 @@ export default function App() {
   const [showIntroVideo, setShowIntroVideo] = useState(true);
   const [videoPlaying, setVideoPlaying] = useState(false);
   const [readyToInitEngine, setReadyToInitEngine] = useState(false);
-  const [showUpdateNotice, setShowUpdateNotice] = useState<boolean>(() => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get('showUpdates') === '1') return true;
-      return window.localStorage.getItem(UPDATE_NOTICE_STORAGE_KEY) !== APP_UPDATE_VERSION;
-    } catch {
-      return true;
-    }
-  });
   const [readyOtaUpdate, setReadyOtaUpdate] = useState<OtaUpdateInfo | null>(null);
   const introVideoRef = useRef<HTMLVideoElement | null>(null);
   const showIntroRef = useRef(true);
   showIntroRef.current = showIntroVideo;
 
   useEffect(() => {
-    void initUpdateNotificationSystem(() => {
-      setShowUpdateNotice(true);
-    });
-
-    // Notify phone OS bar once per new installed app version (if permission already granted)
-    void notifyPhoneAboutUpdate({
-      version: APP_UPDATE_VERSION,
-      title: `تم تحديث محطة النور (v${APP_UPDATE_VERSION})`,
-      body: APP_UPDATE_SUMMARY_AR,
-    });
-
+    void initUpdateNotificationSystem();
     void initLiveUpdater((info) => {
       setReadyOtaUpdate(info);
     });
   }, []);
 
-  const handleDismissUpdateNotice = () => {
-    try {
-      window.localStorage.setItem(UPDATE_NOTICE_STORAGE_KEY, APP_UPDATE_VERSION);
-    } catch {
-      // Ignore storage write errors in private/restricted environments
-    }
-    setShowUpdateNotice(false);
-  };
+  // Lock full app viewport height so the mobile soft keyboard never pushes up the screen, 3D view, or camera buttons
+  useEffect(() => {
+    let lockedWidth = window.innerWidth;
+    let lockedHeight = window.innerHeight;
+    const applyHeight = (h: number) => {
+      if (h > 100) {
+        document.documentElement.style.setProperty('--app-vh', `${Math.round(h)}px`);
+      }
+    };
+    const isInputFocused = () => {
+      const el = document.activeElement;
+      return (
+        el instanceof HTMLInputElement ||
+        el instanceof HTMLTextAreaElement ||
+        (el instanceof HTMLElement && el.isContentEditable)
+      );
+    };
+    const forceScrollZero = () => {
+      if (window.scrollY !== 0 || window.scrollX !== 0) {
+        window.scrollTo(0, 0);
+      }
+      if (document.documentElement.scrollTop !== 0) {
+        document.documentElement.scrollTop = 0;
+      }
+      if (document.body.scrollTop !== 0) {
+        document.body.scrollTop = 0;
+      }
+    };
+    const syncViewport = () => {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const widthChanged = Math.abs(w - lockedWidth) > 12;
+      if (widthChanged) {
+        lockedWidth = w;
+        lockedHeight = h;
+        applyHeight(h);
+        forceScrollZero();
+        return;
+      }
+      // Freeze locked height whenever a text input is focused or height abruptly drops (soft keyboard)
+      if (isInputFocused() || h < lockedHeight * 0.8) {
+        forceScrollZero();
+        return;
+      }
+      lockedHeight = h;
+      applyHeight(h);
+      forceScrollZero();
+    };
+    const onOrientationChange = () => {
+      window.setTimeout(() => {
+        lockedWidth = window.innerWidth;
+        lockedHeight = window.innerHeight;
+        applyHeight(lockedHeight);
+        forceScrollZero();
+      }, 220);
+    };
+    const onFocusIn = () => {
+      window.setTimeout(forceScrollZero, 0);
+      window.setTimeout(forceScrollZero, 150);
+    };
+
+    applyHeight(lockedHeight);
+    window.addEventListener('resize', syncViewport);
+    window.addEventListener('scroll', forceScrollZero, { passive: true });
+    window.addEventListener('orientationchange', onOrientationChange);
+    document.addEventListener('focusin', onFocusIn);
+    const vv = window.visualViewport;
+    vv?.addEventListener('resize', syncViewport);
+    vv?.addEventListener('scroll', forceScrollZero);
+
+    return () => {
+      window.removeEventListener('resize', syncViewport);
+      window.removeEventListener('scroll', forceScrollZero);
+      window.removeEventListener('orientationchange', onOrientationChange);
+      document.removeEventListener('focusin', onFocusIn);
+      vv?.removeEventListener('resize', syncViewport);
+      vv?.removeEventListener('scroll', forceScrollZero);
+    };
+  }, []);
 
   useEffect(() => {
     if (!showIntroVideo) {
@@ -371,7 +405,6 @@ export default function App() {
         setShowElecDialog(true);
       },
       onOpenRuhrModal: () => {
-        setShowOperatingGuide(false);
         setShowPlcModal(false);
         setShowElecControlWindow(false);
         setShowElecDialog(false);
@@ -387,7 +420,6 @@ export default function App() {
         setInsidePlcRoom(inside);
       },
       onOpenPlcModal: () => {
-        setShowOperatingGuide(false);
         setShowRuhrModal(false);
         setShowElecControlWindow(false);
         setShowElecDialog(false);
@@ -453,7 +485,6 @@ export default function App() {
     selectedPipe,
     showElecDialog,
     showInstDialog,
-    showOperatingGuide,
     showPlcModal,
     showRuhrModal,
     showElecControlWindow,
@@ -483,7 +514,6 @@ export default function App() {
     setShowElecControlWindow(false);
     setShowFaultPicker(false);
     setShowTroubleshooting(false);
-    setShowOperatingGuide(false);
     setShowElecDialog(false);
     setShowInstDialog(false);
     setSelectedEquipmentId(null);
@@ -699,7 +729,6 @@ export default function App() {
     setShowPlcModal(false);
     setShowElecControlWindow(false);
     setShowRuhrModal(false);
-    setShowOperatingGuide(false);
     setRuhrWalkthroughStep(null);
     setTankPumpsWalkthroughStep(null);
     engineRef.current?.setHighlightedSgControl(null);
@@ -824,7 +853,6 @@ export default function App() {
   const handleLaunchFault = (scenario: Exclude<ActiveFaultScenario, 'none'>) => {
     setShowFaultPicker(false);
     setShowTroubleshooting(false);
-    setShowOperatingGuide(false);
     setTankPumpsWalkthroughStep(null);
     setRuhrWalkthroughStep(null);
     setGuidedCalibration(null);
@@ -874,7 +902,6 @@ export default function App() {
     setShowPlcModal(false);
     setShowElecControlWindow(false);
     setShowRuhrModal(false);
-    setShowOperatingGuide(false);
     setTankPumpsWalkthroughStep(null);
     setRuhrWalkthroughStep(null);
     engineRef.current?.setHighlightedSgControl(null);
@@ -1000,7 +1027,7 @@ export default function App() {
           engineRef.current?.playUiClick();
         }
       }}
-      className="relative w-full h-full overflow-hidden bg-stone-950 text-stone-100"
+      className="fixed top-0 left-0 right-0 w-full h-[var(--app-vh,100dvh)] overflow-hidden bg-stone-950 text-stone-100"
     >
       {/* Isolated 3D WebGL Viewport Container */}
       <div
@@ -1054,7 +1081,7 @@ export default function App() {
       )}
 
       {/* Discreet Banner When a Background OTA Station Update Has Downloaded */}
-      {!showIntroVideo && readyOtaUpdate && !showUpdateNotice && (
+      {!showIntroVideo && readyOtaUpdate && (
         <div className="pointer-events-auto fixed bottom-4 sm:bottom-6 inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[460px] z-50 rounded-2xl border border-amber-500/75 bg-stone-900/98 p-3.5 text-stone-100 shadow-2xl">
           <div className="flex items-start justify-between gap-2.5">
             <div className="min-w-0 space-y-0.5 text-right">
@@ -1078,13 +1105,6 @@ export default function App() {
           <div className="mt-2.5 flex items-center justify-end gap-2">
             <button
               type="button"
-              onClick={() => setShowUpdateNotice(true)}
-              className="rounded-xl border border-amber-500/45 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/20 cursor-pointer transition-colors"
-            >
-              التفاصيل
-            </button>
-            <button
-              type="button"
               onClick={() => setReadyOtaUpdate(null)}
               className="rounded-xl border border-stone-700 bg-stone-800 px-3 py-1.5 text-xs font-medium text-stone-300 hover:bg-stone-700 cursor-pointer transition-colors"
             >
@@ -1101,16 +1121,6 @@ export default function App() {
             </button>
           </div>
         </div>
-      )}
-
-      {/* Detailed Station Updates & Phone Notifications Dialog */}
-      {!showIntroVideo && showUpdateNotice && (
-        <UpdateNoticeModal
-          appIconUrl={APP_ICON_URL}
-          readyOtaUpdate={readyOtaUpdate}
-          onUpdateFound={(info) => setReadyOtaUpdate(info)}
-          onDismiss={handleDismissUpdateNotice}
-        />
       )}
 
       {/* Redesigned Entry Screen over Live 360° Rotating Station */}
@@ -1172,15 +1182,6 @@ export default function App() {
                   <span>نبذة عن المصمم</span>
                 </button>
               </div>
-
-              <button
-                type="button"
-                onClick={() => setShowUpdateNotice(true)}
-                className="flex w-full min-h-[40px] items-center justify-center gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2 text-xs font-semibold text-amber-200 transition-colors hover:border-amber-400/65 hover:bg-amber-500/20 cursor-pointer"
-              >
-                <Bell className="h-3.5 w-3.5 shrink-0" />
-                <span>سجل التحديثات وإشعارات الهاتف (v{APP_UPDATE_VERSION})</span>
-              </button>
             </div>
           </div>
 
@@ -1490,16 +1491,6 @@ export default function App() {
             </div>
 
             <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
-              {/* Combined Departments Icon-Only Button */}
-              <DepartmentMenusBar
-                sim={simState}
-                onUpdateSim={(updater) => engineRef.current?.updateSimulation(updater)}
-                onFocusEquipment={handleFocusAndInspect}
-                onGoToPreset={handlePresetClick}
-                onNotifyTask={handleNotifyTask}
-                onRequestResetStation={() => setShowResetConfirm(true)}
-              />
-
               {/* Toggle Element Click Selection (for easy touch navigation) */}
               <button
                 type="button"
@@ -1555,29 +1546,6 @@ export default function App() {
                   }`}
                 />
                 <span className="hidden sm:inline">المحاكاة والأعطال</span>
-              </button>
-
-              {/* Permanent Written Operating Steps Guide Button */}
-              <button
-                type="button"
-                onClick={() => {
-                  setShowFaultPicker(false);
-                  setShowTroubleshooting(false);
-                  setShowElecDialog(false);
-                  setShowInstDialog(false);
-                  setOperatingGuideTab(insideElecRoom ? 'ruhr' : 'tank_pumps');
-                  setShowOperatingGuide(true);
-                }}
-                className={`flex min-h-[40px] items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                  showOperatingGuide
-                    ? 'border-emerald-400 bg-emerald-950/92 text-emerald-200'
-                    : 'border-emerald-700/70 bg-stone-900/92 text-emerald-300 hover:bg-stone-800'
-                }`}
-                title="خطوات التشغيل المكتوبة"
-                aria-label="خطوات التشغيل المكتوبة"
-              >
-                <BookOpen className="h-4 w-4 text-emerald-400" />
-                <span className="hidden md:inline">خطوات التشغيل</span>
               </button>
 
               {/* Merged Search + Operational Problems & Solutions */}
@@ -1669,7 +1637,6 @@ export default function App() {
           {!showFaultPicker &&
             !showTroubleshooting &&
             !guidedCalibration &&
-            !showOperatingGuide &&
             !showPlcModal &&
             !showRuhrModal &&
             !showElecControlWindow &&
@@ -1845,7 +1812,6 @@ export default function App() {
           {/* Small Floating Guided Calibration Step Overlay */}
           {!showFaultPicker &&
             !showTroubleshooting &&
-            !showOperatingGuide &&
             !showPlcModal &&
             !showRuhrModal &&
             !showElecControlWindow &&
@@ -2226,41 +2192,10 @@ export default function App() {
         }}
       />
 
-      {/* Permanent Written Operating Steps Guide Modal */}
-      {entered && showOperatingGuide && (
-        <OperatingStepsGuideModal
-          key={operatingGuideTab}
-          open={true}
-          initialTab={operatingGuideTab}
-          sim={simState}
-          onStartTankPumpsWalkthrough={() => {
-            closeAllForWalkthrough();
-            setRuhrWalkthroughStep(null);
-            setTankPumpsWalkthroughStep(0);
-          }}
-          onStartRuhrWalkthrough={() => {
-            closeAllForWalkthrough();
-            setTankPumpsWalkthroughStep(null);
-            setRuhrWalkthroughStep(0);
-          }}
-          onLocateEquipment={(eqId) => {
-            setShowOperatingGuide(false);
-            const wasIndoor = insideElecRoom || insidePlcRoom;
-            if (insideElecRoom) engineRef.current?.exitElectricalRoom();
-            if (insidePlcRoom) engineRef.current?.exitPlcRoom();
-            window.setTimeout(() => {
-              handleFocusAndInspect(eqId);
-            }, wasIndoor ? 280 : 30);
-          }}
-          onClose={() => setShowOperatingGuide(false)}
-        />
-      )}
-
       {/* Floating Field-Tracked Tank Pumps 6-Step Walkthrough Card */}
       {entered &&
         tankPumpsWalkthroughStep !== null &&
-        ruhrWalkthroughStep === null &&
-        !showOperatingGuide && (
+        ruhrWalkthroughStep === null && (
           <div
             ref={ruhrStepOverlayRef}
             style={{ top: 0, left: 0 }}
@@ -2304,10 +2239,6 @@ export default function App() {
                   s !== null && s < TANK_PUMPS_WALKTHROUGH_STEPS.length - 1 ? s + 1 : s,
                 )
               }
-              onOpenGuide={() => {
-                setOperatingGuideTab('tank_pumps');
-                setShowOperatingGuide(true);
-              }}
               onClose={() => {
                 setTankPumpsWalkthroughStep(null);
                 engineRef.current?.setRuhrStepAnchor(null);
@@ -2318,7 +2249,7 @@ export default function App() {
         )}
 
       {/* Cross-Boundary Small Floating Ruhr 6-Step Guided Walkthrough Box Beside Target Element */}
-      {entered && ruhrWalkthroughStep !== null && !showOperatingGuide && (() => {
+      {entered && ruhrWalkthroughStep !== null && (() => {
         const titles = [
           '1 · تجهيز البنل (ON بالروهر)',
           '2 · السلكتر الأخضر (24VDC)',
@@ -2354,32 +2285,18 @@ export default function App() {
                   <Play className="h-3.5 w-3.5 fill-current shrink-0" />
                   <span>خطوة {ruhrWalkthroughStep + 1} / 6</span>
                 </div>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOperatingGuideTab('ruhr');
-                      setShowOperatingGuide(true);
-                    }}
-                    className="flex h-6 items-center gap-1 rounded-md border border-stone-700 bg-stone-800 px-1.5 text-[10px] font-bold text-stone-200 hover:bg-stone-700 cursor-pointer"
-                    title="عرض خطوات تشغيل الروهر مكتوبة"
-                  >
-                    <BookOpen className="h-3 w-3 text-cyan-300" />
-                    <span>الخطوات</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRuhrWalkthroughStep(null);
-                      engineRef.current?.setHighlightedSgControl(null);
-                      engineRef.current?.setRuhrStepAnchor(null);
-                    }}
-                    className="rounded-lg p-1 text-stone-400 hover:bg-stone-800 hover:text-white cursor-pointer"
-                    aria-label="إنهاء التشغيل العملي"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRuhrWalkthroughStep(null);
+                    engineRef.current?.setHighlightedSgControl(null);
+                    engineRef.current?.setRuhrStepAnchor(null);
+                  }}
+                  className="rounded-lg p-1 text-stone-400 hover:bg-stone-800 hover:text-white cursor-pointer"
+                  aria-label="إنهاء التشغيل العملي"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
               </div>
 
               <div className="text-xs font-extrabold text-stone-50 leading-snug">

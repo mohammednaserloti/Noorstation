@@ -379,50 +379,108 @@ export function buildTankPumpsAndSatelliteZones(
   parent.add(g);
 
   // =========================================================================
-  // 1. EXPANDED PAVED ROAD GRID & LARGE PERIMETER
+  // 1. EXPANDED PAVED ROAD GRID & LARGE PERIMETER (Non-overlapping segments — zero Z-fighting)
   // =========================================================================
+  const roadTopY = 0.06;
   const addRoad = (w: number, d: number, x: number, z: number, mat: THREE.Material) => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.06, d), mat);
-    m.position.set(x, 0.03, z);
+    if (w <= 0.01 || d <= 0.01) return;
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, roadTopY, d), mat);
+    m.position.set(x, roadTopY * 0.5, z);
     m.receiveShadow = true;
     g.add(m);
   };
-  const addWalk = (w: number, d: number, x: number, z: number) => {
+  const addRoadSpanX = (x1: number, x2: number, z: number, d: number, mat: THREE.Material) => {
+    const w = x2 - x1;
+    if (w <= 0.01) return;
+    addRoad(w, d, (x1 + x2) * 0.5, z, mat);
+  };
+  const addRoadSpanZ = (x: number, z1: number, z2: number, w: number, mat: THREE.Material) => {
+    const d = z2 - z1;
+    if (d <= 0.01) return;
+    addRoad(w, d, x, (z1 + z2) * 0.5, mat);
+  };
+  const addWalk = (x1: number, x2: number, d: number, z: number) => {
+    const w = x2 - x1;
+    if (w <= 0.01) return;
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.14, d), materials.sidewalkPaver);
-    m.position.set(x, 0.07, z);
+    m.position.set((x1 + x2) * 0.5, 0.07, z);
     m.receiveShadow = true;
     g.add(m);
   };
 
-  // Outer perimeter ring roads inside the expanded BRC fence
-  // Keeps Z = -60 and Z = -34 aligned with underground flare & metering crossings
-  addRoad(276, 6.4, 10, -60, materials.asphaltRoadEW);
-  addRoad(276, 6.4, 10, 220, materials.asphaltRoadEW);
-  addRoad(6.4, 280, -128, 80, materials.asphaltRoadNS);
-  addRoad(6.4, 280, 148, 80, materials.asphaltRoadNS);
+  // Road centerlines & exact widths (used to compute 100% disjoint spans)
+  const nsRoads: { x: number; w: number }[] = [
+    { x: -128, w: 6.4 }, // West Perimeter  (-131.2 .. -124.8)
+    { x: -40, w: 5.6 },  // Central Spine   (-42.8  .. -37.2)
+    { x: 50, w: 5.6 },   // East Access     ( 47.2  ..  52.8)
+    { x: 148, w: 6.4 },  // East Perimeter  (144.8  .. 151.2)
+  ];
+  const ewRoads: { z: number; d: number }[] = [
+    { z: -60, d: 6.4 },  // North Perimeter (-63.2  .. -56.8)
+    { z: -34, d: 5.6 },  // Upper Road      (-36.8  .. -31.2)
+    { z: 166, d: 6.4 },  // Main Boulevard  (162.8  .. 169.2)
+    { z: 220, d: 6.4 },  // South Perimeter (216.8  .. 223.2)
+  ];
+  const spurZ = 23.5;
+  const spurD = 4.4; // West spur right beside بناية الكهرباء (21.3 .. 25.7)
 
-  // Upper E-W road (Z = -34, below منظومة العدادات)
-  addRoad(276, 5.6, 10, -34, materials.asphaltRoadEW);
-  // NW spur road above بناية الكهرباء (Z = -26, West side)
-  addRoad(88, 4.4, -84, -26, materials.asphaltRoadEW);
-
-  // Main E-W Boulevard (Z = 166): between بناية الإنتاج/Power/الدقيقة (Z=150) & بناية الإطفاء (Z=182)
-  addRoad(276, 6.4, 10, 166, materials.asphaltRoadEW);
-  // Entrance driveway apron out through West BRC Gate (X = -145, Z = 166)
-  addRoad(24, 8.4, -140, 166, materials.asphaltPlain);
-
-  // Central N-S Spine Road (X = -40) and East Access Road (X = 50, between Inst Bldg & Tank Pumps)
-  addRoad(5.6, 254, -40, 93, materials.asphaltRoadNS);
-  addRoad(5.6, 254, 50, 93, materials.asphaltRoadNS);
-
-  // Clean intersections
-  for (const ix of [-128, -40, 50, 148]) {
-    for (const iz of [-60, -34, 166, 220]) {
-      addRoad(6.8, 6.8, ix, iz, materials.asphaltPlain);
+  // E-W road spans between N-S intersections
+  for (const ew of ewRoads) {
+    for (let i = 0; i < nsRoads.length - 1; i++) {
+      const x1 = nsRoads[i].x + nsRoads[i].w * 0.5;
+      const x2 = nsRoads[i + 1].x - nsRoads[i + 1].w * 0.5;
+      addRoadSpanX(x1, x2, ew.z, ew.d, materials.asphaltRoadEW);
     }
   }
-  addWalk(270, 1.4, 10, 162.1);
-  addWalk(270, 1.4, 10, 169.9);
+  // West spur E-W span between West Perimeter (-128) and Central Spine (-40)
+  addRoadSpanX(
+    nsRoads[0].x + nsRoads[0].w * 0.5,
+    nsRoads[1].x - nsRoads[1].w * 0.5,
+    spurZ,
+    spurD,
+    materials.asphaltRoadEW,
+  );
+
+  // N-S road spans between E-W intersections (split West & Central roads around the West spur too)
+  for (const ns of nsRoads) {
+    const hasSpur = ns.x === -128 || ns.x === -40;
+    const zCrossings: { z: number; d: number }[] = hasSpur
+      ? [
+          ewRoads[0],
+          ewRoads[1],
+          { z: spurZ, d: spurD },
+          ewRoads[2],
+          ewRoads[3],
+        ]
+      : ewRoads;
+
+    for (let j = 0; j < zCrossings.length - 1; j++) {
+      const z1 = zCrossings[j].z + zCrossings[j].d * 0.5;
+      const z2 = zCrossings[j + 1].z - zCrossings[j + 1].d * 0.5;
+      addRoadSpanZ(ns.x, z1, z2, ns.w, materials.asphaltRoadNS);
+    }
+  }
+
+  // Exact-fit intersection squares (zero overlap with adjacent spans)
+  for (const ns of nsRoads) {
+    for (const ew of ewRoads) {
+      addRoad(ns.w, ew.d, ns.x, ew.z, materials.asphaltPlain);
+    }
+  }
+  addRoad(nsRoads[0].w, spurD, nsRoads[0].x, spurZ, materials.asphaltPlain);
+  addRoad(nsRoads[1].w, spurD, nsRoads[1].x, spurZ, materials.asphaltPlain);
+
+  // Entrance driveway apron out through West BRC Gate (flush with West Perimeter outer edge X = -131.2)
+  addRoadSpanX(-152, nsRoads[0].x - nsRoads[0].w * 0.5, 166, 6.4, materials.asphaltPlain);
+
+  // Sidewalks along Main Boulevard (Z = 166), broken cleanly across N-S road intersections
+  for (const sz of [162.1, 169.9]) {
+    for (let i = 0; i < nsRoads.length - 1; i++) {
+      const x1 = nsRoads[i].x + nsRoads[i].w * 0.5;
+      const x2 = nsRoads[i + 1].x - nsRoads[i + 1].w * 0.5;
+      addWalk(x1, x2, 1.4, sz);
+    }
+  }
 
   // =========================================================================
   // 2. LARGE GREEN BRC WELDED-MESH PERIMETER FENCE (InstancedMesh)
@@ -1545,8 +1603,8 @@ export function buildTankPumpsAndSatelliteZones(
   psPad.receiveShadow = true;
   psGroup.add(psPad);
 
-  // Steel H-columns along 30m span (every 7.5m)
-  for (const cx of [-14.2, -7.1, 0, 7.1, 14.2]) {
+  // Steel H-columns along 30m span (bay from cx=5.0 -> 14.2 kept wide open for SE transformer mesh bay)
+  for (const cx of [-14.2, -7.1, -0.5, 5.0, 14.2]) {
     for (const cz of [-7.0, 7.0]) {
       const col = new THREE.Mesh(new THREE.BoxGeometry(0.32, psEaveH, 0.32), materials.steelStruct);
       col.position.set(psX + cx, psEaveH * 0.5 + 0.12, psZ + cz);
@@ -1570,12 +1628,43 @@ export function buildTankPumpsAndSatelliteZones(
     psGroup.add(slab);
   }
 
-  // Fully ENCLOSED industrial steel building (all 4 walls + gable end triangles + double doors + louvers)
+  // Industrial steel cladding & procedural corrugated zinko (جينكو) partition material
   const psCladMat = new THREE.MeshStandardMaterial({
     color: 0xd8d5ce,
     roughness: 0.72,
     metalness: 0.16,
   });
+
+  const zinkoCanvas = document.createElement('canvas');
+  zinkoCanvas.width = 256;
+  zinkoCanvas.height = 256;
+  const zCtx = zinkoCanvas.getContext('2d')!;
+  zCtx.fillStyle = '#94a3b8';
+  zCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 256; i += 16) {
+    const grad = zCtx.createLinearGradient(i, 0, i + 16, 0);
+    grad.addColorStop(0.0, '#64748b');
+    grad.addColorStop(0.28, '#cbd5e1');
+    grad.addColorStop(0.5, '#e2e8f0');
+    grad.addColorStop(0.75, '#94a3b8');
+    grad.addColorStop(1.0, '#475569');
+    zCtx.fillStyle = grad;
+    zCtx.fillRect(i, 0, 16, 256);
+  }
+  const zinkoTex = new THREE.CanvasTexture(zinkoCanvas);
+  zinkoTex.wrapS = THREE.RepeatWrapping;
+  zinkoTex.wrapT = THREE.RepeatWrapping;
+  zinkoTex.repeat.set(3, 1);
+  zinkoTex.colorSpace = THREE.SRGBColorSpace;
+  zinkoTex.anisotropy = maxAniso;
+  const zinkoMat = new THREE.MeshStandardMaterial({
+    map: zinkoTex,
+    roughness: 0.42,
+    metalness: 0.68,
+    side: THREE.DoubleSide,
+  });
+
+  // Back (North) wall — solid full width
   const psBackWall = new THREE.Mesh(
     new THREE.BoxGeometry(psW, psEaveH, 0.28),
     psCladMat,
@@ -1584,14 +1673,117 @@ export function buildTankPumpsAndSatelliteZones(
   if (!isSoftwareGl) psBackWall.castShadow = true;
   psGroup.add(psBackWall);
 
-  const psFrontWall = new THREE.Mesh(
-    new THREE.BoxGeometry(psW, psEaveH, 0.28),
+  // Transformer bay boundaries: South-East corner inside the shed (facing road Z=166 & near بناية الدقيقة X=40)
+  const bayWestX = psX + 5.0;              // 7.0
+  const bayEastX = psX + psW * 0.5;        // 17.0
+  const bayWidth = bayEastX - bayWestX;    // 10.0
+  const bayCenterX = (bayWestX + bayEastX) * 0.5; // 12.0
+  const bayNorthZ = psZ + 0.4;             // 150.4 (inside depth = 7.1m)
+  const baySouthZ = psZ + psD * 0.5 - 0.14; // 157.36
+
+  // Front (South) wall — SOLID on West 20m (-13..7), OPEN WIRE MESH BAY on East 10m (7..17) facing road
+  const psSouthSolidW = bayWestX - (psX - psW * 0.5); // 20.0
+  const psSouthSolid = new THREE.Mesh(
+    new THREE.BoxGeometry(psSouthSolidW, psEaveH, 0.28),
     psCladMat,
   );
-  psFrontWall.position.set(psX, psEaveH * 0.5 + 0.12, psZ + psD * 0.5 - 0.14);
-  if (!isSoftwareGl) psFrontWall.castShadow = true;
-  psGroup.add(psFrontWall);
+  psSouthSolid.position.set(psX - psW * 0.5 + psSouthSolidW * 0.5, psEaveH * 0.5 + 0.12, baySouthZ);
+  if (!isSoftwareGl) psSouthSolid.castShadow = true;
+  psGroup.add(psSouthSolid);
 
+  // Upper fascia strip & lower concrete curb framing the South-East wire mesh bay
+  const meshBottomY = 0.58;
+  const meshTopY = 5.45;
+  const meshH = meshTopY - meshBottomY;
+  const meshCenterY = (meshBottomY + meshTopY) * 0.5;
+
+  const bayFascia = new THREE.Mesh(
+    new THREE.BoxGeometry(bayWidth, psEaveH + 0.12 - meshTopY, 0.28),
+    psCladMat,
+  );
+  bayFascia.position.set(bayCenterX, (psEaveH + 0.12 + meshTopY) * 0.5, baySouthZ);
+  psGroup.add(bayFascia);
+
+  const bayCurb = new THREE.Mesh(
+    new THREE.BoxGeometry(bayWidth, meshBottomY - 0.12, 0.3),
+    materials.concreteDark,
+  );
+  bayCurb.position.set(bayCenterX, (meshBottomY + 0.12) * 0.5, baySouthZ);
+  psGroup.add(bayCurb);
+
+  const bayYellowStrip = new THREE.Mesh(
+    new THREE.BoxGeometry(bayWidth, 0.08, 0.34),
+    materials.safetyYellow,
+  );
+  bayYellowStrip.position.set(bayCenterX, meshBottomY + 0.02, baySouthZ);
+  psGroup.add(bayYellowStrip);
+
+  // Steel wire mesh (مشبك) ONLY on the South road-facing side of the transformer bay
+  const meshFrameMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    roughness: 0.45,
+    metalness: 0.72,
+  });
+  const meshBackingCanvas = document.createElement('canvas');
+  meshBackingCanvas.width = 64;
+  meshBackingCanvas.height = 64;
+  const mCtx = meshBackingCanvas.getContext('2d')!;
+  mCtx.clearRect(0, 0, 64, 64);
+  mCtx.strokeStyle = 'rgba(51, 65, 85, 0.88)';
+  mCtx.lineWidth = 4;
+  mCtx.beginPath();
+  // Diagonal diamond wire mesh pattern
+  mCtx.moveTo(0, 0);
+  mCtx.lineTo(64, 64);
+  mCtx.moveTo(64, 0);
+  mCtx.lineTo(0, 64);
+  mCtx.moveTo(32, 0);
+  mCtx.lineTo(64, 32);
+  mCtx.moveTo(0, 32);
+  mCtx.lineTo(32, 64);
+  mCtx.moveTo(32, 0);
+  mCtx.lineTo(0, 32);
+  mCtx.moveTo(64, 32);
+  mCtx.lineTo(32, 64);
+  mCtx.stroke();
+  const meshBackingTex = new THREE.CanvasTexture(meshBackingCanvas);
+  meshBackingTex.wrapS = THREE.RepeatWrapping;
+  meshBackingTex.wrapT = THREE.RepeatWrapping;
+  meshBackingTex.repeat.set(22, 11);
+  meshBackingTex.anisotropy = maxAniso;
+  const meshScreen = new THREE.Mesh(
+    new THREE.PlaneGeometry(bayWidth - 0.3, meshH - 0.08),
+    new THREE.MeshStandardMaterial({
+      map: meshBackingTex,
+      transparent: true,
+      alphaTest: 0.25,
+      roughness: 0.42,
+      metalness: 0.65,
+      side: THREE.DoubleSide,
+    }),
+  );
+  meshScreen.position.set(bayCenterX, meshCenterY, baySouthZ + 0.02);
+  psGroup.add(meshScreen);
+
+  // Structural steel mesh frame mullions (vertical & horizontal bars)
+  for (const fx of [bayWestX + 0.14, bayWestX + bayWidth * 0.25, bayCenterX, bayWestX + bayWidth * 0.75, bayEastX - 0.14]) {
+    const mullion = new THREE.Mesh(
+      new THREE.BoxGeometry(0.1, meshH, 0.12),
+      meshFrameMat,
+    );
+    mullion.position.set(fx, meshCenterY, baySouthZ + 0.03);
+    psGroup.add(mullion);
+  }
+  for (const fy of [meshBottomY + 0.05, meshBottomY + meshH * 0.33, meshBottomY + meshH * 0.67, meshTopY - 0.05]) {
+    const transom = new THREE.Mesh(
+      new THREE.BoxGeometry(bayWidth - 0.2, 0.1, 0.12),
+      meshFrameMat,
+    );
+    transom.position.set(bayCenterX, fy, baySouthZ + 0.03);
+    psGroup.add(transom);
+  }
+
+  // East wall (facing بناية الدقيقة) — SOLID closed wall (mesh is on road side ONLY)
   const psEastWall = new THREE.Mesh(
     new THREE.BoxGeometry(0.28, psEaveH, psD),
     psCladMat,
@@ -1600,6 +1792,7 @@ export function buildTankPumpsAndSatelliteZones(
   if (!isSoftwareGl) psEastWall.castShadow = true;
   psGroup.add(psEastWall);
 
+  // West wall (facing بناية الإنتاج) — SOLID closed wall WITH main entrance doors
   const psWestWall = new THREE.Mesh(
     new THREE.BoxGeometry(0.28, psEaveH, psD),
     psCladMat,
@@ -1625,30 +1818,87 @@ export function buildTankPumpsAndSatelliteZones(
     psGroup.add(gWall);
   }
 
-  // Front double maintenance doors, personnel doors, and ventilation louvers
-  for (const dx of [-6.0, 4.5]) {
-    const dDoor = new THREE.Mesh(
-      new THREE.BoxGeometry(3.2, 3.6, 0.12),
-      materials.steelStruct,
-    );
-    dDoor.position.set(psX + dx, 1.92, psZ + psD * 0.5 + 0.04);
-    psGroup.add(dDoor);
-  }
-  const pDoor = new THREE.Mesh(
-    new THREE.BoxGeometry(1.2, 2.35, 0.12),
+  // Interior L-shaped corrugated zinko (جينكو) partition isolating the SE transformer bay from inside
+  const zinkoWestPart = new THREE.Mesh(
+    new THREE.BoxGeometry(0.14, psEaveH, baySouthZ - bayNorthZ),
+    zinkoMat,
+  );
+  zinkoWestPart.position.set(bayWestX, psEaveH * 0.5 + 0.12, (bayNorthZ + baySouthZ) * 0.5);
+  psGroup.add(zinkoWestPart);
+
+  const zinkoNorthPart = new THREE.Mesh(
+    new THREE.BoxGeometry(bayEastX - 0.28 - bayWestX, psEaveH, 0.14),
+    zinkoMat,
+  );
+  zinkoNorthPart.position.set((bayWestX + bayEastX - 0.28) * 0.5, psEaveH * 0.5 + 0.12, bayNorthZ);
+  psGroup.add(zinkoNorthPart);
+
+  // Steel top & corner trim framing the zinko partition
+  const zinkoCornerPost = new THREE.Mesh(
+    new THREE.BoxGeometry(0.22, psEaveH, 0.22),
     materials.steelDark,
   );
-  pDoor.position.set(psX + 10.6, 1.3, psZ + psD * 0.5 + 0.04);
+  zinkoCornerPost.position.set(bayWestX, psEaveH * 0.5 + 0.12, bayNorthZ);
+  psGroup.add(zinkoCornerPost);
+
+  // West wall doors facing بناية الإنتاج (moved from South wall per user request)
+  const westWallOuterX = psX - psW * 0.5;
+  const westApron = new THREE.Mesh(
+    new THREE.BoxGeometry(3.0, 0.18, 9.2),
+    materials.concreteDark,
+  );
+  westApron.position.set(westWallOuterX - 1.5, 0.09, psZ + 0.2);
+  westApron.receiveShadow = true;
+  psGroup.add(westApron);
+
+  // Double maintenance door on West wall facing بناية الإنتاج
+  const wDoorFrame = new THREE.Mesh(
+    new THREE.BoxGeometry(0.14, 3.85, 3.8),
+    materials.steelDark,
+  );
+  wDoorFrame.position.set(westWallOuterX - 0.02, 2.04, psZ - 1.4);
+  psGroup.add(wDoorFrame);
+
+  const wDoubleDoor = new THREE.Mesh(
+    new THREE.BoxGeometry(0.12, 3.6, 3.45),
+    materials.steelStruct,
+  );
+  wDoubleDoor.position.set(westWallOuterX - 0.05, 1.92, psZ - 1.4);
+  psGroup.add(wDoubleDoor);
+
+  const wDoorSeam = new THREE.Mesh(
+    new THREE.BoxGeometry(0.05, 3.6, 0.06),
+    materials.steelDark,
+  );
+  wDoorSeam.position.set(westWallOuterX - 0.11, 1.92, psZ - 1.4);
+  psGroup.add(wDoorSeam);
+
+  // Small protective canopy above West main door
+  const wCanopy = new THREE.Mesh(
+    new THREE.BoxGeometry(1.1, 0.14, 4.4),
+    materials.steelDark,
+  );
+  wCanopy.position.set(westWallOuterX - 0.55, 4.02, psZ - 1.4);
+  psGroup.add(wCanopy);
+
+  // Personnel door beside the double door on West wall
+  const pDoor = new THREE.Mesh(
+    new THREE.BoxGeometry(0.12, 2.35, 1.2),
+    materials.steelDark,
+  );
+  pDoor.position.set(westWallOuterX - 0.05, 1.3, psZ + 2.8);
   psGroup.add(pDoor);
 
-  for (const lx of [-10.5, -1.0, 9.2]) {
+  // Ventilation louvers on South solid section & North full wall
+  for (const lx of [-9.5, -2.5, 2.5]) {
     const louverF = new THREE.Mesh(
-      new THREE.BoxGeometry(3.6, 1.1, 0.12),
+      new THREE.BoxGeometry(3.4, 1.1, 0.12),
       materials.steelDark,
     );
     louverF.position.set(psX + lx, 4.85, psZ + psD * 0.5 + 0.04);
     psGroup.add(louverF);
-
+  }
+  for (const lx of [-10.5, -1.0, 9.2]) {
     const louverB = new THREE.Mesh(
       new THREE.BoxGeometry(3.6, 1.1, 0.12),
       materials.steelDark,
@@ -1657,72 +1907,73 @@ export function buildTankPumpsAndSatelliteZones(
     psGroup.add(louverB);
   }
 
-  // Two large electrical power transformers mounted at the West end pad outside the closed wall
-  const xfmrPad = new THREE.Mesh(
-    new THREE.BoxGeometry(4.8, 0.2, psD - 2.0),
+  // Two large electrical power transformers INSIDE the South-East bay (visible through South road mesh only)
+  const insideXfmrPad = new THREE.Mesh(
+    new THREE.BoxGeometry(bayWidth - 0.8, 0.18, baySouthZ - bayNorthZ - 0.8),
     materials.concreteDark,
   );
-  xfmrPad.position.set(psX - psW * 0.5 - 2.4, 0.1, psZ);
-  xfmrPad.receiveShadow = true;
-  psGroup.add(xfmrPad);
+  insideXfmrPad.position.set(bayCenterX, 0.33, (bayNorthZ + baySouthZ) * 0.5);
+  insideXfmrPad.receiveShadow = true;
+  psGroup.add(insideXfmrPad);
 
-  for (const tz of [psZ - 3.6, psZ + 3.4]) {
-    const tx = psX - psW * 0.5 - 2.4;
-    const xBase = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.22, 2.8), materials.concreteDark);
-    xBase.position.set(tx, 0.31, tz);
+  const bushingMat = new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.35 });
+  for (const tx of [bayWestX + 2.75, bayWestX + 7.1]) {
+    const tz = (bayNorthZ + baySouthZ) * 0.5 + 0.2;
+    const xBase = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.22, 3.0), materials.concreteDark);
+    xBase.position.set(tx, 0.53, tz);
     psGroup.add(xBase);
 
-    const xTank = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.4, 2.0), materials.steelStruct);
-    xTank.position.set(tx, 1.62, tz);
+    const xTank = new THREE.Mesh(new THREE.BoxGeometry(2.1, 2.4, 2.5), materials.steelStruct);
+    xTank.position.set(tx, 1.84, tz);
     if (!isSoftwareGl) xTank.castShadow = true;
     psGroup.add(xTank);
 
-    for (const fz of [-1.1, 1.1]) {
-      const fins = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.85, 0.22), materials.steelDark);
-      fins.position.set(tx, 1.52, tz + fz);
+    for (const fx of [-1.15, 1.15]) {
+      const fins = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.85, 2.0), materials.steelDark);
+      fins.position.set(tx + fx, 1.74, tz);
       psGroup.add(fins);
     }
 
-    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 2.0, 12), materials.steelStruct);
-    drum.rotation.z = Math.PI / 2;
-    drum.position.set(tx, 3.22, tz - 0.45);
+    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 1.9, 12), materials.steelStruct);
+    drum.rotation.x = Math.PI / 2;
+    drum.position.set(tx + 0.35, 3.44, tz - 0.1);
     psGroup.add(drum);
 
-    for (const bxOff of [-0.65, 0, 0.65]) {
+    for (const bzOff of [-0.65, 0, 0.65]) {
       const bushing = new THREE.Mesh(
         new THREE.CylinderGeometry(0.08, 0.12, 0.85, 8),
-        new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.35 }),
+        bushingMat,
       );
-      bushing.position.set(tx + bxOff, 3.22, tz + 0.4);
+      bushing.position.set(tx - 0.42, 3.44, tz + bzOff);
       psGroup.add(bushing);
     }
 
-    // Enclosed busbar duct feeding from transformer into closed Power Station West wall
+    // Enclosed busbar duct passing from transformer North through the corrugated zinko partition into switchgear room
     const busDuct = new THREE.Mesh(
-      new THREE.BoxGeometry(2.0, 0.45, 0.65),
+      new THREE.BoxGeometry(0.65, 0.45, 3.8),
       materials.steelDark,
     );
-    busDuct.position.set(tx + 1.8, 2.55, tz);
+    busDuct.position.set(tx, 2.75, tz - 2.9);
     psGroup.add(busDuct);
   }
 
-  // Indoor Switchgear cabinets inside the closed East half (preserved handles)
+  // Indoor Switchgear cabinets inside the closed West/North main hall (clear of West door & zinko partition)
   const cabMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.52, metalness: 0.32 });
   for (let i = 0; i < 6; i++) {
-    const cx = psX + 1.5 + i * 2.05;
+    const cx = psX - 8.625 + i * 2.05; // -6.625 .. +3.625 (well clear of West door at -13 and zinko at +7)
     const cab = new THREE.Mesh(new THREE.BoxGeometry(1.92, 2.65, 1.65), cabMat);
-    cab.position.set(cx, 1.56, psZ - 1.8);
+    cab.position.set(cx, 1.56, psZ - 2.2);
     psGroup.add(cab);
 
     const trim = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.24, 0.06), materials.steelDark);
-    trim.position.set(cx, 2.62, psZ - 0.96);
+    trim.position.set(cx, 2.62, psZ - 1.36);
     psGroup.add(trim);
 
     const meter = new THREE.Mesh(
       new THREE.PlaneGeometry(0.45, 0.28),
       new THREE.MeshBasicMaterial({ color: 0x0f172a }),
     );
-    meter.position.set(cx, 2.1, psZ - 0.95);
+    meter.position.set(cx, 2.1, psZ - 1.35);
     psGroup.add(meter);
   }
 
@@ -1730,7 +1981,7 @@ export function buildTankPumpsAndSatelliteZones(
     new THREE.BoxGeometry(0.42, 0.18, 0.22),
     materials.valveRed,
   );
-  powerStationBreakerLever.position.set(psX + 5.6, 1.55, psZ - 0.9);
+  powerStationBreakerLever.position.set(psX - 4.525, 1.55, psZ - 1.3);
   psGroup.add(powerStationBreakerLever);
 
   const powerStationBeaconMat = new THREE.MeshStandardMaterial({
@@ -1738,9 +1989,9 @@ export function buildTankPumpsAndSatelliteZones(
     emissive: new THREE.Color(0x22c55e),
     emissiveIntensity: 0.9,
   });
-  // Exterior live-status beacon mounted right above front maintenance door
+  // Exterior live-status beacon mounted right above the West double maintenance door (facing بناية الإنتاج)
   const psBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 10), powerStationBeaconMat);
-  psBeacon.position.set(psX + 4.5, 4.15, psZ + psD * 0.5 + 0.16);
+  psBeacon.position.set(westWallOuterX - 0.18, 4.42, psZ - 1.4);
   psGroup.add(psBeacon);
 
   // Underground Power Cable Trench Marker from Power Station east & south across Main Blvd to Tank Pumps (77, 194)
@@ -2025,8 +2276,8 @@ export function buildTankPumpsAndSatelliteZones(
   // 9. PRODUCTION BUILDING (2-STORY), OPPOSITE FIRE STATION, GATE, TELECOM, MUSTER
   // (safety_caravans & work_caravans removed per user request)
   // =========================================================================
-  // بناية الإنتاج (طابقين) at X = -32, Z = 150 (150m from separators!)
-  const prodX = -32.0;
+  // بناية الإنتاج (طابقين) at X = -27, Z = 150 (shifted east clear of Central N-S road at X=-40..-37.2)
+  const prodX = -27.0;
   const prodZ = 150.0;
   const prodW = 14.0;
   const prodH = 7.0;
@@ -2095,7 +2346,7 @@ export function buildTankPumpsAndSatelliteZones(
 
   const fBody = new THREE.Mesh(
     new THREE.BoxGeometry(8.2, 4.6, 11.2),
-    new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.72 }),
+    new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.65, metalness: 0.04 }),
   );
   fBody.position.set(fireX, 2.5, fireZ);
   if (!isSoftwareGl) fBody.castShadow = true;
@@ -2107,9 +2358,18 @@ export function buildTankPumpsAndSatelliteZones(
     bay.position.set(fireX + 4.12, 1.8, fireZ + bz);
     fireGroup.add(bay);
   }
-  const fRoof = new THREE.Mesh(new THREE.BoxGeometry(8.8, 0.24, 11.8), materials.steelDark);
-  fRoof.position.set(fireX, 4.92, fireZ);
-  fireGroup.add(fRoof);
+  // Sky-blue (سمائي) top perimeter trim band framing the white Fire Station roof
+  const fSkyTrimMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.42, metalness: 0.12 });
+  const fSkyTrim = new THREE.Mesh(new THREE.BoxGeometry(8.62, 0.42, 11.62), fSkyTrimMat);
+  fSkyTrim.position.set(fireX, 4.86, fireZ);
+  fireGroup.add(fSkyTrim);
+
+  const fRoofCap = new THREE.Mesh(
+    new THREE.BoxGeometry(8.0, 0.1, 11.0),
+    new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.78 }),
+  );
+  fRoofCap.position.set(fireX, 5.08, fireZ);
+  fireGroup.add(fRoofCap);
   tagInteractiveObject(fireGroup, 'fire_bldg');
   g.add(fireGroup);
   tags.push({

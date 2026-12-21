@@ -1,5 +1,5 @@
 import React from 'react';
-import { BookOpen, CheckCircle2, Play, X } from 'lucide-react';
+import { CheckCircle2, Play, X } from 'lucide-react';
 import { SimulationState } from '../scene/types';
 import { TANK_PUMPS_WALKTHROUGH_STEPS } from '../data/tankPumpsWalkthroughSteps';
 
@@ -9,7 +9,6 @@ interface TankPumpsWalkthroughCardProps {
   onExecuteStep: (stepIdx: number) => void;
   onPrev: () => void;
   onNext: () => void;
-  onOpenGuide: () => void;
   onClose: () => void;
 }
 
@@ -19,7 +18,6 @@ export const TankPumpsWalkthroughCard: React.FC<TankPumpsWalkthroughCardProps> =
   onExecuteStep,
   onPrev,
   onNext,
-  onOpenGuide,
   onClose,
 }) => {
   const spec = TANK_PUMPS_WALKTHROUGH_STEPS[step];
@@ -39,25 +37,14 @@ export const TankPumpsWalkthroughCard: React.FC<TankPumpsWalkthroughCardProps> =
           <Play className="h-3.5 w-3.5 fill-current shrink-0" />
           <span>مضخات الخزانات · {step + 1} / {total}</span>
         </div>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={onOpenGuide}
-            className="flex h-6 items-center gap-1 rounded-md border border-stone-700 bg-stone-800 px-1.5 text-[10px] font-bold text-stone-200 hover:bg-stone-700 cursor-pointer"
-            title="عرض جميع خطوات التشغيل مكتوبة"
-          >
-            <BookOpen className="h-3 w-3 text-amber-300" />
-            <span>الخطوات</span>
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1 text-stone-400 hover:bg-stone-800 hover:text-white cursor-pointer"
-            aria-label="إنهاء محاكاة مضخات الخزانات"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="rounded-lg p-1 text-stone-400 hover:bg-stone-800 hover:text-white cursor-pointer"
+          aria-label="إنهاء محاكاة مضخات الخزانات"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
       </div>
 
       <div className="space-y-0.5">

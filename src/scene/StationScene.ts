@@ -1354,10 +1354,36 @@ export class StationSceneEngine {
     }
   }
 
+  private lastResizeWidth = 0;
+  private lastResizeHeight = 0;
+
   private onResize = (): void => {
     if (this.disposed) return;
     const w = this.container.clientWidth;
     const h = Math.max(1, this.container.clientHeight);
+    const active = document.activeElement;
+    const isTextInputFocused =
+      active instanceof HTMLInputElement ||
+      active instanceof HTMLTextAreaElement ||
+      (active instanceof HTMLElement && active.isContentEditable);
+    if (
+      isTextInputFocused &&
+      this.lastResizeWidth > 0 &&
+      Math.abs(w - this.lastResizeWidth) <= 2
+    ) {
+      return;
+    }
+    if (
+      this.lastResizeWidth > 0 &&
+      this.lastResizeHeight > 0 &&
+      Math.abs(w - this.lastResizeWidth) <= 2 &&
+      h < this.lastResizeHeight * 0.8
+    ) {
+      // Guard against soft-keyboard shrink firing slightly before/after focus changes
+      return;
+    }
+    this.lastResizeWidth = w;
+    this.lastResizeHeight = h;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);

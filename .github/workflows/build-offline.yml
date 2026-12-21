@@ -247,8 +247,19 @@ jobs:
                   '</manifest>',
                   '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n</manifest>'
                 );
-                fs.writeFileSync(manifestPath, manifest, 'utf8');
               }
+              if (manifest.includes('android:windowSoftInputMode=')) {
+                manifest = manifest.replace(
+                  /android:windowSoftInputMode="[^"]*"/,
+                  'android:windowSoftInputMode="adjustNothing"'
+                );
+              } else {
+                manifest = manifest.replace(
+                  /<activity\b/,
+                  '<activity android:windowSoftInputMode="adjustNothing"'
+                );
+              }
+              fs.writeFileSync(manifestPath, manifest, 'utf8');
             }
           EOF
           node << 'EOF'

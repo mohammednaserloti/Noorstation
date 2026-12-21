@@ -51,6 +51,7 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
   const [aiAnswer, setAiAnswer] = useState<string | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
   const [aiRequestedQuery, setAiRequestedQuery] = useState<string>('');
+  const [dropdownMaxH, setDropdownMaxH] = useState<number | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const activeAbortRef = useRef<AbortController | null>(null);
@@ -77,8 +78,22 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
 
   useEffect(() => {
     if (expanded) {
-      window.setTimeout(() => inputRef.current?.focus(), 40);
+      window.setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 40);
+      const updateDropdownHeight = () => {
+        const vh = window.visualViewport?.height ?? window.innerHeight;
+        setDropdownMaxH(Math.max(150, Math.round(vh - 74)));
+      };
+      updateDropdownHeight();
+      const vv = window.visualViewport;
+      vv?.addEventListener('resize', updateDropdownHeight);
+      window.addEventListener('resize', updateDropdownHeight);
+      return () => {
+        vv?.removeEventListener('resize', updateDropdownHeight);
+        window.removeEventListener('resize', updateDropdownHeight);
+      };
     }
+    setDropdownMaxH(null);
+    return undefined;
   }, [expanded]);
 
   useEffect(() => {
@@ -140,7 +155,7 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
     if (isStandaloneWithoutBackend) {
       setAiLoading(false);
       setAiError(
-        'البحث بالذكاء الاصطناعي يعمل فقط عند فتح التطبيق عبر خادم الويب المتصل بالإنترنت. داخل نسخة الهاتف (APK) يمكنك استخدام البحث المحلي ودليل المشاكل وخطوات التشغيل دون إنترنت.',
+        'البحث بالذكاء الاصطناعي يعمل فقط عند فتح التطبيق عبر خادم الويب المتصل بالإنترنت. داخل نسخة الهاتف (APK) يمكنك استخدام البحث المحلي ودليل المشاكل دون إنترنت.',
       );
       return;
     }
@@ -310,7 +325,8 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
       <div
         role="listbox"
         aria-label="نتائج البحث والمشاكل"
-        className="fixed top-[58px] left-3 right-3 sm:left-auto sm:right-auto sm:w-[370px] z-30 max-h-[65vh] overflow-y-auto rounded-2xl border border-stone-700 bg-stone-900/98 p-2.5 shadow-2xl space-y-2"
+        style={dropdownMaxH ? { maxHeight: `${dropdownMaxH}px` } : undefined}
+        className="fixed top-[58px] left-3 right-3 sm:left-auto sm:right-auto sm:w-[370px] z-30 max-h-[65vh] overflow-y-auto overscroll-contain touch-pan-y rounded-2xl border border-stone-700 bg-stone-900/98 p-2.5 shadow-2xl space-y-2"
       >
         <button
           type="button"
