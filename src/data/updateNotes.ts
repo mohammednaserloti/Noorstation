@@ -6,11 +6,11 @@ export interface StationUpdateNote {
   highlights?: string[];
 }
 
-export const APP_UPDATE_VERSION = '2026.12.21';
+export const APP_UPDATE_VERSION = '2026.12.22';
 export const APP_UPDATE_DATE_AR = '21 ديسمبر 2026';
-export const APP_UPDATE_TITLE_AR = 'تحديث جملون الباور ستيشن وتقاطعات الشوارع وتثبيت الشاشة';
+export const APP_UPDATE_TITLE_AR = 'تسجيل الدخول، المساعد الذكي الفوري، وتسهيل اللمس';
 export const APP_UPDATE_SUMMARY_AR =
-  'نقل أبواب جملون الباور ستيشن جهة بناية الإنتاج، نقل المحولتين للركن الجنوبي الشرقي بمشبك من جهة الشارع وقاطع جينكو داخلي، تلوين بناية الإطفاء بالأبيض والسمائي، إبعاد بناية الإنتاج عن الشارع، إصلاح تقاطعات الشوارع، وتثبيت الشاشة وأزرار الكاميرا عند فتح الكيبورد.';
+  'إضافة تسجيل الدخول بالإيميل وGoogle مع الحفظ السحابي، إضافة المساعد الذكي المحلي للعمل داخل الـ APK وبدون إنترنت، إصلاح حد طلبات الذكاء الاصطناعي (429)، وتنعيم التحكم واللمس.';
 export const UPDATE_NOTICE_STORAGE_KEY = 'noor_simu_seen_update_version';
 
 export const STATION_UPDATE_NOTES: StationUpdateNote[] = [
