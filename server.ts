@@ -19,10 +19,41 @@ async function startServer(): Promise<void> {
   const app = express();
   app.use(express.json({ limit: '32kb' }));
 
+  const aiCache = new Map<string, { answer: string; expiresAt: number }>();
+  const AI_CACHE_TTL_MS = 15 * 60 * 1000;
+  const AI_CACHE_MAX = 200;
+  let aiCooldownUntilMs = 0;
+
+  const normalizeCacheKey = (q: string) =>
+    q.toLowerCase().replace(/[\u064B-\u065F\u0670]/g, '').replace(/\s+/g, ' ').trim();
+
+  const extractRetrySeconds = (rawMsg: string): number | null => {
+    const match = rawMsg.match(/retry in\s+(\d+)\s*s/i);
+    if (match) return Math.max(1, Math.min(300, Number(match[1])));
+    return null;
+  };
+
   app.post('/api/search-ai', async (req, res) => {
     const rawQuery = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
     if (rawQuery.length < 2 || rawQuery.length > 300) {
       res.status(400).json({ error: 'يرجى إدخال عبارة بحث واضحة (من حرفين إلى 300 حرف).' });
+      return;
+    }
+
+    const cacheKey = normalizeCacheKey(rawQuery);
+    const cached = aiCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      res.json({ answer: cached.answer, cached: true });
+      return;
+    }
+
+    const now = Date.now();
+    if (now < aiCooldownUntilMs) {
+      const waitSec = Math.ceil((aiCooldownUntilMs - now) / 1000);
+      res.status(429).json({
+        error: `تم تجاوز الحد المؤقت لطلبات الذكاء الاصطناعي. يرجى المحاولة بعد ${waitSec} ثانية (أو ترقية مفتاح API من Settings > Secrets).`,
+        retryAfterSec: waitSec,
+      });
       return;
     }
 
@@ -46,7 +77,7 @@ async function startServer(): Promise<void> {
         model: 'gemini-helium',
         system_instruction: SYSTEM_INSTRUCTION,
         input: rawQuery,
-        generation_config: { thinking_level: 'low' },
+        generation_config: { thinking_level: 'minimal' },
         store: false,
       });
 
@@ -55,6 +86,12 @@ async function startServer(): Promise<void> {
         res.status(502).json({ error: 'لم يصل رد واضح من خدمة الذكاء الاصطناعي، حاول مرة أخرى.' });
         return;
       }
+
+      if (aiCache.size >= AI_CACHE_MAX) {
+        const oldestKey = aiCache.keys().next().value;
+        if (oldestKey !== undefined) aiCache.delete(oldestKey);
+      }
+      aiCache.set(cacheKey, { answer, expiresAt: Date.now() + AI_CACHE_TTL_MS });
 
       res.json({ answer });
     } catch (err: unknown) {
@@ -66,13 +103,18 @@ async function startServer(): Promise<void> {
       console.error('[AI Search Error]', status, rawMsg);
 
       let userMessage = 'تعذر الاتصال بخدمة الذكاء الاصطناعي حالياً. حاول مرة أخرى بعد لحظات.';
+      let retryAfterSec: number | undefined;
       if (status === 401 || status === 403) {
         userMessage = 'مفتاح GEMINI_API_KEY غير صالح أو غير مصرح له. يرجى التحقق من Settings > Secrets.';
       } else if (status === 429) {
-        userMessage = 'تم تجاوز حد الطلبات مؤقتاً. انتظر قليلاً ثم أعد المحاولة.';
+        retryAfterSec = extractRetrySeconds(rawMsg) ?? 30;
+        aiCooldownUntilMs = Date.now() + retryAfterSec * 1000;
+        userMessage = `تم تجاوز حد الطلبات المؤقت (5 طلبات/دقيقة في الباقة المجانية). انتظر ${retryAfterSec} ثانية ثم أعد المحاولة، أو استخدم مفتاح API مدفوع من Settings > Secrets.`;
       }
 
-      res.status(status >= 400 && status < 600 ? status : 500).json({ error: userMessage });
+      res
+        .status(status >= 400 && status < 600 ? status : 500)
+        .json(retryAfterSec ? { error: userMessage, retryAfterSec } : { error: userMessage });
     }
   });
 

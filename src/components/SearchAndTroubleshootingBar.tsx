@@ -140,6 +140,9 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
   const hasNoLocalMatches =
     trimmedQuery.length >= 2 && matchedProblems.length === 0 && matchedEquipment.length === 0;
 
+  const isStandaloneWithoutBackend =
+    Capacitor.isNativePlatform() && resolveAiSearchUrl() === '/api/search-ai';
+
   const applyLocalAssistant = useCallback((cleanQuery: string) => {
     const local = answerWithLocalSmartAssistant(cleanQuery, simRef.current);
     lastCompletedQueryRef.current = cleanQuery;
@@ -169,10 +172,7 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
     setAiMatchedEquipmentId(null);
 
     const url = resolveAiSearchUrl();
-    const isStandaloneWithoutBackend =
-      Capacitor.isNativePlatform() && url === '/api/search-ai';
-
-    if (isStandaloneWithoutBackend) {
+    if (Capacitor.isNativePlatform() && url === '/api/search-ai') {
       applyLocalAssistant(clean);
       return;
     }
@@ -191,10 +191,32 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
         ? ((await resp.json().catch(() => ({}))) as { answer?: string; error?: string })
         : {};
 
-      const answerText = (data.answer || '').trim();
-      if (!resp.ok || !answerText) {
+      if (!resp.ok) {
+        // Static hosting with no /api backend (plain HTML 404) -> fall back to local smart assistant
+        if (resp.status === 404 && !contentType.includes('application/json')) {
+          if (!controller.signal.aborted) {
+            applyLocalAssistant(clean);
+          }
+          return;
+        }
+        // Surface real upstream errors (e.g. 429 rate limit, 401/403 key error, 503 missing key)
         if (!controller.signal.aborted) {
-          applyLocalAssistant(clean);
+          const local = answerWithLocalSmartAssistant(clean, simRef.current);
+          setAiAnswer(local.answer);
+          setAiSource('local');
+          setAiMatchedProblemId(local.matchedProblemId ?? null);
+          setAiMatchedEquipmentId(local.matchedEquipmentId ?? null);
+          setAiError(data.error || 'تعذر الاتصال بخدمة الذكاء الاصطناعي حالياً.');
+          setAiLoading(false);
+        }
+        return;
+      }
+
+      const answerText = (data.answer || '').trim();
+      if (!answerText) {
+        if (!controller.signal.aborted) {
+          setAiError('لم يصل رد واضح من خدمة الذكاء الاصطناعي، أعد المحاولة.');
+          setAiLoading(false);
         }
         return;
       }
@@ -203,13 +225,25 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
         lastCompletedQueryRef.current = clean;
         setAiAnswer(answerText);
         setAiSource('remote');
+        setAiError(null);
         setAiLoading(false);
       }
-    } catch {
+    } catch (err: unknown) {
       if (controller.signal.aborted && activeAbortRef.current !== controller) {
         return;
       }
-      applyLocalAssistant(clean);
+      const isAbort = err instanceof Error && err.name === 'AbortError';
+      const local = answerWithLocalSmartAssistant(clean, simRef.current);
+      setAiAnswer(local.answer);
+      setAiSource('local');
+      setAiMatchedProblemId(local.matchedProblemId ?? null);
+      setAiMatchedEquipmentId(local.matchedEquipmentId ?? null);
+      setAiError(
+        isAbort
+          ? 'انتهت مهلة الاتصال بالخادم — تم عرض الإجابة المحلية الفورية.'
+          : 'تعذر الوصول إلى الخادم — تم عرض الإجابة المحلية الفورية.',
+      );
+      setAiLoading(false);
     } finally {
       window.clearTimeout(timeoutId);
     }
@@ -241,19 +275,20 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
     }
   }, [trimmedQuery, aiRequestedQuery]);
 
-  // Automatic smart answer when there are no exact local matches
+  // While typing, ONLY show the instant local smart assistant (never spam remote Gemini API on keystrokes)
   useEffect(() => {
     if (!expanded || !hasNoLocalMatches) return;
-    if (lastCompletedQueryRef.current === trimmedQuery) return;
+    if (aiRequestedQuery === trimmedQuery && (aiLoading || aiAnswer || aiError)) return;
 
     const timer = window.setTimeout(() => {
-      void runAiSearch(trimmedQuery);
-    }, 380);
+      setAiRequestedQuery(trimmedQuery);
+      applyLocalAssistant(trimmedQuery);
+    }, 280);
 
     return () => {
       window.clearTimeout(timer);
     };
-  }, [expanded, hasNoLocalMatches, trimmedQuery, runAiSearch]);
+  }, [expanded, hasNoLocalMatches, trimmedQuery, aiRequestedQuery, aiLoading, aiAnswer, aiError, applyLocalAssistant]);
 
   const showAiPanel =
     trimmedQuery.length >= 2 &&
@@ -435,10 +470,21 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
             )}
 
             {!aiLoading && aiError && (
-              <div className="flex items-start gap-2 text-xs text-rose-200">
-                <AlertCircle className="h-4 w-4 shrink-0 text-rose-400 mt-0.5" />
+              <div className="flex items-start gap-2 text-xs text-amber-200 rounded-lg border border-amber-600/40 bg-amber-950/35 p-2">
+                <AlertCircle className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
                 <span className="leading-relaxed">{aiError}</span>
               </div>
+            )}
+
+            {!aiLoading && aiSource === 'local' && !isStandaloneWithoutBackend && (
+              <button
+                type="button"
+                onClick={() => void runAiSearch(trimmedQuery, true)}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-violet-500/50 bg-violet-900/45 px-2.5 py-1.5 text-[11px] font-bold text-violet-100 hover:bg-violet-800/60 cursor-pointer transition-colors"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-violet-300 shrink-0" />
+                <span>اسأل الذكاء المتصل بالإنترنت أيضاً</span>
+              </button>
             )}
           </div>
         )}
