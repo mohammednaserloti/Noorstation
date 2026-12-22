@@ -628,7 +628,7 @@ export class StationFlowVisualizer {
 
     // Electric Roher Pump shaft/rotor spin when running from Switchgear/Ruhr panel
     if (this.handles.roherRotor && sim.switchgear.ruhr.motorRunning && dt > 0) {
-      this.handles.roherRotor.rotation.x += dt * 16;
+      this.handles.roherRotor.rotation.y += dt * 16;
     }
 
     // Sump Pit (المُعدة) level & sump pump pulse
@@ -779,6 +779,19 @@ export class StationFlowVisualizer {
       tp.powerStationBeaconMat.color.setHex(psOk ? 0x22c55e : 0xef4444);
       tp.powerStationBeaconMat.emissive.setHex(psOk ? 0x22c55e : 0xef4444);
       tp.powerStationBreakerLever.rotation.x = sim.powerStationBreakerClosed ? -0.35 : 0.45;
+
+      const upsMode = sim.plcUps?.mode ?? 'online';
+      const upsHex =
+        upsMode === 'online'
+          ? 0x22c55e
+          : upsMode === 'bypass'
+            ? 0xf59e0b
+            : upsMode === 'battery'
+              ? Math.sin(elapsed * 8) > 0
+                ? 0xef4444
+                : 0xf97316
+              : 0x0f172a;
+      tp.plcRoom.upsLcdMat.color.setHex(upsHex);
     }
 
     // Toxic H2S gas cloud drifting with live wind vector

@@ -25,6 +25,7 @@ import {
 import { SwitchgearRoomHandles } from './switchgearBuilder';
 import {
   drawPlcMonitorTexture,
+  drawPowerStationFeederPanelTexture,
   TankPumpsDynamicHandles,
 } from './tankPumpsBuilder';
 import {
@@ -175,6 +176,9 @@ export interface StationEngineCallbacks {
   onRequestInstBuildingDialog?: () => void;
   onInsidePlcChange?: (inside: boolean) => void;
   onOpenPlcModal?: () => void;
+  onOpenUpsModal?: () => void;
+  onInsidePowerStationChange?: (inside: boolean) => void;
+  onOpenPowerStationPanel?: () => void;
 }
 
 const _offset = new THREE.Vector3();
@@ -266,7 +270,10 @@ export class StationSceneEngine {
   private tankPumpsDynamic?: TankPumpsDynamicHandles;
   private plcPickableMeshes: THREE.Object3D[] = [];
   private insidePlcBuilding = false;
+  private psPickableMeshes: THREE.Object3D[] = [];
+  private insidePowerStation = false;
   private lastPlcCanvasSync = -10;
+  private lastPsCanvasSync = -10;
   private outdoorSavedPos = new THREE.Vector3(6, 44, 92);
   private outdoorSavedTarget = new THREE.Vector3(-2, 2.0, -4);
   private longPressTimer: number | null = null;
@@ -431,8 +438,22 @@ export class StationSceneEngine {
     this.plcPickableMeshes = [];
     if (this.tankPumpsDynamic?.plcRoom) {
       this.tankPumpsDynamic.plcRoom.interiorGroup.traverse((obj) => {
-        if ((obj as THREE.Mesh).isMesh && obj.userData?.plcMonitor) {
+        if ((obj as THREE.Mesh).isMesh && (obj.userData?.plcMonitor || obj.userData?.plcUps)) {
           this.plcPickableMeshes.push(obj);
+        }
+      });
+    }
+
+    this.psPickableMeshes = [];
+    if (this.tankPumpsDynamic?.powerStationRoom) {
+      drawPowerStationFeederPanelTexture(
+        this.tankPumpsDynamic.powerStationRoom.feederPanelCtx,
+        this.simState,
+      );
+      this.tankPumpsDynamic.powerStationRoom.feederPanelTex.needsUpdate = true;
+      this.stationRoot.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh && obj.userData?.psFeederPanel) {
+          this.psPickableMeshes.push(obj);
         }
       });
     }
@@ -543,6 +564,17 @@ export class StationSceneEngine {
         this.scene.environmentIntensity = this.exteriorEnvIntensity;
         this.callbacks.onInsidePlcChange?.(false);
       }
+      if (this.insidePowerStation) {
+        this.insidePowerStation = false;
+        if (this.tankPumpsDynamic?.powerStationRoom) {
+          this.tankPumpsDynamic.powerStationRoom.interiorLight.intensity = 0;
+        }
+        this.camera.fov = 48;
+        this.camera.updateProjectionMatrix();
+        this.applyOutdoorControlTuning();
+        this.scene.environmentIntensity = this.exteriorEnvIntensity;
+        this.callbacks.onInsidePowerStationChange?.(false);
+      }
       this.transitionPos = null;
       this.transitionTarget = null;
       this.welcomeOrbitAngle = Math.atan2(
@@ -569,6 +601,8 @@ export class StationSceneEngine {
 
   public enterElectricalRoom(): void {
     if (!this.elecRoom || this.insideElecBuilding) return;
+    if (this.insidePowerStation) this.exitPowerStation();
+    if (this.insidePlcBuilding) this.exitPlcRoom();
     this.outdoorSavedPos.copy(this.camera.position);
     this.outdoorSavedTarget.copy(this.controls.target);
 
@@ -690,6 +724,7 @@ export class StationSceneEngine {
     const plcRoom = this.tankPumpsDynamic?.plcRoom;
     if (!plcRoom || this.insidePlcBuilding) return;
     if (this.insideElecBuilding) this.exitElectricalRoom();
+    if (this.insidePowerStation) this.exitPowerStation();
 
     this.outdoorSavedPos.copy(this.camera.position);
     this.outdoorSavedTarget.copy(this.controls.target);
@@ -705,7 +740,7 @@ export class StationSceneEngine {
     this.callbacks.onSelectPipe?.(null);
     this.callbacks.onSelectEquipment?.(null);
 
-    this.camera.fov = 56;
+    this.camera.fov = 60;
     this.camera.updateProjectionMatrix();
     this.controls.enableDamping = !this.isSoftwareGl;
     this.controls.dampingFactor = 0.072;
@@ -713,8 +748,8 @@ export class StationSceneEngine {
     this.controls.panSpeed = 1.35;
     this.controls.zoomSpeed = 1.4;
     this.controls.minDistance = 0.9;
-    this.controls.maxDistance = 5.0;
-    this.controls.minPolarAngle = 0.65;
+    this.controls.maxDistance = 6.6;
+    this.controls.minPolarAngle = 0.58;
     this.controls.maxPolarAngle = Math.PI / 2 - 0.05;
     this.controls.screenSpacePanning = true;
     this.controls.touches = {
@@ -722,9 +757,9 @@ export class StationSceneEngine {
       TWO: THREE.TOUCH.DOLLY_PAN,
     };
 
-    // Inst building centered at (40.0, 150.0), 2nd-floor central PC monitor at (40.0, 5.10, 149.94)
-    this.transitionPos = new THREE.Vector3(40.0, 5.18, 151.65);
-    this.transitionTarget = new THREE.Vector3(40.0, 5.08, 149.92);
+    // Inst building centered at (40.0, 150.0): frame both PC monitor (40.0) & UPS/Battery bank (42.05..43.05)
+    this.transitionPos = new THREE.Vector3(41.15, 5.18, 153.25);
+    this.transitionTarget = new THREE.Vector3(41.1, 4.92, 149.75);
     this.callbacks.onInsidePlcChange?.(true);
     this.updateFloatingOverlays();
   }
@@ -745,6 +780,71 @@ export class StationSceneEngine {
     this.transitionPos = this.outdoorSavedPos.clone();
     this.transitionTarget = this.outdoorSavedTarget.clone();
     this.callbacks.onInsidePlcChange?.(false);
+    this.updateFloatingOverlays();
+  }
+
+  public isInsidePowerStation(): boolean {
+    return this.insidePowerStation;
+  }
+
+  public enterPowerStation(): void {
+    const psRoom = this.tankPumpsDynamic?.powerStationRoom;
+    if (!psRoom || this.insidePowerStation) return;
+    if (this.insideElecBuilding) this.exitElectricalRoom();
+    if (this.insidePlcBuilding) this.exitPlcRoom();
+
+    this.outdoorSavedPos.copy(this.camera.position);
+    this.outdoorSavedTarget.copy(this.controls.target);
+
+    this.insidePowerStation = true;
+    psRoom.interiorLight.intensity = 28;
+    drawPowerStationFeederPanelTexture(psRoom.feederPanelCtx, this.simState);
+    psRoom.feederPanelTex.needsUpdate = true;
+    this.scene.environmentIntensity = 0.9;
+
+    this.highlightEquipment(null);
+    this.callbacks.onSelectPipe?.(null);
+    this.callbacks.onSelectEquipment?.(null);
+
+    this.camera.fov = 58;
+    this.camera.updateProjectionMatrix();
+    this.controls.enableDamping = !this.isSoftwareGl;
+    this.controls.dampingFactor = 0.072;
+    this.controls.rotateSpeed = 0.9;
+    this.controls.panSpeed = 1.25;
+    this.controls.zoomSpeed = 1.35;
+    this.controls.minDistance = 1.1;
+    this.controls.maxDistance = 7.5;
+    this.controls.minPolarAngle = 0.6;
+    this.controls.maxPolarAngle = Math.PI / 2 - 0.04;
+    this.controls.screenSpacePanning = true;
+    this.controls.touches = {
+      ONE: THREE.TOUCH.ROTATE,
+      TWO: THREE.TOUCH.DOLLY_PAN,
+    };
+
+    // Power Station centered at (2.0, 150.0); Feeder panel on switchgear bay #3 at (-0.475, 1.62, 148.66)
+    this.transitionPos = new THREE.Vector3(-0.475, 2.0, 152.35);
+    this.transitionTarget = new THREE.Vector3(-0.475, 1.68, 148.66);
+    this.callbacks.onInsidePowerStationChange?.(true);
+    this.updateFloatingOverlays();
+  }
+
+  public exitPowerStation(): void {
+    if (!this.insidePowerStation) return;
+    this.insidePowerStation = false;
+    if (this.tankPumpsDynamic?.powerStationRoom) {
+      this.tankPumpsDynamic.powerStationRoom.interiorLight.intensity = 0;
+    }
+
+    this.camera.fov = 48;
+    this.camera.updateProjectionMatrix();
+    this.applyOutdoorControlTuning();
+    this.scene.environmentIntensity = this.exteriorEnvIntensity;
+
+    this.transitionPos = this.outdoorSavedPos.clone();
+    this.transitionTarget = this.outdoorSavedTarget.clone();
+    this.callbacks.onInsidePowerStationChange?.(false);
     this.updateFloatingOverlays();
   }
 
@@ -1729,7 +1829,29 @@ export class StationSceneEngine {
       const hits = this.raycaster.intersectObjects(this.plcPickableMeshes, false);
       if (hits.length > 0) {
         this.audio.playUiClickSound();
-        this.callbacks.onOpenPlcModal?.();
+        if (hits[0].object.userData?.plcUps) {
+          this.callbacks.onOpenUpsModal?.();
+        } else {
+          this.callbacks.onOpenPlcModal?.();
+        }
+      }
+      return;
+    }
+
+    if (this.insidePowerStation) {
+      if (dist > (isTouch ? 34 : 12) || dt > (isTouch ? 720 : 450)) {
+        this.touchDragActive = true;
+        return;
+      }
+      if (!this.selectionEnabled || this.psPickableMeshes.length === 0) return;
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      this.pointerNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      this.pointerNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      this.raycaster.setFromCamera(this.pointerNDC, this.camera);
+      const hits = this.raycaster.intersectObjects(this.psPickableMeshes, false);
+      if (hits.length > 0) {
+        this.audio.playUiClickSound();
+        this.callbacks.onOpenPowerStationPanel?.();
       }
       return;
     }
@@ -1825,6 +1947,16 @@ export class StationSceneEngine {
       return;
     }
 
+    if (this.insidePowerStation) {
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      this.pointerNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      this.pointerNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      this.raycaster.setFromCamera(this.pointerNDC, this.camera);
+      const hits = this.raycaster.intersectObjects(this.psPickableMeshes, false);
+      this.renderer.domElement.style.cursor = hits.length > 0 ? 'pointer' : 'grab';
+      return;
+    }
+
     const picked = this.raycastAtClientPoint(e.clientX, e.clientY);
     this.renderer.domElement.style.cursor =
       picked.equipmentId || picked.pipeInfo ? 'pointer' : 'grab';
@@ -1837,9 +1969,25 @@ export class StationSceneEngine {
       this.pointerNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       this.pointerNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
       this.raycaster.setFromCamera(this.pointerNDC, this.camera);
-      if (this.raycaster.intersectObjects(this.plcPickableMeshes, false).length > 0) {
+      const hits = this.raycaster.intersectObjects(this.plcPickableMeshes, false);
+      if (hits.length > 0) {
         this.audio.playUiClickSound();
-        this.callbacks.onOpenPlcModal?.();
+        if (hits[0].object.userData?.plcUps) {
+          this.callbacks.onOpenUpsModal?.();
+        } else {
+          this.callbacks.onOpenPlcModal?.();
+        }
+      }
+      return;
+    }
+    if (this.insidePowerStation) {
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      this.pointerNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      this.pointerNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      this.raycaster.setFromCamera(this.pointerNDC, this.camera);
+      if (this.raycaster.intersectObjects(this.psPickableMeshes, false).length > 0) {
+        this.audio.playUiClickSound();
+        this.callbacks.onOpenPowerStationPanel?.();
       }
       return;
     }
@@ -1866,9 +2014,23 @@ export class StationSceneEngine {
         this.pointerNDC.x = ((t.clientX - rect.left) / rect.width) * 2 - 1;
         this.pointerNDC.y = -((t.clientY - rect.top) / rect.height) * 2 + 1;
         this.raycaster.setFromCamera(this.pointerNDC, this.camera);
-        if (this.raycaster.intersectObjects(this.plcPickableMeshes, false).length > 0) {
+        const hits = this.raycaster.intersectObjects(this.plcPickableMeshes, false);
+        if (hits.length > 0) {
           this.audio.playUiClickSound();
-          this.callbacks.onOpenPlcModal?.();
+          if (hits[0].object.userData?.plcUps) {
+            this.callbacks.onOpenUpsModal?.();
+          } else {
+            this.callbacks.onOpenPlcModal?.();
+          }
+        }
+      } else if (this.insidePowerStation) {
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        this.pointerNDC.x = ((t.clientX - rect.left) / rect.width) * 2 - 1;
+        this.pointerNDC.y = -((t.clientY - rect.top) / rect.height) * 2 + 1;
+        this.raycaster.setFromCamera(this.pointerNDC, this.camera);
+        if (this.raycaster.intersectObjects(this.psPickableMeshes, false).length > 0) {
+          this.audio.playUiClickSound();
+          this.callbacks.onOpenPowerStationPanel?.();
         }
       } else {
         this.zoomToScreenPoint(t.clientX, t.clientY, 24);
@@ -2251,9 +2413,15 @@ export class StationSceneEngine {
     if (!target) return;
 
     this.highlightEquipment(equipmentId);
-    // Clean front-right inspection angle so float chamber valves & controller dials face camera clearly
-    const frontDir = new THREE.Vector3(1.6, 0.7, 3.6).normalize();
-    const newPos = target.clone().addScaledVector(frontDir, dist);
+    // Rear (-Z) inspection angle for Gauge Glass, Float Chamber & Level Controllers on rear maintenance platform
+    const isRearInstrument =
+      equipmentId.includes('_gauge_glass') ||
+      equipmentId.includes('_float') ||
+      equipmentId.startsWith('lc_');
+    const inspectDir = isRearInstrument
+      ? new THREE.Vector3(-0.9, 0.55, -3.6).normalize()
+      : new THREE.Vector3(1.6, 0.7, 3.6).normalize();
+    const newPos = target.clone().addScaledVector(inspectDir, dist);
     newPos.y = Math.max(1.0, newPos.y);
     this.transitionTarget = target;
     this.transitionPos = newPos;
@@ -2704,6 +2872,14 @@ export class StationSceneEngine {
         this.lastPlcCanvasSync = elapsed;
         drawPlcMonitorTexture(this.tankPumpsDynamic.plcRoom.monitorCtx, this.simState);
         this.tankPumpsDynamic.plcRoom.monitorTex.needsUpdate = true;
+      }
+      if (this.insidePowerStation && this.tankPumpsDynamic?.powerStationRoom && elapsed - this.lastPsCanvasSync >= 0.8) {
+        this.lastPsCanvasSync = elapsed;
+        drawPowerStationFeederPanelTexture(
+          this.tankPumpsDynamic.powerStationRoom.feederPanelCtx,
+          this.simState,
+        );
+        this.tankPumpsDynamic.powerStationRoom.feederPanelTex.needsUpdate = true;
       }
       const highCarryOver =
         this.simState.separators.sep_test.carryOverActive ||

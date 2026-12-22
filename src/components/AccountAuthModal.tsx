@@ -131,18 +131,27 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
         setFeedback({ kind: 'success', text: 'تم تسجيل الدخول بنجاح.' });
       } else if (mode === 'signup') {
         const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
-        await sendEmailVerification(cred.user).catch(() => undefined);
         onUserRefreshed(cred.user);
         setPassword('');
-        setFeedback({
-          kind: 'success',
-          text: 'تم إنشاء الحساب وإرسال رابط التفعيل إلى بريدك الإلكتروني. فعّل الرابط ثم اضغط «تحقق الآن».',
-        });
+        try {
+          auth.languageCode = 'ar';
+          await sendEmailVerification(cred.user);
+          setFeedback({
+            kind: 'success',
+            text: 'تم إنشاء الحساب وإرسال رابط التفعيل إلى بريدك الإلكتروني. تفقد صندوق الوارد وأيضاً مجلد الرسائل غير المرغوب فيها (Spam/Junk) أو الترويجية، ثم اضغط الرابط واضغط «تحقق الآن».',
+          });
+        } catch (verifyErr) {
+          setFeedback({
+            kind: 'error',
+            text: `تم إنشاء الحساب لكن تعذر إرسال رابط التفعيل حالياً: ${translateAuthError(verifyErr)} — اضغط «إعادة إرسال الرابط» بعد لحظات.`,
+          });
+        }
       } else {
+        auth.languageCode = 'ar';
         await sendPasswordResetEmail(auth, cleanEmail);
         setFeedback({
           kind: 'success',
-          text: 'تم إرسال رابط إعادة تعيين كلمة المرور إلى بريدك الإلكتروني.',
+          text: 'تم إرسال رابط إعادة تعيين كلمة المرور إلى بريدك الإلكتروني (تفقد أيضاً مجلد Spam).',
         });
         setMode('login');
       }
@@ -174,10 +183,11 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
     setSubmitting(true);
     setFeedback(null);
     try {
+      auth.languageCode = 'ar';
       await sendEmailVerification(user);
       setFeedback({
         kind: 'success',
-        text: 'تمت إعادة إرسال رابط التفعيل إلى بريدك الإلكتروني.',
+        text: 'تمت إعادة إرسال رابط التفعيل من noreply@inductive-garage-91w5c.firebaseapp.com — ابحث عنه في صندوق الوارد أو مجلد Spam/Junk أو الرسائل الترويجية.',
       });
     } catch (err) {
       setFeedback({ kind: 'error', text: translateAuthError(err) });
@@ -423,7 +433,7 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
                   ? hasCloudSave && formattedLastSave
                     ? `آخر حفظ سحابي: ${formattedLastSave}`
                     : 'لا توجد نسخة محفوظة في السحابة بعد.'
-                  : 'فعّل بريدك الإلكتروني أولاً لحماية بياناتك والسماح بالحفظ السحابي.'}
+                  : 'فعّل بريدك الإلكتروني أولاً لحماية بياناتك والسماح بالحفظ السحابي. إن لم تجد الرسالة، ابحث في Spam/Junk أو الترويجية عن firebaseapp.com، أو يمكنك الدخول بحساب Google مباشرة لتفعيل فوري.'}
               </div>
             </div>
 

@@ -378,15 +378,17 @@ export function getActiveFaultGuides(sim: SimulationState): FaultGuideEntry[] {
       id: 'plc_p101a_trip',
       severity: 'critical',
       location: 'plc',
-      locationLabelAr: 'شاشة PLC — Booster Pump P-101A',
-      titleAr: 'فصل مضخة البوستر P-101A (TT_101A_W1_HH_TRIP)',
+      locationLabelAr: 'شاشة PLC — Booster Pump 00-P-101A (132 kW)',
+      titleAr: 'فصل مضخة البوستر P-101A (TT-101A-W1 / حماية)',
       causeAr:
         plc.faults.p101aWindingHH
-          ? 'ارتفاع درجة حرارة ملفات المحرك فوق الحد الأقصى (Winding Temperature HH).'
-          : 'فصل المضخة بسبب إنترلوك صمامات MOV-001/002 أو انقطاع Power Station.',
+          ? 'ارتفاع حرارة ملفات المحرك فوق حد الفصل الرسمي (إنذار 145°C / فصل 155°C — ABB TTH200 E1).'
+          : plc.faults.p101aVibHH
+            ? 'ارتفاع اهتزاز بيرنك المضخة فوق حد الفصل (إنذار 4.5 / فصل 7.0 mm/s RMS).'
+            : 'فصل المضخة بسبب إنترلوك صمامات MOV-001/002 أو انقطاع التغذية.',
       fixStepsAr: [
-        'تأكد من فتح MOV-001 و MOV-002 وأزل عطل الحرارة HH من شاشة PLC.',
-        'أو شغّل البوستر البديلة P-101B بعد فتح MOV-003 و MOV-004.',
+        'تحقق من قيم TT-101A-W1..W3 و VT-101A-A/B في تبويب BOOSTER PUMP.',
+        'أزل العطل بعد التبريد أو شغّل البوستر البديلة P-101B بعد فتح MOV-003 و MOV-004.',
       ],
       outdoorTargetId: 'p101a',
       plcHighlightTag: 'P-101A',
@@ -397,15 +399,15 @@ export function getActiveFaultGuides(sim: SimulationState): FaultGuideEntry[] {
       id: 'plc_p102b_trip',
       severity: 'critical',
       location: 'plc',
-      locationLabelAr: 'شاشة PLC — Main Pump P-102B',
-      titleAr: 'فصل المضخة الرئيسية P-102B (LT_102B_B_BRN_ALM)',
+      locationLabelAr: 'شاشة PLC — Main Pump 00-P-102B (615 kW VSD)',
+      titleAr: 'فصل المضخة الرئيسية P-102B (I_102B2_BRN_ALM)',
       causeAr:
         plc.faults.p102bSealLeak
-          ? 'تسرّب حشوة عمود الدوران (Pump Seal Leakage High High) للمضخة P-102B.'
-          : 'فصل المضخة لعدم فتح MOV-008/009 أو توقف مضخات البوستر أو فصل Power Station.',
+          ? 'عطل إشارة تيار/سرعة محرك P-102B في SWB-01 (I_102B2_BRN_ALM — ACTUAL CURRENT BURN OUT).'
+          : 'فصل المضخة لعدم فتح MOV-008/009 أو توقف مضخات البوستر أو فصل تغذية 11kV SWB-01.',
       fixStepsAr: [
-        'اعزل MOV-008 و MOV-009 وعالج تسرب الحشوة في شاشة PLC ثم Reset All.',
-        'استمر بالتصدير عبر المضخة الرئيسية P-102A مع بوستر شغّال.',
+        'راجع حالة VSD وقنوات I_102B1/B2/B3 في تبويبي ONE LINE DIAGRAM و PLC AI 02.',
+        'استمر بالتصدير عبر المضخة الرئيسية P-102A مع بوستر شغّال ثم اعمل Reset All بعد الإصلاح.',
       ],
       outdoorTargetId: 'p102b',
       plcHighlightTag: 'P-102B',

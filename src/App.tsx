@@ -10,6 +10,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  BatteryCharging,
   Building2,
   CheckCircle2,
   ChevronDown,
@@ -35,6 +36,7 @@ import {
   UserCheck,
   Wind,
   X,
+  Zap,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -114,6 +116,7 @@ import { GuidedCalibrationOverlay } from './components/GuidedCalibrationOverlay'
 import { SearchAndTroubleshootingBar } from './components/SearchAndTroubleshootingBar';
 import { InstrumentationDialog } from './components/InstrumentationDialog';
 import { PlcProcessModal } from './components/PlcProcessModal';
+import { PlcUpsAndPowerPanel } from './components/PlcUpsAndPowerPanel';
 import { ActiveFaultGuideBar } from './components/ActiveFaultGuideBar';
 import { FaultGuideEntry, getActiveFaultGuides } from './data/faultGuidance';
 import {
@@ -153,12 +156,15 @@ export default function App() {
   const [selectedPipe, setSelectedPipe] = useState<PipeSelectionInfo | null>(null);
   const [insideElecRoom, setInsideElecRoom] = useState(false);
   const [insidePlcRoom, setInsidePlcRoom] = useState(false);
+  const [insidePowerStation, setInsidePowerStation] = useState(false);
   const [elecActiveBay, setElecActiveBay] = useState<SwitchgearBayId>('overview');
   const [inspectedSgItem, setInspectedSgItem] = useState<SwitchgearItemInfo | null>(null);
   const [sgWarning, setSgWarning] = useState<string | null>(null);
   const [showElecDialog, setShowElecDialog] = useState(false);
   const [showInstDialog, setShowInstDialog] = useState(false);
   const [showPlcModal, setShowPlcModal] = useState(false);
+  const [showUpsModal, setShowUpsModal] = useState(false);
+  const [showPowerPanelModal, setShowPowerPanelModal] = useState(false);
   const [plcActionWarning, setPlcActionWarning] = useState<string | null>(null);
   const [showElecControlWindow, setShowElecControlWindow] = useState(false);
   const [showRuhrModal, setShowRuhrModal] = useState(false);
@@ -476,8 +482,24 @@ export default function App() {
         setShowElecControlWindow(false);
         setShowElecDialog(false);
         setShowInstDialog(false);
+        setShowUpsModal(false);
+        setShowPowerPanelModal(false);
         setPlcActionWarning(null);
         setShowPlcModal(true);
+      },
+      onOpenUpsModal: () => {
+        setShowPlcModal(false);
+        setShowPowerPanelModal(false);
+        setShowUpsModal(true);
+      },
+      onInsidePowerStationChange: (inside) => {
+        setInsidePowerStation(inside);
+        if (!inside) setShowPowerPanelModal(false);
+      },
+      onOpenPowerStationPanel: () => {
+        setShowPlcModal(false);
+        setShowUpsModal(false);
+        setShowPowerPanelModal(true);
       },
     });
     engine.setRenderPaused(showIntroRef.current);
@@ -1497,6 +1519,17 @@ export default function App() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => {
+                    setShowPlcModal(false);
+                    setShowUpsModal(true);
+                  }}
+                  className="flex min-h-[36px] items-center gap-1.5 rounded-xl border border-emerald-500/80 bg-emerald-950/85 px-3 py-1.5 text-xs font-extrabold text-emerald-200 hover:bg-emerald-900 cursor-pointer"
+                >
+                  <BatteryCharging className="h-3.5 w-3.5" />
+                  <span>بطارية UPS</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => engineRef.current?.exitPlcRoom()}
                   className="flex min-h-[36px] items-center gap-1.5 rounded-xl border border-amber-500/80 bg-amber-950/85 px-3 py-1.5 text-xs font-extrabold text-amber-200 hover:bg-amber-900 cursor-pointer"
                 >
@@ -1510,14 +1543,54 @@ export default function App() {
               onNavigate={handleNavigateFaultGuide}
             />
           </div>
-          <div className="pointer-events-none text-center text-[11px] text-sky-200/85 drop-shadow">
-            اضغط على شاشة الحاسوب أمامك أو استخدم زر «فتح شاشة PLC» للتحكم بمضخات الخزانات وMOV
+          <div className="pointer-events-none text-center text-[11px] text-sky-200/90 drop-shadow">
+            اضغط على شاشة الحاسوب لفتح PLC، أو اضغط على وحدة البطاريات / UPS على يمين الغرفة لفتح المحاكاة خطوة بخطوة
+          </div>
+        </div>
+      )}
+
+      {/* Indoor Power Station Truss Shed HUD (جملون Power Station) */}
+      {!showIntroVideo && entered && insidePowerStation && (
+        <div
+          dir="rtl"
+          className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-3 sm:p-4"
+        >
+          <div className="flex flex-col items-center gap-2">
+            <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-2 w-full max-w-[680px] rounded-2xl border border-amber-500/75 bg-stone-950/92 px-3 py-2 shadow-2xl">
+              <div className="flex items-center gap-2">
+                <Zap className="h-4 w-4 text-amber-400 shrink-0" />
+                <span className="text-xs sm:text-sm font-extrabold text-stone-50">
+                  داخل جملون Power Station · بنل مغذيات السيطرة و PLC
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowPowerPanelModal(true)}
+                  className="flex min-h-[36px] items-center gap-1.5 rounded-xl bg-amber-500 px-3 py-1.5 text-xs font-extrabold text-stone-950 hover:bg-amber-400 cursor-pointer"
+                >
+                  <Zap className="h-3.5 w-3.5" />
+                  <span>فتح بنل المغذيات</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.exitPowerStation()}
+                  className="flex min-h-[36px] items-center gap-1.5 rounded-xl border border-amber-500/80 bg-amber-950/85 px-3 py-1.5 text-xs font-extrabold text-amber-200 hover:bg-amber-900 cursor-pointer"
+                >
+                  <DoorOpen className="h-3.5 w-3.5" />
+                  <span>خروج</span>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div className="pointer-events-none text-center text-[11px] text-amber-200/90 drop-shadow">
+            اضغط على بنل المغذيات البيج أمامك (أولاً 160A / ثانياً Power Station / ثالثاً 63A إلى PLC الدقيقة) للتحكم بالقواطع
           </div>
         </div>
       )}
 
       {/* Main Active Station HUD */}
-      {entered && !insideElecRoom && !insidePlcRoom && (
+      {entered && !insideElecRoom && !insidePlcRoom && !insidePowerStation && (
         <>
           {/* Clean Top Bar: Home + Live Weather + Action Menus */}
           <header className="pointer-events-none absolute top-0 inset-x-0 z-20 flex items-center justify-between gap-2 px-3 py-2.5 sm:px-5">
@@ -1945,6 +2018,10 @@ export default function App() {
                         setPlcActionWarning(null);
                         setShowPlcModal(true);
                       }}
+                      onEnterPowerStation={() => {
+                        setSelectedEquipmentId(null);
+                        engineRef.current?.enterPowerStation();
+                      }}
                     />
                   )
                 )}
@@ -2321,6 +2398,7 @@ export default function App() {
           setPlcActionWarning(null);
           engineRef.current?.togglePowerStationBreaker();
         }}
+        onUpdateSim={(updater) => engineRef.current?.updateSimulation(updater)}
         onLocateIn3D={(eqId) => {
           setShowPlcModal(false);
           if (insidePlcRoom) engineRef.current?.exitPlcRoom();
@@ -2340,6 +2418,98 @@ export default function App() {
           setShowPlcModal(false);
         }}
       />
+
+      {/* Step-by-Step UPS / Battery Simulation Modal (opened by clicking UPS inside بناية الدقيقة) */}
+      {entered && showUpsModal && (
+        <div
+          dir="rtl"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 sm:p-5"
+          onClick={() => setShowUpsModal(false)}
+        >
+          <div
+            className="flex max-h-[90vh] w-full max-w-[680px] flex-col overflow-hidden rounded-2xl border border-emerald-500/70 bg-stone-950 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-stone-800 px-4 py-3">
+              <div className="flex items-center gap-2">
+                <BatteryCharging className="h-5 w-5 text-emerald-400 shrink-0" />
+                <div>
+                  <h2 className="text-sm font-extrabold text-stone-50">
+                    محاكاة بطاريات و UPS منظومة PLC (خطوة بخطوة)
+                  </h2>
+                  <p className="text-[11px] text-stone-400">
+                    غرفة PLC · بناية الدقيقة · حسب الملف المرفق
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowUpsModal(false)}
+                className="flex h-9 w-9 items-center justify-center rounded-xl border border-stone-700 bg-stone-900 text-stone-200 hover:bg-stone-800 cursor-pointer"
+                aria-label="إغلاق"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="overflow-y-auto p-4">
+              <PlcUpsAndPowerPanel
+                sim={simState}
+                onUpdateSim={(updater) => engineRef.current?.updateSimulation(updater)}
+                viewMode="ups_steps"
+                showGuide={false}
+                onEnterPowerStation={() => {
+                  setShowUpsModal(false);
+                  engineRef.current?.enterPowerStation();
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Power Station Feeder Panel Modal (opened by clicking feeder panel inside Power Station truss shed) */}
+      {entered && showPowerPanelModal && (
+        <div
+          dir="rtl"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 sm:p-5"
+          onClick={() => setShowPowerPanelModal(false)}
+        >
+          <div
+            className="flex max-h-[90vh] w-full max-w-[620px] flex-col overflow-hidden rounded-2xl border border-amber-500/75 bg-stone-950 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-stone-800 px-4 py-3">
+              <div className="flex items-center gap-2">
+                <Zap className="h-5 w-5 text-amber-400 shrink-0" />
+                <div>
+                  <h2 className="text-sm font-extrabold text-stone-50">
+                    بنل مغذيات جملون Power Station
+                  </h2>
+                  <p className="text-[11px] text-stone-400">
+                    تشغيل بالترتيب: أولاً 160A ← ثانياً محطة القدرة ← ثالثاً 63A (220V الى PLC الدقيقة)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPowerPanelModal(false)}
+                className="flex h-9 w-9 items-center justify-center rounded-xl border border-stone-700 bg-stone-900 text-stone-200 hover:bg-stone-800 cursor-pointer"
+                aria-label="إغلاق"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="overflow-y-auto p-4 space-y-3">
+              <PlcUpsAndPowerPanel
+                sim={simState}
+                onUpdateSim={(updater) => engineRef.current?.updateSimulation(updater)}
+                viewMode="power_panel"
+                showGuide
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Floating Field-Tracked Tank Pumps 6-Step Walkthrough Card */}
       {entered &&

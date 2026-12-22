@@ -370,15 +370,38 @@ export interface PlcMovState {
   opening: number; // 0..1 continuous actuator travel
   remote: boolean;
   fault: boolean;
+  mismatch?: boolean;
+}
+
+export interface PlcPumpInstruments {
+  vibNdeMmS: number;         // VE/VT-xxx-A (0-12.7 mm/s RMS | ALM 4.5 | TRIP 7.0)
+  vibDeMmS: number;          // VE/VT-xxx-B (0-12.7 mm/s RMS | ALM 4.5 | TRIP 7.0)
+  pumpBrgTempNdeC: number;   // TT-xxx-PO (0-150°C | ALM 80 | TRIP 85)
+  pumpBrgTempDeC: number;    // TT-xxx-PS (0-150°C | ALM 80 | TRIP 85)
+  casingTempC: number;       // TI-03 (0-80°C)
+  api65LevelAMm: number;     // LT-xxx-A (0-270mm | NA)
+  api65LevelBMm: number;     // LT-xxx-B (0-270mm | NA)
+  motorWindingC: number[];   // Booster W1..W3 (ALM 145 | TRIP 155) | Main W1..W6 (ALM 130 | TRIP 145)
+  motorBrgTempDeC?: number;  // Main P-102 TT-MF/TE (-40..120°C | ALM 105 | TRIP 115)
+  motorBrgTempNdeC?: number; // Main P-102 TT-MR/TE (-40..120°C | ALM 105 | TRIP 115)
+  shaftPowerKw?: number;     // Main P-102 I_102A3/B3 (rated 615 kW)
 }
 
 export interface PlcPumpState {
   running: boolean;
   remote: boolean;
   faultTrip: boolean;
-  faultKind: 'none' | 'winding_hh' | 'seal_leak' | 'interlock';
+  faultKind:
+    | 'none'
+    | 'winding_hh'
+    | 'seal_leak'
+    | 'interlock'
+    | 'vibration_hh'
+    | 'bearing_hh'
+    | 'current_brn';
   currentA: number;
   speedPct: number;
+  instruments?: PlcPumpInstruments;
 }
 
 export interface PlcAlarmEntry {
@@ -389,13 +412,19 @@ export interface PlcAlarmEntry {
   active: boolean;
   acked: boolean;
   timestampSec: number;
+  timeAckSec?: number;
+  timeOffSec?: number;
+  timeResetSec?: number;
 }
 
 export interface PlcFaultFlags {
   strainerAClog: boolean;
   strainerBClog: boolean;
   p101aWindingHH: boolean;
-  p102bSealLeak: boolean;
+  p102bSealLeak: boolean; // Legacy key kept for save compatibility — triggers I_102B2_BRN_ALM
+  p101aVibHH?: boolean;
+  p102aWindingHH?: boolean;
+  mov005Mismatch?: boolean;
 }
 
 export interface PlcState {
@@ -417,11 +446,33 @@ export interface PlcState {
   pt016: number;
   pt019a: number;
   pt019b: number;
-  ft010a: number;
-  ft010b: number;
+  ft018a?: number;
+  ft018b?: number;
+  ft010a: number; // Legacy alias synced with ft018a
+  ft010b: number; // Legacy alias synced with ft018b
   buzrganTotalM3: number;
   faults: PlcFaultFlags;
   alarms: PlcAlarmEntry[];
+}
+
+export type PlcUpsMode = 'off' | 'bypass' | 'online' | 'battery';
+
+export interface PowerStationFeedersState {
+  controlMain160A: boolean;   // أولاً: SPARE 160A — مغذي السيطرة الرئيسي حالياً
+  powerStationFeed: boolean;  // ثانياً: CONTROL ROOM SWITCHBOARD — محطة القدرة POWER STATION
+  plc220v63A: boolean;        // ثالثاً: SPARE 63A — 220V الى PLC الدقيقة
+  coolingVfdB: boolean;       // COOLING VFD 2 — تبريد V.F.D B
+}
+
+export interface PlcUpsState {
+  rearBreakerOn: boolean;
+  mode: PlcUpsMode;
+  batteryPct: number;
+  charging: boolean;
+  discharging: boolean;
+  output220vOk: boolean;
+  lastNotice?: string | null;
+  feeders: PowerStationFeedersState;
 }
 
 export interface SimulationState {
@@ -464,6 +515,7 @@ export interface SimulationState {
   flowTankALevel: number;
   flowTankBLevel: number;
   powerStationBreakerClosed: boolean;
+  plcUps?: PlcUpsState;
   waterSealLevelPct: number;
   plc: PlcState;
   valveTrains: Record<

@@ -24,6 +24,14 @@ export interface PlcRoomHandles {
   monitorMat: THREE.MeshStandardMaterial;
   monitorCtx: CanvasRenderingContext2D;
   monitorTex: THREE.CanvasTexture;
+  upsLcdMat: THREE.MeshBasicMaterial;
+}
+
+export interface PowerStationRoomHandles {
+  interiorLight: THREE.PointLight;
+  feederPanelMesh: THREE.Mesh;
+  feederPanelCtx: CanvasRenderingContext2D;
+  feederPanelTex: THREE.CanvasTexture;
 }
 
 export interface TankPumpsDynamicHandles {
@@ -37,7 +45,159 @@ export interface TankPumpsDynamicHandles {
   pumpRotors: Partial<Record<PlcPumpId, TankPumpRotorRef>>;
   powerStationBeaconMat: THREE.MeshStandardMaterial;
   powerStationBreakerLever: THREE.Mesh;
+  powerStationRoom: PowerStationRoomHandles;
   plcRoom: PlcRoomHandles;
+}
+
+export function drawPowerStationFeederPanelTexture(
+  ctx: CanvasRenderingContext2D,
+  sim: SimulationState,
+): void {
+  const w = ctx.canvas.width;
+  const h = ctx.canvas.height;
+  const sg = sim.switchgear;
+  const busUp =
+    sg.sourceSelector === 'utility'
+      ? sim.powerOk && sg.utilityBreakerClosed && !sg.faults.utilityLoss
+      : sim.generatorsRunning.a || sim.generatorsRunning.b;
+  const feeders = sim.plcUps?.feeders ?? {
+    controlMain160A: true,
+    powerStationFeed: true,
+    plc220v63A: true,
+    coolingVfdB: true,
+  };
+
+  // Beige industrial panel housing matching attached photo
+  ctx.fillStyle = '#d3cec2';
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = '#6b665c';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(4, 4, w - 8, h - 8);
+
+  // Header strip
+  ctx.fillStyle = busUp ? '#14532d' : '#7f1d1d';
+  ctx.fillRect(14, 14, w - 28, 44);
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 20px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(
+    busUp ? 'POWER STATION · FEEDER PANEL (LIVE)' : 'POWER STATION · NO BUS POWER',
+    w / 2,
+    36,
+  );
+
+  const rows: {
+    seq?: string;
+    en: string;
+    ar: string;
+    on: boolean;
+    amps: string;
+  }[] = [
+    { seq: undefined, en: 'COOLING VFD 2', ar: 'تبريد V.F.D B', on: feeders.coolingVfdB, amps: '14A' },
+    { seq: 'ثالثاً', en: 'SPARE 63A', ar: '220V الى PLC الدقيقة', on: feeders.plc220v63A, amps: '18A' },
+    { seq: 'أولاً', en: 'SPARE 160A', ar: 'مغذي السيطرة الرئيسي', on: feeders.controlMain160A, amps: '62A' },
+    { seq: 'ثانياً', en: 'CONTROL ROOM SWB', ar: 'محطة القدرة POWER STATION', on: feeders.powerStationFeed, amps: '88A' },
+  ];
+
+  const startY = 72;
+  const rowH = 126;
+  rows.forEach((r, idx) => {
+    const y = startY + idx * rowH;
+    // Compartment door
+    ctx.fillStyle = '#e0dbd0';
+    ctx.fillRect(16, y, w - 32, rowH - 10);
+    ctx.strokeStyle = '#78716c';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(16, y, w - 32, rowH - 10);
+
+    // Engraved English plate
+    ctx.fillStyle = '#f1f5f9';
+    ctx.fillRect(w / 2 - 90, y + 6, 180, 22);
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(w / 2 - 90, y + 6, 180, 22);
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 12px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(r.en, w / 2, y + 17);
+
+    // Breaker housing (black MCCB box)
+    ctx.fillStyle = '#27272a';
+    ctx.fillRect(w / 2 - 78, y + 34, 156, 70);
+    ctx.strokeStyle = '#52525b';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(w / 2 - 78, y + 34, 156, 70);
+
+    // Breaker toggle status
+    ctx.fillStyle = r.on ? '#16a34a' : '#dc2626';
+    ctx.fillRect(w / 2 + 4, y + 48, 60, 42);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 16px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(r.on ? 'ON' : 'OFF', w / 2 + 34, y + 69);
+
+    // Trip indicator LED
+    ctx.fillStyle = r.on && busUp ? '#4ade80' : '#475569';
+    ctx.beginPath();
+    ctx.arc(w / 2 - 40, y + 69, 8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Analog Ammeter on right
+    const mx = w - 82;
+    const my = y + 44;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(mx, my, 48, 48);
+    ctx.strokeStyle = '#18181b';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(mx, my, 48, 48);
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(mx + 24, my + 40, 26, Math.PI * 1.15, Math.PI * 1.85);
+    ctx.stroke();
+    ctx.strokeStyle = '#dc2626';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(mx + 24, my + 40);
+    const needleAng = r.on && busUp ? Math.PI * 1.62 : Math.PI * 1.18;
+    ctx.lineTo(mx + 24 + Math.cos(needleAng) * 22, my + 40 + Math.sin(needleAng) * 22);
+    ctx.stroke();
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 9px monospace';
+    ctx.fillText(r.on && busUp ? r.amps : '0A', mx + 24, my + 12);
+
+    // Red sequence label (أولاً / ثانياً / ثالثاً) on left side (matching photo)
+    if (r.seq) {
+      ctx.fillStyle = '#dc2626';
+      ctx.font = 'bold 24px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(r.seq, 24, y + 68);
+    }
+    // White Arabic sticker beside MCCB
+    ctx.fillStyle = '#fefce8';
+    ctx.fillRect(86, y + 44, 108, 44);
+    ctx.strokeStyle = '#78716c';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(86, y + 44, 108, 44);
+    ctx.fillStyle = '#18181b';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(r.ar.slice(0, 18), 140, y + 60);
+    if (r.ar.length > 18) {
+      ctx.fillText(r.ar.slice(18), 140, y + 76);
+    }
+  });
+
+  // Bottom strip: مسقفة الإنارة
+  ctx.fillStyle = '#c8c2b4';
+  ctx.fillRect(16, startY + 4 * rowH, w - 32, 42);
+  ctx.strokeStyle = '#78716c';
+  ctx.strokeRect(16, startY + 4 * rowH, w - 32, 42);
+  ctx.fillStyle = '#1c1917';
+  ctx.font = 'bold 14px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('مسقفة الإنارة  ·  INT. LGT S/S SCKT + HVAC', w / 2, startY + 4 * rowH + 22);
 }
 
 function createPlcMovMesh(
@@ -264,8 +424,11 @@ export function drawPlcMonitorTexture(
   const drawMovChip = (id: PlcMovId, x: number, y: number, label: string) => {
     const m = plc.movs[id];
     const open = m.position === 'open';
-    ctx.fillStyle = open ? '#eab308' : '#78350f';
+    const mismatch = Boolean(m.mismatch) || (m.opening > 0.08 && m.opening < 0.92);
+    // Official PEG T1 p.1 Valve body color: FAULT=VIOLET, MISMATCH=YELLOW, OPEN=GREEN, CLOSED=RED
+    ctx.fillStyle = m.fault ? '#9333ea' : mismatch ? '#eab308' : open ? '#16a34a' : '#dc2626';
     ctx.fillRect(x - 24, y - 13, 48, 26);
+    // Command indicator cap: open cmd=green, close cmd=red
     ctx.fillStyle = open ? '#22c55e' : '#dc2626';
     ctx.fillRect(x - 14, y - 28, 28, 13);
     ctx.fillStyle = '#111827';
@@ -297,34 +460,36 @@ export function drawPlcMonitorTexture(
     ctx.fillText(`dP:${st.pdt.toFixed(2)}`, st.x, st.y - 30);
   }
 
-  // Booster Pumps (Red) & Main Pumps (Yellow)
-  const drawPump = (id: PlcPumpId, x: number, y: number, label: string, colorHex: string) => {
+  // Official PEG T1 p.1 Pump colors: FAULT=VIOLET, NO INFO/LOCAL=YELLOW, RUN(OPEN)=GREEN, STOP(CLOSE)=RED
+  const drawPump = (id: PlcPumpId, x: number, y: number, label: string) => {
     const p = plc.pumps[id];
     ctx.beginPath();
     ctx.arc(x, y, 22, 0, Math.PI * 2);
-    ctx.fillStyle = p.faultTrip ? '#7f1d1d' : p.running ? colorHex : '#4b5563';
+    ctx.fillStyle = p.faultTrip ? '#9333ea' : !p.remote ? '#eab308' : p.running ? '#16a34a' : '#dc2626';
     ctx.fill();
-    ctx.strokeStyle = p.running ? '#22c55e' : '#111827';
+    ctx.strokeStyle = p.faultTrip ? '#d8b4fe' : p.running ? '#4ade80' : '#111827';
     ctx.lineWidth = 4;
     ctx.stroke();
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = p.running || p.faultTrip ? '#ffffff' : '#ffffff';
     ctx.font = 'bold 12px "IBM Plex Mono", monospace';
     ctx.fillText(label, x, y + 4);
-    ctx.fillStyle = p.running ? '#15803d' : p.faultTrip ? '#dc2626' : '#374151';
+    ctx.fillStyle = p.faultTrip ? '#7e22ce' : !p.remote ? '#a16207' : p.running ? '#15803d' : '#b91c1c';
     ctx.font = 'bold 12px "IBM Plex Mono", monospace';
-    ctx.fillText(p.faultTrip ? 'TRIP' : p.running ? 'RUN' : 'STOP', x, y + 38);
+    ctx.fillText(p.faultTrip ? 'FAULT' : !p.remote ? 'LOCAL' : p.running ? 'RUN' : 'STOP', x, y + 38);
   };
 
-  drawPump('p101a', 355, 220, 'P-101A', '#dc2626');
-  drawPump('p101b', 355, 370, 'P-101B', '#dc2626');
-  drawPump('p102a', 700, 220, 'P-102A', '#eab308');
-  drawPump('p102b', 700, 370, 'P-102B', '#eab308');
+  drawPump('p101a', 355, 220, 'P-101A');
+  drawPump('p101b', 355, 370, 'P-101B');
+  drawPump('p102a', 700, 220, 'P-102A');
+  drawPump('p102b', 700, 370, 'P-102B');
 
-  // Export header label + transmitter values
+  // Export header label + transmitter values (FT-018A/B per Progetti HMI & AI_4)
+  const ftA = plc.ft018a ?? plc.ft010a;
+  const ftB = plc.ft018b ?? plc.ft010b;
   ctx.fillStyle = '#0f172a';
   ctx.font = 'bold 15px "IBM Plex Mono", monospace';
-  ctx.fillText(`PT-019A: ${plc.pt019a.toFixed(2)} bar · FT-010A: ${plc.ft010a.toFixed(1)} m³/h`, 730, 120);
-  ctx.fillText(`PT-019B: ${plc.pt019b.toFixed(2)} bar · FT-010B: ${plc.ft010b.toFixed(1)} m³/h`, 730, 445);
+  ctx.fillText(`PT-019A: ${plc.pt019a.toFixed(2)} bar · FT-018A: ${ftA.toFixed(1)} m³/h`, 730, 120);
+  ctx.fillText(`PT-019B: ${plc.pt019b.toFixed(2)} bar · FT-018B: ${ftB.toFixed(1)} m³/h`, 730, 445);
   ctx.fillStyle = '#15803d';
   ctx.font = 'bold 16px "IBM Plex Sans", sans-serif';
   ctx.textAlign = 'right';
@@ -857,37 +1022,37 @@ export function buildTankPumpsAndSatelliteZones(
   }
 
   // =========================================================================
-  // 5. ENLARGED FLOW TANKS A & B (الخزانات) — ACROSS MAIN BLVD (Z > 166)
-  //    Centered at (104, 0, 194), medium distance east of بناية الدقيقة (X=40)
+  // 5. DOUBLED FLOW TANKS A & B (الخزانات) — STACKED NORTH–SOUTH (Z = 169.2 .. 216.8)
+  //    Original stacked alignment kept, height doubled (16.8m) & enlarged radius (10.4m)
   // =========================================================================
   const bundCenterX = 104.0;
-  const bundCenterZ = 194.0;
-  const tankRadius = 6.8;
-  const tankHeight = 8.4;
-  const bundW = 26.0;
-  const bundD = 38.0;
+  const bundCenterZ = 193.0;
+  const tankRadius = 10.4;
+  const tankHeight = 16.8;
+  const bundW = 24.4;
+  const bundD = 45.6;
   const bundFloor = new THREE.Mesh(new THREE.BoxGeometry(bundW, 0.18, bundD), materials.gravel);
   bundFloor.position.set(bundCenterX, 0.09, bundCenterZ);
   bundFloor.receiveShadow = true;
   g.add(bundFloor);
 
   const bundWalls: [number, number, number, number][] = [
-    [bundW + 0.6, 1.0, bundCenterX, bundCenterZ - bundD * 0.5],
-    [bundW + 0.6, 1.0, bundCenterX, bundCenterZ + bundD * 0.5],
+    [bundW + 0.8, 1.0, bundCenterX, bundCenterZ - bundD * 0.5],
+    [bundW + 0.8, 1.0, bundCenterX, bundCenterZ + bundD * 0.5],
     [1.0, bundD + 0.8, bundCenterX - bundW * 0.5, bundCenterZ],
     [1.0, bundD + 0.8, bundCenterX + bundW * 0.5, bundCenterZ],
   ];
   for (const [bw, bd, bx, bz] of bundWalls) {
-    const wall = new THREE.Mesh(new THREE.BoxGeometry(bw, 1.25, bd), materials.concreteDark);
-    wall.position.set(bx, 0.62, bz);
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(bw, 1.85, bd), materials.concreteDark);
+    wall.position.set(bx, 0.92, bz);
     wall.receiveShadow = true;
     g.add(wall);
   }
 
   const tankMat = new THREE.MeshStandardMaterial({
-    color: 0xe7e5e4,
-    roughness: 0.42,
-    metalness: 0.25,
+    color: 0x7b8189,
+    roughness: 0.48,
+    metalness: 0.35,
   });
 
   const buildSingleTank = (id: 'flow_tank_a' | 'flow_tank_b', label: string, tx: number, tz: number) => {
@@ -895,63 +1060,90 @@ export function buildTankPumpsAndSatelliteZones(
     tg.name = id;
 
     const base = new THREE.Mesh(
-      new THREE.CylinderGeometry(tankRadius + 0.25, tankRadius + 0.45, 0.32, 32),
+      new THREE.CylinderGeometry(tankRadius + 0.35, tankRadius + 0.55, 0.42, 40),
       materials.concrete,
     );
-    base.position.set(tx, 0.24, tz);
+    base.position.set(tx, 0.29, tz);
     tg.add(base);
 
     const cyl = new THREE.Mesh(
-      new THREE.CylinderGeometry(tankRadius, tankRadius, tankHeight, 32),
+      new THREE.CylinderGeometry(tankRadius, tankRadius, tankHeight, 40),
       tankMat,
     );
-    cyl.position.set(tx, tankHeight * 0.5 + 0.4, tz);
+    cyl.position.set(tx, tankHeight * 0.5 + 0.5, tz);
     if (!isSoftwareGl) cyl.castShadow = true;
     cyl.receiveShadow = true;
     tg.add(cyl);
 
     const roof = new THREE.Mesh(
-      new THREE.ConeGeometry(tankRadius + 0.2, 1.6, 32),
+      new THREE.ConeGeometry(tankRadius + 0.28, 3.0, 40),
       tankMat,
     );
-    roof.position.set(tx, tankHeight + 1.2, tz);
+    roof.position.set(tx, tankHeight + 2.0, tz);
     tg.add(roof);
 
     const rail = new THREE.Mesh(
-      new THREE.TorusGeometry(tankRadius - 0.2, 0.05, 6, 32),
+      new THREE.TorusGeometry(tankRadius - 0.25, 0.08, 6, 40),
       materials.safetyYellow,
     );
     rail.rotation.x = Math.PI / 2;
-    rail.position.set(tx, tankHeight + 0.45, tz);
+    rail.position.set(tx, tankHeight + 0.58, tz);
     tg.add(rail);
 
-    const gaugeBack = new THREE.Mesh(
-      new THREE.BoxGeometry(0.22, tankHeight - 1.0, 0.36),
+    // Top-center oil inlet nozzle neck & flange at the exact roof apex (y = 20.3)
+    const apexY = tankHeight + 3.5;
+    const topNozzleNeck = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.16, 0.2, 0.55, 16),
       materials.steelDark,
     );
-    gaugeBack.position.set(tx - tankRadius - 0.08, tankHeight * 0.5 + 0.4, tz);
+    topNozzleNeck.position.set(tx, apexY - 0.22, tz);
+    tg.add(topNozzleNeck);
+    const topNozzleFlange = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.28, 0.28, 0.08, 16),
+      materials.flangeSteel,
+    );
+    topNozzleFlange.position.set(tx, apexY + 0.06, tz);
+    tg.add(topNozzleFlange);
+
+    // West-facing gauge glass level bar visible from pump skid & overview
+    const gaugeBack = new THREE.Mesh(
+      new THREE.BoxGeometry(0.28, tankHeight - 1.8, 0.46),
+      materials.steelDark,
+    );
+    gaugeBack.position.set(tx - tankRadius - 0.08, tankHeight * 0.5 + 0.5, tz);
     tg.add(gaugeBack);
 
-    const barMaxH = tankHeight - 1.3;
-    const barBaseY = 1.0;
+    const barMaxH = tankHeight - 2.3;
+    const barBaseY = 1.25;
     const levelBar = new THREE.Mesh(
-      new THREE.BoxGeometry(0.26, barMaxH, 0.26),
+      new THREE.BoxGeometry(0.3, barMaxH, 0.32),
       new THREE.MeshStandardMaterial({
         color: 0x22c55e,
         emissive: new THREE.Color(0x16a34a),
-        emissiveIntensity: 0.45,
+        emissiveIntensity: 0.5,
       }),
     );
-    levelBar.position.set(tx - tankRadius - 0.14, barBaseY + barMaxH * 0.5, tz);
+    levelBar.position.set(tx - tankRadius - 0.16, barBaseY + barMaxH * 0.5, tz);
     tg.add(levelBar);
+
+    const tPlate = new THREE.Mesh(
+      new THREE.PlaneGeometry(7.2, 2.2),
+      new THREE.MeshBasicMaterial({
+        map: createNameplateTexture(label, id === 'flow_tank_a' ? 'TK-101A · خزان A' : 'TK-101B · خزان B', '#0f172a', '#fde047', maxAniso),
+        side: THREE.DoubleSide,
+      }),
+    );
+    tPlate.position.set(tx - tankRadius - 0.22, tankHeight - 3.2, tz);
+    tPlate.rotation.y = -Math.PI / 2;
+    tg.add(tPlate);
 
     tagInteractiveObject(tg, id);
     g.add(tg);
     return { levelBar, barBaseY, barMaxH };
   };
 
-  const tankAZ = 185.0;
-  const tankBZ = 203.0;
+  const tankAZ = 181.2;
+  const tankBZ = 204.8;
   const tankA = buildSingleTank('flow_tank_a', 'FLOW TANK A', bundCenterX, tankAZ);
   const tankB = buildSingleTank('flow_tank_b', 'FLOW TANK B', bundCenterX, tankBZ);
 
@@ -977,20 +1169,23 @@ export function buildTankPumpsAndSatelliteZones(
     ['from_mov5', 'to_a', 'to_b'],
   );
 
-  const tankWestX = bundCenterX - tankRadius; // 97.2
+  const tankWestX = bundCenterX - tankRadius; // 93.6
+  const tankApexY = tankHeight + 3.56; // 20.36 (top-center flange apex)
+  const topPipeY = tankApexY + 0.95; // 21.31 (overhead horizontal run)
+  const riserX = 92.4; // clear outside tank wall & roof overhang (93.32)
   graph.registerNozzle({
     id: 'flow_tank_a_in',
     ownerId: 'flow_tank_a',
-    label: 'Flow Tank A Inlet',
-    worldPos: new THREE.Vector3(tankWestX, 0.42, 182.2),
-    direction: new THREE.Vector3(-1, 0, 0),
+    label: 'Flow Tank A Top-Center Inlet',
+    worldPos: new THREE.Vector3(bundCenterX, tankApexY, tankAZ),
+    direction: new THREE.Vector3(0, 1, 0),
     radius: 0.11,
   });
   graph.registerNozzle({
     id: 'flow_tank_a_recirc',
     ownerId: 'flow_tank_a',
     label: 'Flow Tank A Recirculation Return',
-    worldPos: new THREE.Vector3(tankWestX, 1.05, 187.4),
+    worldPos: new THREE.Vector3(tankWestX, 1.05, 184.2),
     direction: new THREE.Vector3(-1, 0, 0),
     radius: 0.095,
   });
@@ -998,23 +1193,23 @@ export function buildTankPumpsAndSatelliteZones(
     id: 'flow_tank_a_out',
     ownerId: 'flow_tank_a',
     label: 'Flow Tank A Suction Outlet',
-    worldPos: new THREE.Vector3(tankWestX, 0.42, 185.0),
+    worldPos: new THREE.Vector3(tankWestX, 0.42, 181.2),
     direction: new THREE.Vector3(-1, 0, 0),
     radius: 0.12,
   });
   graph.registerNozzle({
     id: 'flow_tank_b_in',
     ownerId: 'flow_tank_b',
-    label: 'Flow Tank B Inlet',
-    worldPos: new THREE.Vector3(tankWestX, 0.42, 200.2),
-    direction: new THREE.Vector3(-1, 0, 0),
+    label: 'Flow Tank B Top-Center Inlet',
+    worldPos: new THREE.Vector3(bundCenterX, tankApexY, tankBZ),
+    direction: new THREE.Vector3(0, 1, 0),
     radius: 0.11,
   });
   graph.registerNozzle({
     id: 'flow_tank_b_recirc',
     ownerId: 'flow_tank_b',
     label: 'Flow Tank B Recirculation Return',
-    worldPos: new THREE.Vector3(tankWestX, 1.05, 205.4),
+    worldPos: new THREE.Vector3(tankWestX, 1.05, 207.4),
     direction: new THREE.Vector3(-1, 0, 0),
     radius: 0.095,
   });
@@ -1022,28 +1217,39 @@ export function buildTankPumpsAndSatelliteZones(
     id: 'flow_tank_b_out',
     ownerId: 'flow_tank_b',
     label: 'Flow Tank B Suction Outlet',
-    worldPos: new THREE.Vector3(tankWestX, 0.42, 203.0),
+    worldPos: new THREE.Vector3(tankWestX, 0.42, 204.8),
     direction: new THREE.Vector3(-1, 0, 0),
     radius: 0.12,
   });
 
   graph.addPipe({
     id: 'pipe_tank_feed_a',
-    label: 'Supply Header to Flow Tank A',
+    label: 'Supply Header to Flow Tank A (Top Center)',
     fromNozzleId: 'tanks_inlet_hdr_to_a',
     toNozzleId: 'flow_tank_a_in',
     radius: 0.11,
     fluidType: 'oil',
-    waypoints: [new THREE.Vector3(90.0, 0.42, 182.2)],
+    waypoints: [
+      new THREE.Vector3(riserX, 0.42, 179.5),
+      new THREE.Vector3(riserX, topPipeY, 179.5),
+      new THREE.Vector3(riserX, topPipeY, tankAZ),
+      new THREE.Vector3(bundCenterX, topPipeY, tankAZ),
+    ],
   });
   graph.addPipe({
     id: 'pipe_tank_feed_b',
-    label: 'Supply Header to Flow Tank B',
+    label: 'Supply Header to Flow Tank B (Top Center)',
     fromNozzleId: 'tanks_inlet_hdr_to_b',
     toNozzleId: 'flow_tank_b_in',
     radius: 0.11,
     fluidType: 'oil',
-    waypoints: [new THREE.Vector3(90.0, 0.42, 200.2)],
+    waypoints: [
+      new THREE.Vector3(90.0, 0.42, 202.0),
+      new THREE.Vector3(riserX, 0.42, 202.0),
+      new THREE.Vector3(riserX, topPipeY, 202.0),
+      new THREE.Vector3(riserX, topPipeY, tankBZ),
+      new THREE.Vector3(bundCenterX, topPipeY, tankBZ),
+    ],
   });
   graph.addPipe({
     id: 'pipe_recirc_to_a',
@@ -1052,7 +1258,7 @@ export function buildTankPumpsAndSatelliteZones(
     toNozzleId: 'flow_tank_a_recirc',
     radius: 0.095,
     fluidType: 'oil',
-    waypoints: [new THREE.Vector3(90.0, 1.05, 187.4)],
+    waypoints: [new THREE.Vector3(90.0, 1.05, 184.2)],
   });
   graph.addPipe({
     id: 'pipe_recirc_to_b',
@@ -1061,24 +1267,24 @@ export function buildTankPumpsAndSatelliteZones(
     toNozzleId: 'flow_tank_b_recirc',
     radius: 0.095,
     fluidType: 'oil',
-    waypoints: [new THREE.Vector3(90.0, 1.05, 205.4)],
+    waypoints: [new THREE.Vector3(90.0, 1.05, 207.4)],
   });
 
   tags.push({
     id: 'flow_tank_a',
-    nameAr: 'خزان الجريان A (الخزانات)',
-    nameEn: 'Flow Tank A',
+    nameAr: 'خزان الجريان A (مكبّر للضعف)',
+    nameEn: 'Flow Tank A (Enlarged)',
     category: 'flow_tank',
-    focusTarget: new THREE.Vector3(bundCenterX, 4.5, tankAZ),
-    focusDistance: 26,
+    focusTarget: new THREE.Vector3(bundCenterX, 8.8, tankAZ),
+    focusDistance: 38,
   });
   tags.push({
     id: 'flow_tank_b',
-    nameAr: 'خزان الجريان B (الخزانات)',
-    nameEn: 'Flow Tank B',
+    nameAr: 'خزان الجريان B (مكبّر للضعف)',
+    nameEn: 'Flow Tank B (Enlarged)',
     category: 'flow_tank',
-    focusTarget: new THREE.Vector3(bundCenterX, 4.5, tankBZ),
-    focusDistance: 26,
+    focusTarget: new THREE.Vector3(bundCenterX, 8.8, tankBZ),
+    focusDistance: 38,
   });
 
   // =========================================================================
@@ -1281,7 +1487,7 @@ export function buildTankPumpsAndSatelliteZones(
     toNozzleId: 'tank_suction_hdr_from_a',
     radius: 0.12,
     fluidType: 'oil',
-    waypoints: [new THREE.Vector3(89.0, 0.42, tankAZ)],
+    waypoints: [new THREE.Vector3(89.0, 0.42, 181.2)],
   });
   graph.addPipe({
     id: 'pipe_tank_b_to_suc_hdr',
@@ -1290,7 +1496,7 @@ export function buildTankPumpsAndSatelliteZones(
     toNozzleId: 'tank_suction_hdr_from_b',
     radius: 0.12,
     fluidType: 'oil',
-    waypoints: [new THREE.Vector3(89.0, 0.42, tankBZ)],
+    waypoints: [new THREE.Vector3(89.0, 0.42, 204.8)],
   });
 
   // 4 parallel rows rotated 90° (flow East -> West along -X), ordered RIGHT (+Z) -> LEFT (-Z):
@@ -1984,6 +2190,52 @@ export function buildTankPumpsAndSatelliteZones(
   powerStationBreakerLever.position.set(psX - 4.525, 1.55, psZ - 1.3);
   psGroup.add(powerStationBreakerLever);
 
+  // Interactive Power Station Feeder Panel replica mounted on switchgear bay #3 (facing South into hall)
+  const psFeederCanvas = document.createElement('canvas');
+  psFeederCanvas.width = 512;
+  psFeederCanvas.height = 640;
+  const psFeederCtx = psFeederCanvas.getContext('2d')!;
+  const psFeederTex = new THREE.CanvasTexture(psFeederCanvas);
+  psFeederTex.colorSpace = THREE.SRGBColorSpace;
+  psFeederTex.anisotropy = maxAniso;
+  const psFeederMat = new THREE.MeshStandardMaterial({
+    map: psFeederTex,
+    emissive: new THREE.Color(0xffffff),
+    emissiveMap: psFeederTex,
+    emissiveIntensity: 0.18,
+    roughness: 0.42,
+    metalness: 0.12,
+  });
+  const psFeederPanelMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.76, 2.2),
+    psFeederMat,
+  );
+  psFeederPanelMesh.position.set(psX - 2.475, 1.62, psZ - 1.34);
+  psFeederPanelMesh.userData.psFeederPanel = true;
+  psGroup.add(psFeederPanelMesh);
+
+  // Overhead sign above the feeder panel inside the truss shed
+  const psFeederSign = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.15, 0.36),
+    new THREE.MeshBasicMaterial({
+      map: createNameplateTexture(
+        'FEEDER PANEL · 160A / 63A',
+        'بنل مغذيات Power Station · اضغط للتحكم',
+        '#0f172a',
+        '#fde047',
+        maxAniso,
+      ),
+    }),
+  );
+  psFeederSign.position.set(psX - 2.475, 3.05, psZ - 1.34);
+  psFeederSign.userData.psFeederPanel = true;
+  psGroup.add(psFeederSign);
+
+  // Interior overhead PointLight (activated when entering truss shed)
+  const psInteriorLight = new THREE.PointLight(0xfffbeb, 0, 22, 1.5);
+  psInteriorLight.position.set(psX - 2.2, 4.7, psZ + 2.1);
+  psGroup.add(psInteriorLight);
+
   const powerStationBeaconMat = new THREE.MeshStandardMaterial({
     color: 0x22c55e,
     emissive: new THREE.Color(0x22c55e),
@@ -2003,6 +2255,8 @@ export function buildTankPumpsAndSatelliteZones(
   g.add(cableDuctNS);
 
   tagInteractiveObject(psGroup, 'power_station');
+  psFeederPanelMesh.userData.psFeederPanel = true;
+  psFeederSign.userData.psFeederPanel = true;
   g.add(psGroup);
 
   tags.push({
@@ -2239,27 +2493,67 @@ export function buildTankPumpsAndSatelliteZones(
   plcCabSign.position.set(instX - 2.1, plcFloorY + 1.5, instZ + 0.04);
   plcInteriorGroup.add(plcCabSign);
 
-  // UPS Unit beside the desk (East side)
+  // UPS Unit & Battery Bank Rack beside the desk (East side) — clickable for step-by-step Battery/UPS simulation
+  const upsGroup = new THREE.Group();
+  upsGroup.name = 'plc_ups';
   const upsCab = new THREE.Mesh(
     new THREE.BoxGeometry(1.05, 1.85, 0.8),
     new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.4 }),
   );
   upsCab.position.set(instX + 2.05, plcFloorY + 1.0, instZ - 0.35);
-  plcInteriorGroup.add(upsCab);
+  upsGroup.add(upsCab);
+  const upsLcdMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
   const upsLcd = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.45, 0.22),
-    new THREE.MeshBasicMaterial({ color: 0x38bdf8 }),
+    new THREE.PlaneGeometry(0.52, 0.24),
+    upsLcdMat,
   );
-  upsLcd.position.set(instX + 2.05, plcFloorY + 1.55, instZ + 0.06);
-  plcInteriorGroup.add(upsLcd);
+  upsLcd.position.set(instX + 2.05, plcFloorY + 1.56, instZ + 0.06);
+  upsGroup.add(upsLcd);
   const upsSign = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.82, 0.24),
+    new THREE.PlaneGeometry(0.92, 0.28),
     new THREE.MeshBasicMaterial({
-      map: createNameplateTexture('UPS UNIT', 'طاقة احتياطية', '#0f172a', '#fde047', maxAniso),
+      map: createNameplateTexture('UPS / BATTERY', 'اضغط لمحاكاة البطارية', '#0f172a', '#fde047', maxAniso),
     }),
   );
-  upsSign.position.set(instX + 2.05, plcFloorY + 1.2, instZ + 0.06);
-  plcInteriorGroup.add(upsSign);
+  upsSign.position.set(instX + 2.05, plcFloorY + 1.18, instZ + 0.06);
+  upsGroup.add(upsSign);
+
+  // Adjacent open Battery Bank Rack holding two tiers of sealed AGM battery cells
+  const rackFrameMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.55 });
+  const battCellMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4, metalness: 0.2 });
+  const battCapMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.35, metalness: 0.6 });
+  const rackX = instX + 3.05;
+  const rackZ = instZ - 0.35;
+  for (const sx of [-0.4, 0.4]) {
+    for (const sz of [-0.28, 0.28]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.04, 1.5, 0.04), rackFrameMat);
+      post.position.set(rackX + sx, plcFloorY + 0.82, rackZ + sz);
+      upsGroup.add(post);
+    }
+  }
+  for (const sy of [0.22, 0.82, 1.42]) {
+    const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.04, 0.6), rackFrameMat);
+    shelf.position.set(rackX, plcFloorY + sy, rackZ);
+    upsGroup.add(shelf);
+    if (sy < 1.4) {
+      for (const bx of [-0.22, 0.0, 0.22]) {
+        const cell = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.34, 0.36), battCellMat);
+        cell.position.set(rackX + bx, plcFloorY + sy + 0.19, rackZ);
+        upsGroup.add(cell);
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.04, 0.1), battCapMat);
+        cap.position.set(rackX + bx, plcFloorY + sy + 0.37, rackZ + 0.08);
+        upsGroup.add(cap);
+      }
+    }
+  }
+
+  tagInteractiveObject(upsGroup, 'plc_ups');
+  upsGroup.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) {
+      obj.userData.plcUps = true;
+    }
+  });
+  plcInteriorGroup.add(upsGroup);
 
   g.add(plcInteriorGroup);
 
@@ -2319,9 +2613,32 @@ export function buildTankPumpsAndSatelliteZones(
       prodGroup.add(winB);
     }
   }
-  const prodDoor = new THREE.Mesh(new THREE.BoxGeometry(2.1, 2.5, 0.14), materials.steelStruct);
-  prodDoor.position.set(prodX, 1.45, prodZ + prodD * 0.5 + 0.04);
+  // Main entrance door on WEST (-X) wall facing Fire Station bay doors across Central N-S road
+  const prodDoorFrame = new THREE.Mesh(
+    new THREE.BoxGeometry(0.18, 2.75, 2.35),
+    materials.steelDark,
+  );
+  prodDoorFrame.position.set(prodX - prodW * 0.5 - 0.03, 1.52, prodZ);
+  prodGroup.add(prodDoorFrame);
+  const prodDoor = new THREE.Mesh(
+    new THREE.BoxGeometry(0.14, 2.5, 2.1),
+    materials.steelStruct,
+  );
+  prodDoor.position.set(prodX - prodW * 0.5 - 0.08, 1.45, prodZ);
   prodGroup.add(prodDoor);
+  const prodDoorCanopy = new THREE.Mesh(
+    new THREE.BoxGeometry(0.95, 0.14, 2.8),
+    materials.steelDark,
+  );
+  prodDoorCanopy.position.set(prodX - prodW * 0.5 - 0.45, 2.92, prodZ);
+  prodGroup.add(prodDoorCanopy);
+  const prodDoorStep = new THREE.Mesh(
+    new THREE.BoxGeometry(1.1, 0.18, 2.8),
+    materials.concrete,
+  );
+  prodDoorStep.position.set(prodX - prodW * 0.5 - 0.55, 0.09, prodZ);
+  prodDoorStep.receiveShadow = true;
+  prodGroup.add(prodDoorStep);
 
   tagInteractiveObject(prodGroup, 'admin_building');
   g.add(prodGroup);
@@ -2381,55 +2698,141 @@ export function buildTankPumpsAndSatelliteZones(
     focusDistance: 20,
   });
 
-  // Fire water tank near Muster Point (-114, 182), placed safely ~20m away at (-94, 182)
-  const fwX = -94.0;
-  const fwZ = 182.0;
-  const fwPad = new THREE.Mesh(new THREE.CylinderGeometry(3.5, 3.7, 0.24, 24), materials.concrete);
-  fwPad.position.set(fwX, 0.12, fwZ);
+  // Enlarged Fire Water Tank across South Perimeter Road, right near Muster Point (-114, 182)
+  const fwX = -114.0;
+  const fwZ = 200.0;
+  const fwPad = new THREE.Mesh(new THREE.CylinderGeometry(6.6, 7.0, 0.3, 28), materials.concrete);
+  fwPad.position.set(fwX, 0.15, fwZ);
+  fwPad.receiveShadow = true;
   g.add(fwPad);
-  const fwTank = new THREE.Mesh(new THREE.CylinderGeometry(3.1, 3.1, 4.8, 22), materials.valveRed);
-  fwTank.position.set(fwX, 2.6, fwZ);
+  const fwTank = new THREE.Mesh(new THREE.CylinderGeometry(5.8, 5.8, 7.2, 28), materials.valveRed);
+  fwTank.position.set(fwX, 3.9, fwZ);
   if (!isSoftwareGl) fwTank.castShadow = true;
+  fwTank.receiveShadow = true;
   g.add(fwTank);
-  const fwRoof = new THREE.Mesh(new THREE.ConeGeometry(3.25, 0.8, 22), materials.valveRed);
-  fwRoof.position.set(fwX, 5.4, fwZ);
+  const fwBand = new THREE.Mesh(
+    new THREE.CylinderGeometry(5.85, 5.85, 0.55, 28),
+    new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 }),
+  );
+  fwBand.position.set(fwX, 5.6, fwZ);
+  g.add(fwBand);
+  const fwRoof = new THREE.Mesh(new THREE.ConeGeometry(6.05, 1.35, 28), materials.valveRed);
+  fwRoof.position.set(fwX, 8.15, fwZ);
+  if (!isSoftwareGl) fwRoof.castShadow = true;
   g.add(fwRoof);
+  const fwPlate = new THREE.Mesh(
+    new THREE.PlaneGeometry(4.2, 1.0),
+    new THREE.MeshBasicMaterial({
+      map: createNameplateTexture('FIRE WATER', 'خزان الإطفاء', '#7f1d1d', '#ffffff', maxAniso),
+      side: THREE.DoubleSide,
+    }),
+  );
+  fwPlate.rotation.y = Math.PI;
+  fwPlate.position.set(fwX, 5.6, fwZ - 5.92);
+  g.add(fwPlate);
 
-  // برج الاتصالات (West yard)
-  const telX = -82.0;
-  const telZ = 62.0;
+  // برج الاتصالات العملاق (Much larger, relocated behind Fire Station bay doors on its west/-X side)
+  const telX = -70.0;
+  const telZ = 150.0;
+  const telH = 54.0;
+  const telBaseHalf = 4.2;
+  const telTopHalf = 0.85;
   const telGroup = new THREE.Group();
   telGroup.name = 'telecom_tower';
-  const telBase = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.24, 4.2), materials.concreteDark);
-  telBase.position.set(telX, 0.12, telZ);
+
+  const telBase = new THREE.Mesh(new THREE.BoxGeometry(10.6, 0.45, 10.6), materials.concreteDark);
+  telBase.position.set(telX, 0.22, telZ);
+  telBase.receiveShadow = true;
   telGroup.add(telBase);
-  for (const [lx, lz] of [
-    [-1.2, -1.2],
-    [1.2, -1.2],
-    [-1.2, 1.2],
-    [1.2, 1.2],
-  ]) {
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.15, 22, 6), materials.valveRed);
-    leg.position.set(telX + lx * 0.55, 11.0, telZ + lz * 0.55);
-    leg.rotation.z = lx > 0 ? 0.045 : -0.045;
-    leg.rotation.x = lz > 0 ? -0.045 : 0.045;
-    telGroup.add(leg);
+
+  const cornerSigns: [number, number][] = [
+    [-1, -1],
+    [1, -1],
+    [1, 1],
+    [-1, 1],
+  ];
+  const legMat = materials.valveRed;
+  const whiteSteel = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45, metalness: 0.35 });
+  const addTowerMember = (a: THREE.Vector3, b: THREE.Vector3, r: number, mat: THREE.Material) => {
+    const dir = new THREE.Vector3().subVectors(b, a);
+    const len = dir.length();
+    if (len < 0.05) return;
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 6), mat);
+    m.position.copy(a).addScaledVector(dir, 0.5);
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+    telGroup.add(m);
+  };
+  const getCorner = (t: number, sx: number, sz: number) => {
+    const half = telBaseHalf + (telTopHalf - telBaseHalf) * t;
+    return new THREE.Vector3(telX + sx * half, 0.45 + t * telH, telZ + sz * half);
+  };
+
+  const tiers = 9;
+  for (let i = 0; i < tiers; i++) {
+    const t0 = i / tiers;
+    const t1 = (i + 1) / tiers;
+    const bandMat = i % 2 === 0 ? legMat : whiteSteel;
+    for (let c = 0; c < 4; c++) {
+      const [sx0, sz0] = cornerSigns[c];
+      const [sx1, sz1] = cornerSigns[(c + 1) % 4];
+      const p00 = getCorner(t0, sx0, sz0);
+      const p10 = getCorner(t1, sx0, sz0);
+      const p01 = getCorner(t0, sx1, sz1);
+      const p11 = getCorner(t1, sx1, sz1);
+      addTowerMember(p00, p10, 0.14 - t0 * 0.05, bandMat);
+      addTowerMember(p10, p11, 0.065, bandMat);
+      addTowerMember(p00, p11, 0.045, bandMat);
+      addTowerMember(p01, p10, 0.045, bandMat);
+    }
   }
-  const telBeacon = new THREE.Mesh(
-    new THREE.SphereGeometry(0.24, 10, 10),
-    new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: new THREE.Color(0xef4444), emissiveIntensity: 1.3 }),
-  );
-  telBeacon.position.set(telX, 22.3, telZ);
-  telGroup.add(telBeacon);
+
+  // Maintenance platforms & microwave communication dishes
+  for (const pt of [0.45, 0.78, 0.96]) {
+    const half = telBaseHalf + (telTopHalf - telBaseHalf) * pt + 0.65;
+    const plat = new THREE.Mesh(
+      new THREE.BoxGeometry(half * 2, 0.18, half * 2),
+      materials.steelDark,
+    );
+    plat.position.set(telX, 0.45 + pt * telH, telZ);
+    telGroup.add(plat);
+  }
+  const dishMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.35, metalness: 0.25 });
+  for (const [dt, side] of [[0.52, 1], [0.68, -1], [0.83, 1]] as [number, number][]) {
+    const half = telBaseHalf + (telTopHalf - telBaseHalf) * dt;
+    const dish = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 0.85, 0.36, 18), dishMat);
+    dish.rotation.z = Math.PI / 2;
+    dish.position.set(telX + side * (half + 0.45), 0.45 + dt * telH, telZ);
+    telGroup.add(dish);
+  }
+
+  // Top spire mast + glowing red aviation warning beacons
+  const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.18, 7.5, 8), whiteSteel);
+  spire.position.set(telX, telH + 4.1, telZ);
+  telGroup.add(spire);
+  const beaconMat = new THREE.MeshStandardMaterial({
+    color: 0xef4444,
+    emissive: new THREE.Color(0xef4444),
+    emissiveIntensity: 1.5,
+  });
+  const topBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.38, 12, 12), beaconMat);
+  topBeacon.position.set(telX, telH + 8.0, telZ);
+  telGroup.add(topBeacon);
+  for (const [sx, sz] of cornerSigns) {
+    const midBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 8), beaconMat);
+    const mp = getCorner(0.78, sx, sz);
+    midBeacon.position.set(mp.x, mp.y + 0.4, mp.z);
+    telGroup.add(midBeacon);
+  }
+
   tagInteractiveObject(telGroup, 'telecom_tower');
   g.add(telGroup);
   tags.push({
     id: 'telecom_tower',
-    nameAr: 'برج الاتصالات',
+    nameAr: 'برج الاتصالات (خلف بناية الإطفاء)',
     nameEn: 'Telecom Lattice Tower',
     category: 'building',
-    focusTarget: new THREE.Vector3(telX, 8.0, telZ),
-    focusDistance: 20,
+    focusTarget: new THREE.Vector3(telX, 22.0, telZ),
+    focusDistance: 52,
   });
 
   // بوابة الدخول (Entrance Gate on West BRC fence at X = -145, Z = 166)
@@ -2542,12 +2945,19 @@ export function buildTankPumpsAndSatelliteZones(
       pumpRotors,
       powerStationBeaconMat,
       powerStationBreakerLever,
+      powerStationRoom: {
+        interiorLight: psInteriorLight,
+        feederPanelMesh: psFeederPanelMesh,
+        feederPanelCtx: psFeederCtx,
+        feederPanelTex: psFeederTex,
+      },
       plcRoom: {
         interiorGroup: plcInteriorGroup,
         monitorMesh,
         monitorMat: plcMonitorMat,
         monitorCtx: plcCtx,
         monitorTex: plcTex,
+        upsLcdMat,
       },
     },
     windsockArm,

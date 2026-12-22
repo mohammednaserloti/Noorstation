@@ -687,6 +687,7 @@ export function createPDMeter(
   graph: PipingGraphBuilder,
   isSoftwareGl: boolean,
   maxAniso: number,
+  faceYaw = 0,
 ): THREE.Group {
   const g = new THREE.Group();
   g.name = id;
@@ -730,7 +731,8 @@ export function createPDMeter(
 
   const headGroup = new THREE.Group();
   headGroup.position.y = pipeRadius * 1.4 + 0.56;
-  headGroup.quaternion.copy(q).invert();
+  const faceQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), faceYaw);
+  headGroup.quaternion.copy(q).invert().multiply(faceQ);
   root.add(headGroup);
 
   const headCase = new THREE.Mesh(
@@ -881,8 +883,8 @@ export function createHorizontalSeparator(
     new THREE.BoxGeometry(R * 0.95, 0.07, R * 0.85),
     materials.steelStruct,
   );
-  inletBaffle.position.set(centerPos.x, centerPos.y + R * 0.52, centerPos.z - L * 0.35);
-  inletBaffle.rotation.x = 0.22;
+  inletBaffle.position.set(centerPos.x, centerPos.y + R * 0.34, centerPos.z + L * 0.36);
+  inletBaffle.rotation.x = -0.22;
   inletBaffle.renderOrder = 1;
   internalsGroup.add(inletBaffle);
 
@@ -1136,12 +1138,32 @@ export function createHorizontalSeparator(
     const xR = centerPos.x + platW * 0.48;
     const zF = centerPos.z + platD * 0.48;
     const zB = centerPos.z - platD * 0.48;
+    // Cantilevered rear (-Z) maintenance balcony for Gauge Glass, Float Chamber & MASONEILAN 12813
+    const rearExt = 1.05;
+    const zBRear = zB - rearExt;
+    const rearBalcony = new THREE.Mesh(
+      new THREE.BoxGeometry(platW, 0.18, rearExt + 0.12),
+      materials.steelDark,
+    );
+    rearBalcony.position.set(centerPos.x, towerH - 0.09, zB - rearExt * 0.5 + 0.02);
+    rearBalcony.receiveShadow = true;
+    if (!isSoftwareGl) rearBalcony.castShadow = true;
+    g.add(rearBalcony);
+    for (const bx of [-platW * 0.44, platW * 0.44]) {
+      const knee = new THREE.Mesh(
+        new THREE.BoxGeometry(0.14, 0.14, rearExt + 0.3),
+        materials.steelStruct,
+      );
+      knee.position.set(centerPos.x + bx, towerH - 0.25, zB - rearExt * 0.45);
+      g.add(knee);
+    }
+
     addRailSpan(xL, zF, xR, zF);
-    addRailSpan(xL, zB, xR, zB);
-    addRailSpan(xR, zB, xR, zF);
+    addRailSpan(xL, zBRear, xR, zBRear);
+    addRailSpan(xR, zBRear, xR, zF);
     // West handrail (-X) with a 1.1m stair arrival opening centered at Z = 2.15 connecting from the elevated walkway
     const stairZ = centerPos.z + 2.15;
-    addRailSpan(xL, zB, xL, stairZ - 0.55);
+    addRailSpan(xL, zBRear, xL, stairZ - 0.55);
     addRailSpan(xL, stairZ + 0.55, xL, zF);
   }
 
@@ -1170,23 +1192,26 @@ export function createHorizontalSeparator(
   manwayHinge.position.set(centerPos.x + 0.35, manwayY, manwayNeckZ + 0.13);
   g.add(manwayHinge);
 
-  // === LEVEL GAUGE GLASS (0-60) WITH TOP & BOTTOM MANUAL ISOLATION VALVES + DRAIN VALVE ===
+  // === LEVEL GAUGE GLASS (0-60) ON OPPOSITE END (-Z REAR HEAD), SWAPPED TO +0.52 ===
+  const rearTipZ = centerPos.z - halfTotal;
   const lgGroup = new THREE.Group();
-  const lgX = centerPos.x + R + 0.26;
-  const lgZ = centerPos.z + 0.95;
+  const lgX = centerPos.x + 0.52;
+  const lgZ = rearTipZ - 0.36;
   const lgH = 1.15;
+  const lgBridleStartZ = centerPos.z - L * 0.5 - 0.04;
+  const lgBridleLen = Math.max(0.28, lgBridleStartZ - lgZ);
   for (const dy of [-lgH * 0.5, lgH * 0.5]) {
     const bridle = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.028, 0.028, 0.28, 8),
+      new THREE.CylinderGeometry(0.028, 0.028, lgBridleLen, 8),
       materials.steelDark,
     );
-    bridle.rotation.z = Math.PI / 2;
-    bridle.position.set(centerPos.x + R + 0.12, centerPos.y + dy, lgZ);
+    bridle.rotation.x = Math.PI / 2;
+    bridle.position.set(lgX, centerPos.y + dy, lgZ + lgBridleLen * 0.5);
     lgGroup.add(bridle);
 
     // Manual Isolation Valve before/after Gauge Glass
-    const isoVal = createSmallHandValve(materials, 'red', 'z', 1.1);
-    isoVal.position.set(centerPos.x + R + 0.14, centerPos.y + dy, lgZ);
+    const isoVal = createSmallHandValve(materials, 'red', 'x', 1.1);
+    isoVal.position.set(lgX, centerPos.y + dy, rearTipZ - 0.14);
     lgGroup.add(isoVal);
   }
   // Bottom Drain stub + valve on Gauge Glass
@@ -1196,23 +1221,23 @@ export function createHorizontalSeparator(
   );
   lgDrainPipe.position.set(lgX, centerPos.y - lgH * 0.5 - 0.12, lgZ);
   lgGroup.add(lgDrainPipe);
-  const lgDrainVal = createSmallHandValve(materials, 'blue', 'z', 0.95);
+  const lgDrainVal = createSmallHandValve(materials, 'blue', 'x', 0.95);
   lgDrainVal.position.set(lgX, centerPos.y - lgH * 0.5 - 0.18, lgZ);
   lgGroup.add(lgDrainVal);
 
   const scaleTex = createGaugeGlassScaleTexture(maxAniso);
   const scalePlate = new THREE.Mesh(
-    new THREE.BoxGeometry(0.032, lgH, 0.17),
+    new THREE.BoxGeometry(0.17, lgH, 0.032),
     new THREE.MeshStandardMaterial({ map: scaleTex, roughness: 0.45 }),
   );
-  scalePlate.position.set(lgX, centerPos.y, lgZ - 0.09);
+  scalePlate.position.set(lgX, centerPos.y, lgZ + 0.06);
   lgGroup.add(scalePlate);
 
   const glassTube = new THREE.Mesh(
     new THREE.CylinderGeometry(0.044, 0.044, lgH, 10),
     materials.glass,
   );
-  glassTube.position.set(lgX, centerPos.y, lgZ + 0.02);
+  glassTube.position.set(lgX, centerPos.y, lgZ - 0.02);
   glassTube.renderOrder = 5;
   lgGroup.add(glassTube);
 
@@ -1229,28 +1254,30 @@ export function createHorizontalSeparator(
     liqMat,
   );
   liqCol.scale.y = levelRatio;
-  liqCol.position.set(lgX, centerPos.y - lgH * 0.5 + (lgH * levelRatio) * 0.5, lgZ + 0.02);
+  liqCol.position.set(lgX, centerPos.y - lgH * 0.5 + (lgH * levelRatio) * 0.5, lgZ - 0.02);
   liqCol.userData.skipHighlight = true;
   lgGroup.add(liqCol);
-  lgGroup.add(createHitProxyBox(0.46, lgH + 0.52, 0.56, lgX - 0.08, centerPos.y - 0.06, lgZ));
+  lgGroup.add(createHitProxyBox(0.5, lgH + 0.52, 0.56, lgX, centerPos.y - 0.06, lgZ + 0.08));
   g.add(lgGroup);
 
-  // === DISPLACER / FLOAT CHAMBER (طوافة) WITH TOP/BOTTOM ISO VALVES + DRAIN + MOUNTED LEVEL CONTROLLER ===
+  // === DISPLACER / FLOAT CHAMBER (طوافة) ON OPPOSITE END (-Z REAR HEAD), SWAPPED TO -0.36 ===
   const floatGroup = new THREE.Group();
-  const flX = centerPos.x + R + 0.34;
-  const flZ = centerPos.z + 0.32;
+  const flX = centerPos.x - 0.36;
+  const flZ = rearTipZ - 0.4;
   const flH = 1.05;
+  const flBridleStartZ = centerPos.z - L * 0.5 - 0.04;
+  const flBridleLen = Math.max(0.32, flBridleStartZ - flZ);
   for (const dy of [-flH * 0.5, flH * 0.5]) {
     const pipe = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.032, 0.032, 0.34, 8),
+      new THREE.CylinderGeometry(0.032, 0.032, flBridleLen, 8),
       materials.steelDark,
     );
-    pipe.rotation.z = Math.PI / 2;
-    pipe.position.set(centerPos.x + R + 0.16, centerPos.y + dy, flZ);
+    pipe.rotation.x = Math.PI / 2;
+    pipe.position.set(flX, centerPos.y + dy, flZ + flBridleLen * 0.5);
     floatGroup.add(pipe);
 
-    const fIso = createSmallHandValve(materials, 'yellow', 'z', 1.25);
-    fIso.position.set(centerPos.x + R + 0.16, centerPos.y + dy, flZ);
+    const fIso = createSmallHandValve(materials, 'yellow', 'x', 1.25);
+    fIso.position.set(flX, centerPos.y + dy, rearTipZ - 0.16);
     floatGroup.add(fIso);
   }
   const floatChamber = new THREE.Mesh(
@@ -1261,14 +1288,14 @@ export function createHorizontalSeparator(
   if (!isSoftwareGl) floatChamber.castShadow = true;
   floatGroup.add(floatChamber);
 
-  // Live liquid indicator window on front of Float Chamber so draining floatLevel -> 0 is clearly visible
+  // Live liquid indicator window on rear (-Z) face of Float Chamber facing maintenance platform
   const floatGlassH = flH * 0.84;
   const floatBaseY = centerPos.y - floatGlassH * 0.5;
   const floatWinGlass = new THREE.Mesh(
     new THREE.CylinderGeometry(0.028, 0.028, floatGlassH, 8),
     materials.glass,
   );
-  floatWinGlass.position.set(flX, centerPos.y, flZ + 0.115);
+  floatWinGlass.position.set(flX, centerPos.y, flZ - 0.115);
   floatWinGlass.renderOrder = 5;
   floatGroup.add(floatWinGlass);
 
@@ -1277,7 +1304,7 @@ export function createHorizontalSeparator(
     liqMat.clone(),
   );
   floatLiqCol.scale.y = levelRatio;
-  floatLiqCol.position.set(flX, floatBaseY + (floatGlassH * levelRatio) * 0.5, flZ + 0.115);
+  floatLiqCol.position.set(flX, floatBaseY + (floatGlassH * levelRatio) * 0.5, flZ - 0.115);
   floatLiqCol.userData.skipHighlight = true;
   floatGroup.add(floatLiqCol);
 
@@ -1285,13 +1312,13 @@ export function createHorizontalSeparator(
   floatFlangeTop.position.set(flX, centerPos.y + flH * 0.5, flZ);
   floatGroup.add(floatFlangeTop);
 
-  // Torque tube arm extending horizontally from upper part of Float Chamber to Level Controller
+  // Torque tube arm extending horizontally (+X) from Float (-0.36) to Level Controller (+0.16)
   const torqueArm = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.036, 0.036, 0.28, 8),
+    new THREE.CylinderGeometry(0.036, 0.036, 0.42, 8),
     materials.flangeSteel,
   );
   torqueArm.rotation.z = Math.PI / 2;
-  torqueArm.position.set(flX + 0.14, centerPos.y + flH * 0.36, flZ);
+  torqueArm.position.set(flX + 0.21, centerPos.y + flH * 0.36, flZ);
   floatGroup.add(torqueArm);
 
   // Float Bottom Drain + Manual Valve
@@ -1301,13 +1328,13 @@ export function createHorizontalSeparator(
   );
   flDrain.position.set(flX, centerPos.y - flH * 0.5 - 0.125, flZ);
   floatGroup.add(flDrain);
-  const flDrainVal = createSmallHandValve(materials, 'blue', 'z', 1.05);
+  const flDrainVal = createSmallHandValve(materials, 'blue', 'x', 1.05);
   flDrainVal.position.set(flX, centerPos.y - flH * 0.5 - 0.2, flZ);
   floatGroup.add(flDrainVal);
-  floatGroup.add(createHitProxyBox(0.5, flH + 0.56, 0.56, flX - 0.06, centerPos.y - 0.06, flZ));
+  floatGroup.add(createHitProxyBox(0.5, flH + 0.56, 0.6, flX, centerPos.y - 0.06, flZ + 0.08));
   g.add(floatGroup);
 
-  // === LEVEL CONTROLLER MOUNTED DIRECTLY ON UPPER TORQUE-TUBE ARM OF FLOAT CHAMBER ===
+  // === OIL LEVEL CONTROLLER ON REAR (-Z) HEAD AT +0.16 BETWEEN FLOAT (-0.36) & GAUGE GLASS (+0.52) ===
   const lcSpecMap: Record<string, { id: string; model: string }> = {
     sep_test: { id: 'lc_test_2502', model: 'FISHER 2502' },
     sep_1: { id: 'lc_sep1_2503', model: 'FISHER 2503' },
@@ -1317,17 +1344,19 @@ export function createHorizontalSeparator(
   const lcMeta = lcSpecMap[spec.id];
   const lcGroup = new THREE.Group();
   if (lcMeta) {
-    const lcX = flX + 0.31;
+    const lcX = centerPos.x + 0.16;
     const lcY = centerPos.y + flH * 0.36;
     const lcZ = flZ;
     lcGroup.name = lcMeta.id;
     lcGroup.position.set(lcX, lcY, lcZ);
+    lcGroup.rotation.y = Math.PI;
 
+    // Local +X maps to world -X under rotation.y = Math.PI, connecting straight into the Float torque arm
     const bracket = new THREE.Mesh(
-      new THREE.BoxGeometry(0.12, 0.14, 0.12),
+      new THREE.BoxGeometry(0.16, 0.14, 0.12),
       materials.steelDark,
     );
-    bracket.position.set(-0.1, 0, 0);
+    bracket.position.set(0.16, 0, 0);
     lcGroup.add(bracket);
 
     const caseH = 0.42;
@@ -1362,7 +1391,7 @@ export function createHorizontalSeparator(
     gOut.position.set(0.08, -caseH * 0.5 - 0.12, 0.04);
     lcGroup.add(gOut);
 
-    const lcPlateTex = createNameplateTexture(lcMeta.model, 'ON FLOAT · 3–15 PSI', '#1e293b', '#f8fafc', maxAniso);
+    const lcPlateTex = createNameplateTexture(lcMeta.model, 'REAR · 3–15 PSI', '#1e293b', '#f8fafc', maxAniso);
     const lcPlate = new THREE.Mesh(
       new THREE.PlaneGeometry(0.28, 0.09),
       new THREE.MeshBasicMaterial({ map: lcPlateTex }),
@@ -1370,11 +1399,12 @@ export function createHorizontalSeparator(
     lcPlate.position.set(0, caseH * 0.24, caseD * 0.5 + 0.026);
     lcGroup.add(lcPlate);
 
+    // Because lcGroup is rotated Math.PI around Y, local -X (SUP) maps to world +X, and local +X (OUT) maps to world -X
     graph.registerNozzle({
       id: `${lcMeta.id}_air_in`,
       ownerId: lcMeta.id,
       label: `${lcMeta.model} Air Supply (20 psi)`,
-      worldPos: new THREE.Vector3(lcX - 0.08, lcY - caseH * 0.5 - 0.1, lcZ),
+      worldPos: new THREE.Vector3(lcX + 0.08, lcY - caseH * 0.5 - 0.1, lcZ),
       direction: new THREE.Vector3(0, -1, 0),
       radius: 0.014,
     });
@@ -1382,7 +1412,7 @@ export function createHorizontalSeparator(
       id: `${lcMeta.id}_sig_out`,
       ownerId: lcMeta.id,
       label: `${lcMeta.model} Output Signal (3-15 psi)`,
-      worldPos: new THREE.Vector3(lcX + 0.08, lcY - caseH * 0.5 - 0.1, lcZ),
+      worldPos: new THREE.Vector3(lcX - 0.08, lcY - caseH * 0.5 - 0.1, lcZ),
       direction: new THREE.Vector3(0, -1, 0),
       radius: 0.014,
     });
@@ -1491,47 +1521,49 @@ export function createHorizontalSeparator(
     });
   };
 
-  // 1. Oil/Mixture Inlet Nozzle: TOP of separator (-Z rear end)
+  // 1. Oil/Mixture Inlet Nozzle: MANHOLE END (+Z head), slightly ABOVE the Manway door
+  const inletOffsetY = Math.max(0.58, R * 0.56);
+  const inletHeadDepth = headLen * Math.sqrt(Math.max(0.08, 1 - Math.pow(inletOffsetY / R, 2)));
   addNozzleMesh(
     `${spec.id}_inlet`,
-    `${spec.nameEn} Top Oil Inlet`,
-    new THREE.Vector3(centerPos.x, centerPos.y + R, centerPos.z - L * 0.35),
-    new THREE.Vector3(0, 1, 0),
-    0.12,
-    0.28,
+    `${spec.nameEn} Manway-End Oil Inlet`,
+    new THREE.Vector3(centerPos.x, centerPos.y + inletOffsetY, centerPos.z + L * 0.5 + inletHeadDepth),
+    new THREE.Vector3(0, 0, 1),
+    0.11,
+    0.30,
   );
 
-  // 2. Oil Outlet Nozzle: BOTTOM of separator (+Z end)
+  // 2. Oil Outlet Nozzle: BOTTOM of separator at OPPOSITE END (-Z rear, clear behind rear saddle at -L*0.3)
   addNozzleMesh(
     `${spec.id}_oil_out`,
-    `${spec.nameEn} Bottom Oil Outlet`,
-    new THREE.Vector3(centerPos.x, centerPos.y - R, centerPos.z + L * 0.28),
+    `${spec.nameEn} Rear Bottom Oil Outlet`,
+    new THREE.Vector3(centerPos.x, centerPos.y - R, centerPos.z - L * 0.42),
     new THREE.Vector3(0, -1, 0),
     0.11,
     0.26,
   );
 
-  // 3. Water Drain Nozzle: BOTTOM of separator (-Z end)
+  // 3. Water Drain Nozzle: BOTTOM of separator (-Z side, inside saddles, clear of oil outlet)
   addNozzleMesh(
     `${spec.id}_water_drain`,
     `${spec.nameEn} Bottom Water Drain`,
-    new THREE.Vector3(centerPos.x, centerPos.y - R, centerPos.z - L * 0.28),
+    new THREE.Vector3(centerPos.x, centerPos.y - R, centerPos.z - L * 0.16),
     new THREE.Vector3(0, -1, 0),
     0.075,
     0.24,
   );
 
-  // 4. Gas Outlet Nozzle: TOP of separator (+Z front end, clear of PSV & Oil Inlet)
+  // 4. Gas Outlet Nozzle: TOP of separator (+Z side, clear of PSV & head)
   addNozzleMesh(
     `${spec.id}_gas_out`,
     `${spec.nameEn} Top Gas Outlet`,
-    new THREE.Vector3(centerPos.x, centerPos.y + R, centerPos.z + L * 0.32),
+    new THREE.Vector3(centerPos.x, centerPos.y + R, centerPos.z + L * 0.24),
     new THREE.Vector3(0, 1, 0),
     0.11,
     0.28,
   );
 
-  // 5. Safety Valve (PSV) centered symmetrically on top centerline between Oil Inlet and Gas Outlet
+  // 5. Safety Valve (PSV) centered on top, discharging to RIGHT side (+X facing manway) alongside Gas
   const psvOffsetX = 0;
   const psvZ = centerPos.z;
   const shellTopAtPsvX = centerPos.y + Math.sqrt(Math.max(0.2, R * R - psvOffsetX * psvOffsetX));
@@ -1547,7 +1579,7 @@ export function createHorizontalSeparator(
   const psv = createSafetyValve(
     `${spec.id}_psv`,
     psvBase,
-    new THREE.Vector3(-1, 0, 0),
+    new THREE.Vector3(1, 0, 0),
     materials,
     graph,
     isSoftwareGl,

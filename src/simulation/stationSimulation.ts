@@ -11,8 +11,10 @@ import {
   PlcMovId,
   PlcMovState,
   PlcPumpId,
+  PlcPumpInstruments,
   PlcPumpState,
   PlcState,
+  PlcUpsState,
   RuhrPanelFaults,
   RuhrPanelState,
   SeparatorId,
@@ -237,20 +239,84 @@ function createInitialSwitchgearState(): SwitchgearState {
   };
 }
 
+export const PROGETTI_PUMP_LIMITS = {
+  booster: {
+    model: 'CUP BB1 8x10x12 1D - 1st.',
+    powerKw: 132,
+    voltage: '400V (PMCC-01 / TR-01)',
+    vibAlarmMmS: 4.5,
+    vibTripMmS: 7.0,
+    vibMaxMmS: 12.7,
+    pumpBrgAlarmC: 80,
+    pumpBrgTripC: 85,
+    windingAlarmC: 145,
+    windingTripC: 155,
+    casingMaxC: 80,
+    api65MaxMm: 270,
+  },
+  main: {
+    model: 'DVMX 4.6.10 CT - 5 Et',
+    powerKw: 615,
+    voltage: '11/4.16 kV VSD (SWB-01)',
+    vibAlarmMmS: 4.5,
+    vibTripMmS: 7.0,
+    vibMaxMmS: 12.7,
+    pumpBrgAlarmC: 80,
+    pumpBrgTripC: 85,
+    motorBrgAlarmC: 105,
+    motorBrgTripC: 115,
+    windingAlarmC: 130,
+    windingTripC: 145,
+    casingMaxC: 80,
+    api65MaxMm: 270,
+  },
+} as const;
+
+function makeDefaultInstruments(pid: PlcPumpId, running: boolean): PlcPumpInstruments {
+  const isMain = pid === 'p102a' || pid === 'p102b';
+  if (isMain) {
+    return {
+      vibNdeMmS: running ? 1.85 : 0.12,
+      vibDeMmS: running ? 1.92 : 0.11,
+      pumpBrgTempNdeC: running ? 56.4 : 33.0,
+      pumpBrgTempDeC: running ? 58.1 : 33.0,
+      casingTempC: running ? 44.5 : 32.0,
+      api65LevelAMm: 142,
+      api65LevelBMm: 138,
+      motorWindingC: running ? [74.2, 75.0, 74.8, 76.1, 75.4, 74.9] : [33, 33, 33, 33, 33, 33],
+      motorBrgTempDeC: running ? 64.8 : 33.0,
+      motorBrgTempNdeC: running ? 62.5 : 33.0,
+      shaftPowerKw: running ? 418 : 0,
+    };
+  }
+  return {
+    vibNdeMmS: running ? 1.48 : 0.1,
+    vibDeMmS: running ? 1.56 : 0.1,
+    pumpBrgTempNdeC: running ? 52.3 : 33.0,
+    pumpBrgTempDeC: running ? 53.6 : 33.0,
+    casingTempC: running ? 40.2 : 32.0,
+    api65LevelAMm: 140,
+    api65LevelBMm: 136,
+    motorWindingC: running ? [79.5, 81.2, 80.1] : [33, 33, 33],
+  };
+}
+
 function createInitialPlcState(): PlcState {
   const mkMov = (open: boolean): PlcMovState => ({
     position: open ? 'open' : 'closed',
     opening: open ? 1 : 0,
     remote: true,
     fault: false,
+    mismatch: false,
   });
-  const mkPump = (running: boolean, amp: number): PlcPumpState => ({
+  const mkPump = (pid: PlcPumpId, running: boolean, amp: number): PlcPumpState => ({
     running,
     remote: true,
     faultTrip: false,
     faultKind: 'none',
     currentA: running ? amp : 0,
     speedPct: running ? 96 : 0,
+    instruments: makeDefaultInstruments(pid, running),
   });
 
   return {
@@ -270,10 +336,10 @@ function createInitialPlcState(): PlcState {
       mov_009: mkMov(false),
     },
     pumps: {
-      p101a: mkPump(true, 18.4),
-      p101b: mkPump(false, 0),
-      p102a: mkPump(true, 64.2),
-      p102b: mkPump(false, 0),
+      p101a: mkPump('p101a', true, 18.4),
+      p101b: mkPump('p101b', false, 0),
+      p102a: mkPump('p102a', true, 64.2),
+      p102b: mkPump('p102b', false, 0),
     },
     sic010a: 100,
     sic010b: 0,
@@ -287,6 +353,8 @@ function createInitialPlcState(): PlcState {
     pt016: 0.19,
     pt019a: 7.98,
     pt019b: 0.35,
+    ft018a: 42.0,
+    ft018b: 0.0,
     ft010a: 42.0,
     ft010b: 0.0,
     buzrganTotalM3: 96420,
@@ -295,12 +363,15 @@ function createInitialPlcState(): PlcState {
       strainerBClog: false,
       p101aWindingHH: false,
       p102bSealLeak: false,
+      p101aVibHH: false,
+      p102aWindingHH: false,
+      mov005Mismatch: false,
     },
     alarms: [
       {
-        id: 'alm_p102b_init',
-        tag: 'LT_102B_B_BRN_ALM',
-        message: 'PUMP_102B_PUMP_SEAL_LEAKAGE_HIHI (جاهز للاستعداد)',
+        id: 'alm_p102b_brn',
+        tag: 'I_102B2_BRN_ALM',
+        message: 'SWB-01 MAIN PUMP P-102B ACTUAL CURRENT BURN OUT',
         severity: 'ALM',
         active: false,
         acked: true,
@@ -351,6 +422,7 @@ export function createInitialSimulationState(): SimulationState {
     flowTankALevel: 62.0,
     flowTankBLevel: 58.0,
     powerStationBreakerClosed: true,
+    plcUps: createInitialPlcUpsState(),
     waterSealLevelPct: 68.0,
     plc: createInitialPlcState(),
     valveTrains: {
@@ -535,6 +607,7 @@ export function buildSimulationSnapshot(sim: SimulationState): Record<string, un
     flowTankALevel: sim.flowTankALevel,
     flowTankBLevel: sim.flowTankBLevel,
     powerStationBreakerClosed: sim.powerStationBreakerClosed,
+    plcUps: sim.plcUps,
     waterSealLevelPct: sim.waterSealLevelPct,
     plc: sim.plc,
     separators: sim.separators,
@@ -608,6 +681,16 @@ export function applySimulationSnapshot(raw: unknown): SimulationState {
         typeof parsed.flowTankBLevel === 'number' ? clamp(parsed.flowTankBLevel, 4, 96) : base.flowTankBLevel,
       powerStationBreakerClosed:
         parsed.powerStationBreakerClosed ?? base.powerStationBreakerClosed,
+      plcUps: parsed.plcUps
+        ? {
+            ...createInitialPlcUpsState(),
+            ...parsed.plcUps,
+            feeders: {
+              ...createInitialPlcUpsState().feeders,
+              ...(parsed.plcUps.feeders || {}),
+            },
+          }
+        : base.plcUps,
       waterSealLevelPct:
         typeof parsed.waterSealLevelPct === 'number'
           ? clamp(parsed.waterSealLevelPct, 15, 95)
@@ -1601,13 +1684,28 @@ function clonePlc(plc: PlcState): PlcState {
   });
   const pumps = { ...plc.pumps };
   (Object.keys(pumps) as PlcPumpId[]).forEach((k) => {
-    pumps[k] = { ...pumps[k] };
+    const src = pumps[k];
+    const baseInst = src.instruments ?? makeDefaultInstruments(k, src.running);
+    pumps[k] = {
+      ...src,
+      instruments: {
+        ...baseInst,
+        motorWindingC: [...baseInst.motorWindingC],
+      },
+    };
   });
   return {
     ...plc,
+    ft018a: plc.ft018a ?? plc.ft010a,
+    ft018b: plc.ft018b ?? plc.ft010b,
     movs,
     pumps,
-    faults: { ...plc.faults },
+    faults: {
+      p101aVibHH: false,
+      p102aWindingHH: false,
+      mov005Mismatch: false,
+      ...plc.faults,
+    },
     alarms: plc.alarms.map((a) => ({ ...a })),
   };
 }
@@ -1627,9 +1725,13 @@ function pushPlcAlarm(
     const next = [...alarms];
     next[idx] = {
       ...existing,
+      tag,
+      message,
+      severity,
       active,
       acked: active && !existing.active ? false : existing.acked,
       timestampSec: active && !existing.active ? timestampSec : existing.timestampSec,
+      timeOffSec: !active && existing.active ? timestampSec : existing.timeOffSec,
     };
     return next;
   }
@@ -1645,7 +1747,173 @@ function pushPlcAlarm(
       timestampSec,
     },
     ...alarms,
-  ].slice(0, 12);
+  ].slice(0, 16);
+}
+
+export function createInitialPlcUpsState(): PlcUpsState {
+  return {
+    rearBreakerOn: true,
+    mode: 'online',
+    batteryPct: 92,
+    charging: true,
+    discharging: false,
+    output220vOk: true,
+    lastNotice: null,
+    feeders: {
+      controlMain160A: true,
+      powerStationFeed: true,
+      plc220v63A: true,
+      coolingVfdB: true,
+    },
+  };
+}
+
+export function getPlcUps(sim: SimulationState): PlcUpsState {
+  return sim.plcUps ?? createInitialPlcUpsState();
+}
+
+export function isPlcUpsBusLive(sim: SimulationState): boolean {
+  const sg = sim.switchgear;
+  const utilityLive = sim.powerOk && sg.utilityBreakerClosed && !sg.faults.utilityLoss;
+  const generatorLive = sim.generatorsRunning.a || sim.generatorsRunning.b;
+  return sg.sourceSelector === 'utility' ? utilityLive : generatorLive;
+}
+
+export function isPlcUpsSourceLive(sim: SimulationState): boolean {
+  const ups = getPlcUps(sim);
+  return (
+    isPlcUpsBusLive(sim) &&
+    ups.feeders.controlMain160A &&
+    ups.feeders.powerStationFeed &&
+    ups.feeders.plc220v63A
+  );
+}
+
+export type PlcUpsAction =
+  | { type: 'toggle_feeder'; key: keyof PlcUpsState['feeders'] }
+  | { type: 'toggle_rear_breaker' }
+  | { type: 'press_mode_button' }
+  | { type: 'hold_power_off' }
+  | { type: 'set_battery_pct'; value: number };
+
+export function operatePlcUps(
+  prev: SimulationState,
+  action: PlcUpsAction,
+): SimulationState {
+  const baseUps = getPlcUps(prev);
+  const ups: PlcUpsState = {
+    ...baseUps,
+    feeders: { ...baseUps.feeders },
+    lastNotice: null,
+  };
+  let powerStationBreakerClosed = prev.powerStationBreakerClosed;
+  const busUp = isPlcUpsBusLive(prev);
+
+  if (action.type === 'toggle_feeder') {
+    const nextVal = !ups.feeders[action.key];
+    if (action.key === 'powerStationFeed' && nextVal && !ups.feeders.controlMain160A) {
+      ups.lastNotice = 'التسلسل الصحيح: شغّل (أولاً: مغذي السيطرة الرئيسي 160A) قبل (ثانياً: POWER STATION).';
+    } else if (action.key === 'plc220v63A' && nextVal && !ups.feeders.powerStationFeed) {
+      ups.lastNotice = 'التسلسل الصحيح: شغّل (ثانياً: POWER STATION) قبل (ثالثاً: 220V الى PLC الدقيقة).';
+    } else {
+      ups.feeders[action.key] = nextVal;
+      if (action.key === 'powerStationFeed') {
+        powerStationBreakerClosed = nextVal;
+      }
+      if (!nextVal && action.key === 'plc220v63A') {
+        ups.lastNotice = 'تم فصل مصدر 220V عن PLC الدقيقة — يتحول الـ UPS تلقائياً للبطاريات إذا كان على Online.';
+      }
+    }
+  } else if (action.type === 'toggle_rear_breaker') {
+    const nextRear = !ups.rearBreakerOn;
+    ups.rearBreakerOn = nextRear;
+    const srcLive =
+      busUp &&
+      ups.feeders.controlMain160A &&
+      ups.feeders.powerStationFeed &&
+      ups.feeders.plc220v63A;
+    if (!nextRear) {
+      ups.mode = 'off';
+      ups.charging = false;
+      ups.discharging = false;
+      ups.output220vOk = false;
+      ups.lastNotice = 'تم إطفاء القاطع الخلفي للـ UPS.';
+    } else if (srcLive) {
+      // Exact PDF rule: turning on rear breaker with source live starts UPS directly in BYPASS mode
+      ups.mode = 'bypass';
+      ups.charging = false;
+      ups.discharging = false;
+      ups.output220vOk = true;
+      ups.lastNotice = 'اشتغل الـ UPS مباشرة على وضع ByPass — اضغط زر التحويل مرة ثانية للانتقال إلى Online.';
+    } else {
+      ups.mode = 'off';
+      ups.charging = false;
+      ups.discharging = false;
+      ups.output220vOk = false;
+      ups.lastNotice = 'لا يوجد مصدر 220V واصل — شغّل القواطع (أولاً ← ثانياً ← ثالثاً) من بنل Power Station أولاً.';
+    }
+  } else if (action.type === 'press_mode_button') {
+    const srcLive =
+      busUp &&
+      ups.feeders.controlMain160A &&
+      ups.feeders.powerStationFeed &&
+      ups.feeders.plc220v63A;
+    if (!ups.rearBreakerOn) {
+      ups.lastNotice = 'شغّل مفتاح القاطع الموجود خلف الـ UPS أولاً.';
+    } else if (!srcLive) {
+      ups.lastNotice = 'المصدر مقطوع — لا يمكن التحويل إلى Online بدون تغذية 220V.';
+    } else if (ups.mode === 'off') {
+      ups.mode = 'bypass';
+      ups.output220vOk = true;
+      ups.lastNotice = 'بدأ الـ UPS على وضع ByPass (للصيانة فقط) — اضغط مرة ثانية للتحويل إلى Online.';
+    } else if (ups.mode === 'bypass') {
+      ups.mode = 'online';
+      ups.output220vOk = true;
+      ups.charging = ups.batteryPct < 100;
+      ups.discharging = false;
+      ups.lastNotice = 'تحوّل الـ UPS إلى وضع Online — يغذي اللوحة ويشحن البطاريات بآن واحد.';
+    } else if (ups.mode === 'online') {
+      ups.mode = 'bypass';
+      ups.output220vOk = true;
+      ups.charging = false;
+      ups.discharging = false;
+      ups.lastNotice = 'وضع ByPass مفعل (للصيانة فقط) — بدون حماية البطاريات عند انقطاع الكهرباء.';
+    }
+  } else if (action.type === 'hold_power_off') {
+    const srcLive =
+      busUp &&
+      ups.feeders.controlMain160A &&
+      ups.feeders.powerStationFeed &&
+      ups.feeders.plc220v63A;
+    if (srcLive) {
+      ups.lastNotice = 'لإطفاء الـ UPS بالطريقة الصحيحة: اطفئ مصدر 220V أولاً من بنل Power Station، ثم اضغط مطولاً على زر Power.';
+    } else {
+      ups.mode = 'off';
+      ups.charging = false;
+      ups.discharging = false;
+      ups.output220vOk = false;
+      ups.lastNotice = 'تم إيقاف الـ UPS بأمان بعد فصل المصدر والضغط المطوّل على زر Power.';
+    }
+  } else if (action.type === 'set_battery_pct') {
+    ups.batteryPct = clamp(action.value, 0, 100);
+  }
+
+  let nextPlc = prev.plc;
+  if (!powerStationBreakerClosed) {
+    nextPlc = clonePlc(prev.plc);
+    (Object.keys(nextPlc.pumps) as PlcPumpId[]).forEach((pid) => {
+      nextPlc.pumps[pid].running = false;
+      nextPlc.pumps[pid].currentA = 0;
+      nextPlc.pumps[pid].speedPct = 0;
+    });
+  }
+
+  return {
+    ...prev,
+    powerStationBreakerClosed,
+    plcUps: ups,
+    plc: nextPlc,
+  };
 }
 
 export function setPowerStationBreaker(
@@ -1660,9 +1928,17 @@ export function setPowerStationBreaker(
       nextPlc.pumps[pid].speedPct = 0;
     });
   }
+  const baseUps = getPlcUps(prev);
   return {
     ...prev,
     powerStationBreakerClosed: closed,
+    plcUps: {
+      ...baseUps,
+      feeders: {
+        ...baseUps.feeders,
+        powerStationFeed: closed,
+      },
+    },
     plc: nextPlc,
   };
 }
@@ -1689,19 +1965,33 @@ export function operatePlcControl(
   } else if (action.type === 'toggle_sound') {
     plc.soundOn = !plc.soundOn;
   } else if (action.type === 'ack_all') {
-    plc.alarms = plc.alarms.map((a) => ({ ...a, acked: true }));
+    plc.alarms = plc.alarms.map((a) => ({
+      ...a,
+      acked: true,
+      timeAckSec: a.active && a.timeAckSec === undefined ? prev.simTimeSec : a.timeAckSec,
+    }));
   } else if (action.type === 'reset_all') {
     plc.faults = {
       strainerAClog: false,
       strainerBClog: false,
       p101aWindingHH: false,
       p102bSealLeak: false,
+      p101aVibHH: false,
+      p102aWindingHH: false,
+      mov005Mismatch: false,
     };
+    plc.movs.mov_005.fault = false;
+    plc.movs.mov_005.mismatch = false;
     (Object.keys(plc.pumps) as PlcPumpId[]).forEach((pid) => {
       plc.pumps[pid].faultTrip = false;
       plc.pumps[pid].faultKind = 'none';
     });
-    plc.alarms = plc.alarms.map((a) => ({ ...a, active: false, acked: true }));
+    plc.alarms = plc.alarms.map((a) => ({
+      ...a,
+      active: false,
+      acked: true,
+      timeResetSec: prev.simTimeSec,
+    }));
   } else if (action.type === 'set_fault') {
     plc.faults[action.key] = action.active;
     if (action.key === 'p101aWindingHH' && action.active) {
@@ -1711,12 +2001,29 @@ export function operatePlcControl(
       plc.pumps.p101a.currentA = 0;
       plc.pumps.p101a.speedPct = 0;
     }
+    if (action.key === 'p101aVibHH' && action.active) {
+      plc.pumps.p101a.running = false;
+      plc.pumps.p101a.faultTrip = true;
+      plc.pumps.p101a.faultKind = 'vibration_hh';
+      plc.pumps.p101a.currentA = 0;
+      plc.pumps.p101a.speedPct = 0;
+    }
+    if (action.key === 'p102aWindingHH' && action.active) {
+      plc.pumps.p102a.running = false;
+      plc.pumps.p102a.faultTrip = true;
+      plc.pumps.p102a.faultKind = 'winding_hh';
+      plc.pumps.p102a.currentA = 0;
+      plc.pumps.p102a.speedPct = 0;
+    }
     if (action.key === 'p102bSealLeak' && action.active) {
       plc.pumps.p102b.running = false;
       plc.pumps.p102b.faultTrip = true;
-      plc.pumps.p102b.faultKind = 'seal_leak';
+      plc.pumps.p102b.faultKind = 'current_brn';
       plc.pumps.p102b.currentA = 0;
       plc.pumps.p102b.speedPct = 0;
+    }
+    if (action.key === 'mov005Mismatch') {
+      plc.movs.mov_005.mismatch = action.active;
     }
   } else if (action.type === 'toggle_mov_remote') {
     plc.movs[action.id].remote = !plc.movs[action.id].remote;
@@ -1724,7 +2031,7 @@ export function operatePlcControl(
     plc.pumps[action.id].remote = !plc.pumps[action.id].remote;
   } else if (action.type === 'set_mov') {
     if (!pwrOk) {
-      blockedReason = 'لا توجد تغذية من Power Station — أغلق القاطع في جملون Power Station لتشغيل مشغلات MOV.';
+      blockedReason = 'لا توجد تغذية من SWB-01 / PMCC-01 — أغلق قاطع Power Station لتشغيل مشغلات MOV.';
     } else if (plc.mode === 'off') {
       blockedReason = 'لوحة PLC على الوضع OFF — حوّلها إلى AUTO أو MANUAL أولاً.';
     } else {
@@ -1746,15 +2053,19 @@ export function operatePlcControl(
       plc.pumps[pid].currentA = 0;
       plc.pumps[pid].speedPct = 0;
     } else if (!pwrOk) {
-      blockedReason = 'لا توجد تغذية من Power Station لمضخات الخزانات!';
+      blockedReason = 'لا توجد تغذية كهربائية من SWB-01 / PMCC-01 لمضخات الخزانات!';
     } else if (plc.mode === 'off') {
       blockedReason = 'مفتاح PLC على الوضع OFF — اختر AUTO أو MANUAL للتشغيل.';
     } else if (!plc.pumps[pid].remote) {
       blockedReason = `المضخة ${pid.toUpperCase()} على وضع LOCAL — حوّلها إلى REMOTE من نافذة PLC.`;
     } else if (pid === 'p101a' && plc.faults.p101aWindingHH) {
-      blockedReason = 'عطل حرارة ملفات HH على P-101A — أزل العطل ثم Reset All أولاً.';
+      blockedReason = 'عطل حرارة ملفات P-101A (>155°C) — أزل العطل ثم Reset All أولاً.';
+    } else if (pid === 'p101a' && plc.faults.p101aVibHH) {
+      blockedReason = 'عطل اهتزاز بيرنك P-101A (>7.0 mm/s RMS) — عالج العطل ثم Reset All أولاً.';
+    } else if (pid === 'p102a' && plc.faults.p102aWindingHH) {
+      blockedReason = 'عطل حرارة ملفات P-102A (>145°C) — أزل العطل ثم Reset All أولاً.';
     } else if (pid === 'p102b' && plc.faults.p102bSealLeak) {
-      blockedReason = 'عطل تسرب حشوة HH على P-102B — عالج العطل ثم Reset All أولاً.';
+      blockedReason = 'عطل I_102B2_BRN_ALM على P-102B — عالج العطل ثم Reset All أولاً.';
     } else {
       const tankSum = prev.flowTankALevel + prev.flowTankBLevel;
       if (pid === 'p101a') {
@@ -2605,7 +2916,7 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
   const plc = next.plc;
   const powerStationLive = isPowerStationLive(next);
 
-  // Smoothly actuate MOV-001..009 when Power Station is live
+  // Smoothly actuate MOV-001..009 when Power Station is live + update yellow mismatch state
   (Object.keys(plc.movs) as PlcMovId[]).forEach((mid) => {
     const mov = plc.movs[mid];
     const targetOpen = mov.position === 'open' ? 1.0 : 0.0;
@@ -2613,6 +2924,8 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
       mov.opening = clamp(approach(mov.opening, targetOpen, 2.4, dt), 0, 1);
       if (Math.abs(mov.opening - targetOpen) < 0.02) mov.opening = targetOpen;
     }
+    const travelingMismatch = Math.abs(mov.opening - targetOpen) > 0.04;
+    mov.mismatch = mid === 'mov_005' && plc.faults.mov005Mismatch ? true : travelingMismatch;
   });
   plc.recircActive = plc.movs.mov_005.opening > 0.4;
 
@@ -2630,10 +2943,20 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
     plc.pumps.p101a.faultTrip = true;
     plc.pumps.p101a.faultKind = 'winding_hh';
   }
+  if (plc.faults.p101aVibHH) {
+    plc.pumps.p101a.running = false;
+    plc.pumps.p101a.faultTrip = true;
+    plc.pumps.p101a.faultKind = 'vibration_hh';
+  }
+  if (plc.faults.p102aWindingHH) {
+    plc.pumps.p102a.running = false;
+    plc.pumps.p102a.faultTrip = true;
+    plc.pumps.p102a.faultKind = 'winding_hh';
+  }
   if (plc.faults.p102bSealLeak) {
     plc.pumps.p102b.running = false;
     plc.pumps.p102b.faultTrip = true;
-    plc.pumps.p102b.faultKind = 'seal_leak';
+    plc.pumps.p102b.faultKind = 'current_brn';
   }
 
   if (plc.pumps.p101a.running && (plc.movs.mov_001.opening < 0.35 || plc.movs.mov_002.opening < 0.35)) {
@@ -2706,12 +3029,16 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
     approach(plc.pt019b, mainBScale > 0 ? 7.85 * clamp(mainBScale, 0.65, 1.05) : 0.35, 2.4, dt) * 100,
   ) / 100;
 
-  plc.ft010a = Math.round(
-    approach(plc.ft010a, mainAScale > 0 ? 42.0 * mainAScale * clamp(plc.fic010a / 86, 0.45, 1.2) : 0, 2.4, dt) * 10,
+  const nextFtA = Math.round(
+    approach(plc.ft018a ?? plc.ft010a, mainAScale > 0 ? 42.0 * mainAScale * clamp(plc.fic010a / 86, 0.45, 1.2) : 0, 2.4, dt) * 10,
   ) / 10;
-  plc.ft010b = Math.round(
-    approach(plc.ft010b, mainBScale > 0 ? 42.0 * mainBScale * clamp(plc.fic010b / 86, 0.45, 1.2) : 0, 2.4, dt) * 10,
+  const nextFtB = Math.round(
+    approach(plc.ft018b ?? plc.ft010b, mainBScale > 0 ? 42.0 * mainBScale * clamp(plc.fic010b / 86, 0.45, 1.2) : 0, 2.4, dt) * 10,
   ) / 10;
+  plc.ft018a = nextFtA;
+  plc.ft018b = nextFtB;
+  plc.ft010a = nextFtA;
+  plc.ft010b = nextFtB;
 
   plc.pumps.p101a.speedPct = plc.pumps.p101a.running ? 96 : 0;
   plc.pumps.p101a.currentA = plc.pumps.p101a.running ? Math.round((18.4 + Math.sin(next.simTimeSec * 1.6) * 0.3) * 10) / 10 : 0;
@@ -2722,7 +3049,43 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
   plc.pumps.p102b.speedPct = plc.pumps.p102b.running ? plc.sic010b : 0;
   plc.pumps.p102b.currentA = plc.pumps.p102b.running ? Math.round((63.8 * clamp(mainBScale, 0.5, 1.1) + Math.cos(next.simTimeSec * 1.4) * 0.7) * 10) / 10 : 0;
 
-  const buzrganFlowM3h = plc.ft010a + plc.ft010b;
+  // Update Progetti datasheet instruments (VE/VT, TT-PO/PS, TT-W1..W6, TT-MF/MR, TI-03, LT API 65)
+  const t = next.simTimeSec;
+  (['p101a', 'p101b', 'p102a', 'p102b'] as PlcPumpId[]).forEach((pid, idx) => {
+    const ps = plc.pumps[pid];
+    const isMain = pid === 'p102a' || pid === 'p102b';
+    const inst = ps.instruments ?? makeDefaultInstruments(pid, ps.running);
+    const run = ps.running;
+    const vibSpike = pid === 'p101a' && plc.faults.p101aVibHH;
+    const windSpike =
+      (pid === 'p101a' && plc.faults.p101aWindingHH) ||
+      (pid === 'p102a' && plc.faults.p102aWindingHH);
+
+    const tgtVibA = vibSpike ? 7.6 : run ? (isMain ? 1.85 : 1.48) + Math.sin(t * 2.1 + idx) * 0.14 : 0.1;
+    const tgtVibB = vibSpike ? 7.2 : run ? (isMain ? 1.92 : 1.56) + Math.cos(t * 1.9 + idx) * 0.15 : 0.1;
+    inst.vibNdeMmS = Math.round(approach(inst.vibNdeMmS, tgtVibA, 1.8, dt) * 100) / 100;
+    inst.vibDeMmS = Math.round(approach(inst.vibDeMmS, tgtVibB, 1.8, dt) * 100) / 100;
+
+    const tgtBrg = run ? (isMain ? 57.0 : 52.8) : 33.0;
+    inst.pumpBrgTempNdeC = Math.round(approach(inst.pumpBrgTempNdeC, tgtBrg + Math.sin(t * 0.5 + idx) * 0.6, 3.2, dt) * 10) / 10;
+    inst.pumpBrgTempDeC = Math.round(approach(inst.pumpBrgTempDeC, tgtBrg + 1.2 + Math.cos(t * 0.4 + idx) * 0.6, 3.2, dt) * 10) / 10;
+    inst.casingTempC = Math.round(approach(inst.casingTempC, run ? (isMain ? 44.5 : 40.2) : 32.0, 2.0, dt) * 10) / 10;
+    inst.api65LevelAMm = Math.round(140 + Math.sin(t * 0.25 + idx) * 4);
+    inst.api65LevelBMm = Math.round(137 + Math.cos(t * 0.25 + idx) * 4);
+
+    const baseWind = windSpike ? (isMain ? 151 : 162) : run ? (isMain ? 74.5 : 80.2) : 33.0;
+    inst.motorWindingC = inst.motorWindingC.map((w, wi) =>
+      Math.round(approach(w, baseWind + (wi % 3) * 0.9 + Math.sin(t * 0.35 + wi) * 0.4, 5.5, dt) * 10) / 10,
+    );
+    if (isMain) {
+      inst.motorBrgTempDeC = Math.round(approach(inst.motorBrgTempDeC ?? 33, run ? 64.8 : 33.0, 2.8, dt) * 10) / 10;
+      inst.motorBrgTempNdeC = Math.round(approach(inst.motorBrgTempNdeC ?? 33, run ? 62.5 : 33.0, 2.8, dt) * 10) / 10;
+      inst.shaftPowerKw = run ? Math.round(418 * clamp(ps.speedPct / 100, 0.35, 1.08)) : 0;
+    }
+    ps.instruments = inst;
+  });
+
+  const buzrganFlowM3h = nextFtA + nextFtB;
   plc.buzrganTotalM3 += (buzrganFlowM3h / 3600) * dt;
   plc.transferActive = plc.pumps.p102a.running || plc.pumps.p102b.running;
 
@@ -2741,7 +3104,7 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
   next.flowTankALevel = clamp(next.flowTankALevel + tankLevelDelta * 0.52, 6, 94);
   next.flowTankBLevel = clamp(next.flowTankBLevel + tankLevelDelta * 0.48, 6, 94);
 
-  // Sync PLC Alarms cleanly
+  // Sync Progetti PEG T1 HMI Alarms cleanly
   plc.alarms = pushPlcAlarm(
     plc.alarms,
     'alm_pdt001a',
@@ -2763,30 +3126,126 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
   plc.alarms = pushPlcAlarm(
     plc.alarms,
     'alm_p101a_hh',
-    'TT_101A_W1_HH_TRIP',
-    'PUMP_101A_WINDING_TEMP_HH',
+    'TT_101A_W1_TRIP',
+    'BOOSTER P-101A MOTOR WINDING TEMP TRIP (>155°C)',
     'HH',
-    plc.faults.p101aWindingHH || plc.pumps.p101a.faultTrip,
+    plc.faults.p101aWindingHH,
     next.simTimeSec,
   );
   plc.alarms = pushPlcAlarm(
     plc.alarms,
-    'alm_p102b_seal',
-    'LT_102B_B_BRN_ALM',
-    'PUMP_102B_PUMP_SEAL_LEAKAGE_HIHI',
+    'alm_p101a_vib',
+    'VT_101A_A_TRIP',
+    'BOOSTER P-101A BEARING VIBRATION TRIP (>7.0 mm/s)',
+    'HH',
+    Boolean(plc.faults.p101aVibHH),
+    next.simTimeSec,
+  );
+  plc.alarms = pushPlcAlarm(
+    plc.alarms,
+    'alm_p102a_hh',
+    'TT_102A_W1_TRIP',
+    'MAIN P-102A MOTOR WINDING TEMP TRIP (>145°C)',
+    'HH',
+    Boolean(plc.faults.p102aWindingHH),
+    next.simTimeSec,
+  );
+  plc.alarms = pushPlcAlarm(
+    plc.alarms,
+    'alm_p102b_brn',
+    'I_102B2_BRN_ALM',
+    'SWB-01 MAIN PUMP P-102B ACTUAL CURRENT BURN OUT',
     'HH',
     plc.faults.p102bSealLeak || plc.pumps.p102b.faultTrip,
     next.simTimeSec,
   );
   plc.alarms = pushPlcAlarm(
     plc.alarms,
+    'alm_xa_005',
+    'XA_005_ALM',
+    'BOOSTER PUMP RECIRCULATION VALVE DISCREPANCY ALARM',
+    'ALM',
+    Boolean(plc.faults.mov005Mismatch),
+    next.simTimeSec,
+  );
+  plc.alarms = pushPlcAlarm(
+    plc.alarms,
+    'alm_xsl_005',
+    'XSL_005_ALM',
+    'BOOSTER PUMP RECIRCULATION VALVE IN LOCAL',
+    'ALM',
+    !plc.movs.mov_005.remote,
+    next.simTimeSec,
+  );
+  plc.alarms = pushPlcAlarm(
+    plc.alarms,
+    'alm_xsl_009',
+    'XSL_009_ALM',
+    'MAIN PUMP P-102B DISCHARGE VALVE IN LOCAL',
+    'ALM',
+    !plc.movs.mov_009.remote,
+    next.simTimeSec,
+  );
+  plc.alarms = pushPlcAlarm(
+    plc.alarms,
     'alm_pwr_stn',
-    'MCC_PWR_STN',
-    'POWER_STATION_BREAKER_TRIP_OFF',
+    'SWB_01_BUS',
+    'SWB-01 / PMCC-01 FEEDER BREAKER TRIP OFF',
     'H',
     !next.powerStationBreakerClosed,
     next.simTimeSec,
   );
+
+  // Realistic PLC UPS & Battery Bank simulation (PDF: ByPass / Online / Battery auto-transfer)
+  const curUps = getPlcUps(next);
+  const ups: PlcUpsState = {
+    ...curUps,
+    feeders: { ...curUps.feeders },
+  };
+  const upsSrcLive = isPlcUpsSourceLive({ ...next, plcUps: ups });
+  if (upsSrcLive) {
+    if (ups.mode === 'battery') {
+      ups.mode = 'online';
+    }
+    if (ups.mode === 'online') {
+      ups.output220vOk = true;
+      ups.discharging = false;
+      if (ups.batteryPct < 100) {
+        ups.batteryPct = Math.min(100, ups.batteryPct + dt * 2.2);
+        ups.charging = true;
+      } else {
+        ups.charging = false;
+      }
+    } else if (ups.mode === 'bypass') {
+      ups.output220vOk = true;
+      ups.charging = false;
+      ups.discharging = false;
+    } else {
+      ups.output220vOk = false;
+      ups.charging = false;
+      ups.discharging = false;
+    }
+  } else {
+    ups.charging = false;
+    if (ups.mode === 'online' || ups.mode === 'battery') {
+      if (ups.batteryPct > 0.2) {
+        ups.mode = 'battery';
+        ups.discharging = true;
+        ups.output220vOk = true;
+        ups.batteryPct = Math.max(0, ups.batteryPct - dt * 1.4);
+      } else {
+        ups.batteryPct = 0;
+        ups.mode = 'off';
+        ups.discharging = false;
+        ups.output220vOk = false;
+      }
+    } else {
+      // Bypass offers NO battery backup during outage
+      ups.discharging = false;
+      ups.output220vOk = false;
+    }
+  }
+  next.plcUps = ups;
 
   // Ground Water Seal Drum level
   next.waterSealLevelPct = clamp(68 + Math.sin(next.simTimeSec * 0.35) * 1.4, 55, 80);

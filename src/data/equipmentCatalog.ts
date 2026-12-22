@@ -759,12 +759,13 @@ export function getEquipmentInfo(
         ? 'رفع ضغط النفط المسحوب من الخزانات عبر السترينر قبل دخوله إلى المضخات الرئيسية لمنع التكهف (Cavitation).'
         : 'ضخ النفط الخام بعد التعزيز إلى خط التصدير الرئيسي بزركان–فاو بالتوازي مع خط الإرجاع MOV-005.',
       howItWorksAr: isBooster
-        ? 'تعمل بجهد 380V من جملون Power Station، وتشترط فتح صمامات السحب والطرد الخاصة بها عبر شاشة PLC في بناية الدقيقة.'
-        : 'تعمل بجهد 380V من Power Station وتشترط عمل إحدى مضخات البوستر أولاً مع فتح MOV-006/007 أو MOV-008/009.',
+        ? 'مضخة ClydeUnion CUP BB1 8x10x12 1D بقدرة 132 kW وجهد 400V من لوحة PMCC-01 (عبر محوّل TR-01A/B 11kV/0.42kV)، وتشترط فتح صمامات السحب والطرد الخاصة بها.'
+        : 'مضخة ClydeUnion DVMX 4.6.10 CT - 5 Et بقدرة 615 kW وتغذية 11/4.16 kV VSD من SWB-01، وتشترط عمل إحدى مضخات البوستر أولاً مع فتح MOV-006/007 أو MOV-008/009.',
       specs: [
-        { label: 'اللون المميز', value: isBooster ? 'أحمر (Booster)' : 'أصفر (Main)' },
+        { label: 'الموديل', value: isBooster ? 'CUP BB1 8x10x12 1D' : 'DVMX 4.6.10 CT - 5 Et' },
+        { label: 'القدرة / الجهد', value: isBooster ? '132 kW · 400V (PMCC-01)' : '615 kW · 11/4.16kV VSD' },
         { label: 'التيار الحي', value: `${fmt(pState?.currentA ?? 0, 1)} A` },
-        { label: 'التغذية', value: 'Power Station (380V)' },
+        { label: 'حدود الحماية', value: isBooster ? 'اهتزاز 4.5/7 · ملفات 145/155°C' : 'اهتزاز 4.5/7 · ملفات 130/145°C' },
       ],
     };
   }

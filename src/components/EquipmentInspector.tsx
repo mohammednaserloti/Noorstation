@@ -36,6 +36,7 @@ import { GuidedCalibrationSession } from '../data/guidedCalibrationSteps';
 import { EquipmentCutawaySVG } from './EquipmentCutawaySVG';
 import { CalibrationPanel } from './CalibrationPanel';
 import { ControllerAnnotatedDiagram } from './ControllerAnnotatedDiagram';
+import { PlcUpsAndPowerPanel } from './PlcUpsAndPowerPanel';
 
 interface EquipmentInspectorProps {
   info: EquipmentInfo;
@@ -53,6 +54,7 @@ interface EquipmentInspectorProps {
   onOpenRuhrModal?: (tab?: 'info' | 'steps' | 'circuit') => void;
   onEnterPlcRoom?: () => void;
   onOpenPlcWindow?: () => void;
+  onEnterPowerStation?: () => void;
 }
 
 type InspectorTab = 'none' | 'info' | 'control' | 'calibration';
@@ -180,6 +182,7 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
   onOpenRuhrModal,
   onEnterPlcRoom,
   onOpenPlcWindow,
+  onEnterPowerStation,
 }) => {
   const [expanded, setExpanded] = useState(false);
   const [tab, setTab] = useState<InspectorTab>('info');
@@ -1260,6 +1263,15 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
               {psLive ? '380V موصولة' : busUp ? 'القاطع مفصول' : 'انقطاع من بناية الكهرباء'}
             </span>
           </div>
+          {onEnterPowerStation && (
+            <button
+              type="button"
+              onClick={onEnterPowerStation}
+              className="flex w-full min-h-[42px] items-center justify-center gap-2 rounded-xl bg-amber-500 px-3 py-2 font-bold text-stone-950 hover:bg-amber-400 cursor-pointer"
+            >
+              <span>دخول جملون Power Station (بنل المغذيات)</span>
+            </button>
+          )}
           {renderToggleRow(
             'قاطع تغذية مضخات الخزانات (Power Station)',
             'توصيل أو فصل التغذية الكهربائية عن P-101A/B وP-102A/B وصمامات MOV',
@@ -1281,7 +1293,7 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
               onClick={onEnterPlcRoom}
               className="flex w-full min-h-[42px] items-center justify-center gap-2 rounded-xl bg-amber-500 px-3 py-2 font-bold text-stone-950 hover:bg-amber-400 cursor-pointer"
             >
-              <span>دخول غرفة PLC (الطابق الثاني)</span>
+              <span>دخول غرفة PLC (الطابق الثاني) · شاشة + بطاريات UPS</span>
             </button>
           )}
           {onOpenPlcWindow && (
@@ -1600,6 +1612,189 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
                       ))}
                     </dl>
                   </div>
+                )}
+
+                {info.id === 'roher_pump' && (
+                  <div className="rounded-xl border border-cyan-500/45 bg-cyan-950/35 p-3 space-y-2.5 text-[11px] leading-relaxed text-stone-200">
+                    <div className="font-extrabold text-cyan-300 text-xs">
+                      شرح تفصيلي — مضخة الروهر الكهربائية (باللهجة العراقية)
+                    </div>
+
+                    <div>
+                      <span className="font-bold text-amber-300">شنو شغلها وموقعها؟ </span>
+                      مضخة كهربائية تشتغل على <span className="font-mono-num">380V</span> ومكانهه صار ملاصق لصف المضخات الترددية (<span className="font-mono-num">Pump A / B / C</span>) على اليمين وبنفس اتجاههن. تسحب النفط من مجمع سحب العازلة الثالثة (<span className="font-mono-num">S3</span>) وتضخه باتجاه مجمع الطرد للتصدير أو الخزانات كمساندة أو بديل للغازيات.
+                    </div>
+
+                    <div className="space-y-1 rounded-lg border border-stone-800 bg-stone-950/65 p-2.5">
+                      <div className="font-bold text-cyan-300">شنو موجود ببنل الروهر (البابين داخل بناية الكهرباء)؟</div>
+                      <div>
+                        • <span className="font-bold text-stone-100">الباب الأيسر (اللمبات والمفاتيح):</span> لمبة التغذية <span className="font-mono-num">220V</span> (زرقاء)، ولمبة السيطرة <span className="font-mono-num">24VDC (-H1)</span> (خضراء)، ولمبات سلامة الضغط (<span className="font-mono-num">P1</span> سحب و<span className="font-mono-num">P2</span> طرد).
+                      </div>
+                      <div>
+                        • لمبات الفصل الحمراء: عطل القاطع <span className="font-mono-num">MCC Fault (-H13)</span>، ضغط الطرد العالي <span className="font-mono-num">Dis. P.S. (-H5)</span>، هبوط ضغط السحب <span className="font-mono-num">Suction P.S. (-H4)</span>، إيقاف الطوارئ <span className="font-mono-num">E.S. (-H3)</span>، وصف لمبات فصل الحرارة <span className="font-mono-num">TE1..TE7 (HH)</span>.
+                      </div>
+                      <div>
+                        • صف التحذير الأصفر: <span className="font-mono-num">TE1..TE7 (H)</span> ينبهك قبل لا توصل الحرارة لحد الفصل. ولمبتي <span className="font-mono-num">Start (-KM1)</span> و<span className="font-mono-num">Ready (-H2)</span>، مع السلكتر الأخضر (<span className="font-mono-num">24V</span>)، ومفتاح الوضع الأسود (<span className="font-mono-num">0/1/2</span>)، وأزرار <span className="font-mono-num">Silent (-S17)</span> و<span className="font-mono-num">Reset (-S4)</span> وزر التشغيل <span className="font-mono-num">I (-S3)</span>.
+                      </div>
+                      <div>
+                        • <span className="font-bold text-stone-100">الباب الأيمن (7 شاشات حرارة رقمية EMKO):</span>
+                      </div>
+                      <div className="pr-2 space-y-0.5 text-[10.5px] text-stone-300">
+                        <div>- <span className="font-mono-num">TE1</span> رولمان حوض زيت المضخة: تحذير <span className="font-mono-num">85°C</span> | فصل <span className="font-mono-num">95°C</span></div>
+                        <div>- <span className="font-mono-num">TE2</span> غلاف المضخة (Casing): تحذير <span className="font-mono-num">90°C</span> | فصل <span className="font-mono-num">100°C</span></div>
+                        <div>- <span className="font-mono-num">TE3</span> رولمان الماطور الأمامي (DE): تحذير <span className="font-mono-num">110°C</span> | فصل <span className="font-mono-num">120°C</span></div>
+                        <div>- <span className="font-mono-num">TE4</span> رولمان الماطور الخلفي (NDE): تحذير <span className="font-mono-num">110°C</span> | فصل <span className="font-mono-num">120°C</span></div>
+                        <div>- <span className="font-mono-num">TE5 / TE6 / TE7</span> ملفات الماطور <span className="font-mono-num">U / V / W</span>: تحذير <span className="font-mono-num">135°C</span> | فصل <span className="font-mono-num">145°C</span></div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1 rounded-lg border border-stone-800 bg-stone-950/65 p-2.5">
+                      <div className="font-bold text-emerald-300">طرق الربط الكهربائي ودائرة السيطرة:</div>
+                      <div>
+                        • <span className="font-bold text-stone-100">دائرة القدرة:</span> تجي الكهرباء <span className="font-mono-num">380VAC</span> من قسم الروهر بالسويج گير (وطنية أو مولدة) → القاطع الثلاثي الرئيسي <span className="font-mono-num">-Q6</span> → الكونتاكتور الرئيسي <span className="font-mono-num">-KM1</span> → ماطور المضخة <span className="font-mono-num">-M1</span>.
+                      </div>
+                      <div>
+                        • <span className="font-bold text-stone-100">دائرة السيطرة:</span> تاخذ <span className="font-mono-num">220VAC</span> وتدخل لمحول القدرة <span className="font-mono-num">-V1</span> يحوّلها إلى <span className="font-mono-num">24VDC</span>، تمر بالسلكتر الأخضر ثم القواطع الفرعية <span className="font-mono-num">-Q1..-Q5</span> لتغذية اللمبات والريليات والبزر <span className="font-mono-num">-H15</span> وشاشات <span className="font-mono-num">EMKO</span>.
+                      </div>
+                      <div>
+                        • <span className="font-bold text-stone-100">ربط الحمايات بالتوالي:</span> الطوارئ (<span className="font-mono-num">-S6/-K2</span>) وضغط السحب (<span className="font-mono-num">-H4</span>) وضغط الطرد (<span className="font-mono-num">-H5</span>) وعطل <span className="font-mono-num">MCC (-H13)</span> وفصل حرارة <span className="font-mono-num">HH</span> كلهم مربوطين بسلسلة وحدة؛ أي واحد يفصل يقطع عن الكونتاكتور <span className="font-mono-num">-KM1</span> ويوقف المضخة فوراً.
+                      </div>
+                      <div>
+                        • <span className="font-bold text-stone-100">دور Reset وSilent:</span> زر <span className="font-mono-num">Silent (-S17)</span> يكتم صوت البزر بس مع بقاء لمبة العطل مشتعلة، وريلي <span className="font-mono-num">Reset (-S4/-K4)</span> يمنع رجوع المضخة للعمل لوحدها بعد العطل حتى تتأكد وتصفّر بنفسك.
+                      </div>
+                      <div>
+                        • <span className="font-bold text-stone-100">الربط الميداني بالهواء:</span> بجانب المضخة أكو صمام الروهر الهوائي مربوط بخط إشارة من <b>صمام تحويل هواء الغازيات ع الروهر</b> حتى تحوّل المسار بين الترددية والروهر.
+                      </div>
+                    </div>
+
+                    <div className="space-y-1 rounded-lg border border-stone-800 bg-stone-950/65 p-2.5">
+                      <div className="font-bold text-amber-300">طريقة التشغيل بالتسلسل (6 خطوات):</div>
+                      <div>1. شغل تغذية قسم الروهر من السويج گير الرئيسي (<span className="font-mono-num">ON</span>) حتى يوصل <span className="font-mono-num">380/220V</span>.</div>
+                      <div>2. دوّر السلكتر سويج الأخضر لتشغيل دائرة <span className="font-mono-num">24VDC (-H1)</span>.</div>
+                      <div>3. أول ما يرن البزر (<span className="font-mono-num">-H15</span>) اضغط <span className="font-mono-num">Silent (-S17)</span>.</div>
+                      <div>4. اضغط <span className="font-mono-num">Reset (-S4)</span> حتى تشتغل لمبة <span className="font-mono-num">Ready (-H2)</span> الخضراء (تأكد ماكو أي Trip).</div>
+                      <div>5. افتح صمام السحب وحوّل صمام هواء الغازيات نحو الروهر.</div>
+                      <div>6. حط المفتاح الأسود على الوضع <span className="font-mono-num">2 (Remote)</span> واضغط زر التشغيل الأخضر <span className="font-mono-num">I (-S3)</span> وراقب الأمبير وضغط الطرد والحرارة.</div>
+                    </div>
+
+                    <div className="rounded-lg border border-amber-500/35 bg-amber-950/35 p-2 text-amber-100">
+                      <span className="font-bold text-amber-300">ملاحظة بخصوص الـ PLC: </span>
+                      مضخة الروهر <b>ما مربوطة بشاشة الـ PLC</b> الخاصة بمضخات الخزانات؛ تشغيلها وحمايتها ومراقبتها تصير بالكامل محلياً من <b>بنل الروهر المزدوج والسويج گير</b> داخل بناية الكهرباء، وتكدر تفتح مخطط الدائرة الحي من تبويب «التشغيل والتحكم».
+                    </div>
+                  </div>
+                )}
+
+                {(info.id === 'p101a' || info.id === 'p101b' || info.id === 'p102a' || info.id === 'p102b') && (() => {
+                  const isBooster = info.id === 'p101a' || info.id === 'p101b';
+                  const tag = info.id.toUpperCase().replace('P', 'P-');
+                  const movs =
+                    info.id === 'p101a'
+                      ? 'MOV-001 (سحب) و MOV-002 (طرد)'
+                      : info.id === 'p101b'
+                        ? 'MOV-003 (سحب) و MOV-004 (طرد)'
+                        : info.id === 'p102a'
+                          ? 'MOV-006 (سحب) و MOV-007 (طرد)'
+                          : 'MOV-008 (سحب) و MOV-009 (طرد)';
+                  return (
+                    <div className="rounded-xl border border-sky-500/45 bg-sky-950/35 p-3 space-y-2.5 text-[11px] leading-relaxed text-stone-200">
+                      <div className="font-extrabold text-sky-300 text-xs">
+                        شرح تفصيلي — مضخة {tag} (باللهجة العراقية)
+                      </div>
+
+                      {isBooster ? (
+                        <div>
+                          <span className="font-bold text-amber-300">النوع والموديل: </span>
+                          مضخة رافعة (بوستر) <span className="font-mono-num">ClydeUnion · CUP BB1 8x10x12 1D - 1st.</span> بقدرة <span className="font-mono-num">132 kW</span> (داتاشيت <span className="font-mono-num">F135962</span>). شغلها تسحب النفط من خزانات الجريان وتدفع بيه بضغط ثابت حتى تغذي المضخات الرئيسية <span className="font-mono-num">P-102A/B</span> بدون نقص سحب أو تجويف (Cavitation).
+                        </div>
+                      ) : (
+                        <div>
+                          <span className="font-bold text-amber-300">النوع والموديل: </span>
+                          مضخة رئيسية متعددة المراحل <span className="font-mono-num">ClydeUnion · DVMX 4.6.10 CT - 5 Et</span> بقدرة <span className="font-mono-num">615 kW</span> (داتاشيت <span className="font-mono-num">F135888</span>). شغلها تستلم النفط من البوستر وترفع ضغطه للتصدير عبر العدادات <span className="font-mono-num">FT-018A/B</span> باتجاه خط <span className="font-mono-num">BUZRGAN - FAO</span>.
+                        </div>
+                      )}
+
+                      <div className="space-y-1 rounded-lg border border-stone-800 bg-stone-950/65 p-2.5">
+                        <div className="font-bold text-sky-300">البنل ولوحات الكهرباء (المخطط الأحادي):</div>
+                        <div>
+                          • <span className="font-mono-num font-bold text-stone-100">SWB-01 (11 kV Switchboard):</span> القاطع الرئيسي القادم من شبكة <span className="font-mono-num">MOC</span>، يغذي مباشرة مضختي المين <span className="font-mono-num">P-102A/B</span> عبر مغيري السرعة <span className="font-mono-num">11/4.16 kV VSD</span> (متحكم السرعة <span className="font-mono-num">SIC-010A/B</span>).
+                        </div>
+                        <div>
+                          • <span className="font-mono-num font-bold text-stone-100">TR-01A / TR-01B (11 / 0.42 kV):</span> محولتا خفض الجهد من <span className="font-mono-num">SWB-01</span> نحو لوحة الماطورات.
+                        </div>
+                        <div>
+                          • <span className="font-mono-num font-bold text-stone-100">PMCC-01 (400V Motor Control Center):</span> اللوحة اللي تغذي مضختي البوستر <span className="font-mono-num">P-101A/B</span> بنظام إقلاع مباشر (<span className="font-mono-num">DOL</span>) وتغذي مشغلات الصمامات الكهربائية <span className="font-mono-num">MOV-001..009</span>.
+                        </div>
+                      </div>
+
+                      <div className="space-y-1 rounded-lg border border-stone-800 bg-stone-950/65 p-2.5">
+                        <div className="font-bold text-emerald-300">طرق الربط والتشغيل والإنترلوكات:</div>
+                        <div>
+                          • شروط عامة قبل أي تشغيل: قاطع <span className="font-mono-num">Power Station</span> مغلق (التغذية واصلة)، ومفتاح <span className="font-mono-num">PLC</span> على <span className="font-mono-num">AUTO</span> أو <span className="font-mono-num">MANUAL</span> (مو <span className="font-mono-num">OFF</span>)، والمضخة على وضع <span className="font-mono-num">REMOTE</span> (مو <span className="font-mono-num">LOCAL</span>)، وماكو عطل فعال قبل <span className="font-mono-num">Reset All</span>.
+                        </div>
+                        <div>
+                          • صمامات هاي المضخة: <span className="font-mono-num font-bold text-stone-100">{movs}</span> (وصمام <span className="font-mono-num">MOV-005</span> هو خط الإرجاع للخزانات لحماية البوستر من قلة الجريان أو زيادة الضغط).
+                        </div>
+                        {isBooster ? (
+                          <div>
+                            • <span className="font-bold text-stone-100">إنترلوك البوستر:</span> لازم مجموع مستوى خزانات الجريان أكثر من <span className="font-mono-num">10%</span> وصماما السحب والطرد مفتوحين بالكامل قبل ما يقبل الـ <span className="font-mono-num">PLC</span> يشغلها.
+                          </div>
+                        ) : (
+                          <div>
+                            • <span className="font-bold text-stone-100">إنترلوك المين:</span> ما تشتغل نهائياً إلا إذا وحدة من مضخات البوستر (<span className="font-mono-num">P-101A</span> أو <span className="font-mono-num">P-101B</span>) شغالة وتضغط سحب، وصماما السحب والطرد مالتها مفتوحين بالكامل. والتحكم بسرعة التدفق يصير من <span className="font-mono-num">SIC-010A/B (VSD)</span>.
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="space-y-0.5 rounded-lg border border-stone-800 bg-stone-950/65 p-2.5">
+                        <div className="font-bold text-amber-300">حساسات الحماية وحدود الإنذار والفصل:</div>
+                        {isBooster ? (
+                          <>
+                            <div>• اهتزاز بيرنك المضخة (DE/NDE · <span className="font-mono-num">IMI EXM641B00</span>): إنذار <span className="font-mono-num">4.5 mm/s</span> | فصل <span className="font-mono-num">7.0 mm/s</span> (المدى <span className="font-mono-num">0–12.7</span>).</div>
+                            <div>• حرارة بيرنك المضخة (<span className="font-mono-num">PYROCONTROLE PT100</span>): إنذار <span className="font-mono-num">80°C</span> | فصل <span className="font-mono-num">85°C</span>.</div>
+                            <div>• حرارة ملفات الماطور (<span className="font-mono-num">ABB TTH200 E1</span> · W1–W3): إنذار <span className="font-mono-num">145°C</span> | فصل <span className="font-mono-num">155°C</span>.</div>
+                            <div>• حرارة جسم المضخة (<span className="font-mono-num">BOURDON TI-03</span>): مدى محلي <span className="font-mono-num">0–80°C</span>.</div>
+                            <div>• مستوى منظومة العزل (<span className="font-mono-num">API 65 · KSR-KUBLER</span>): مدى <span className="font-mono-num">0–270 mm</span>.</div>
+                          </>
+                        ) : (
+                          <>
+                            <div>• اهتزاز بيرنك المضخة (DE/NDE · <span className="font-mono-num">IMI EXM641B00</span>): إنذار <span className="font-mono-num">4.5 mm/s</span> | فصل <span className="font-mono-num">7.0 mm/s</span>.</div>
+                            <div>• حرارة بيرنك المضخة (<span className="font-mono-num">PYROCONTROLE 5335A</span>): إنذار <span className="font-mono-num">80°C</span> | فصل <span className="font-mono-num">85°C</span>.</div>
+                            <div>• حرارة بيرنك الماطور (<span className="font-mono-num">EPHY MESS LT-24</span>): إنذار <span className="font-mono-num">105°C</span> | فصل <span className="font-mono-num">115°C</span>.</div>
+                            <div>• حرارة ملفات الماطور (<span className="font-mono-num">EPHY MESS NWT-M</span> · W1–W6): إنذار <span className="font-mono-num">130°C</span> | فصل <span className="font-mono-num">145°C</span>.</div>
+                            <div>• حرارة جسم المضخة (<span className="font-mono-num">BAUMER TI-03</span>): مدى محلي <span className="font-mono-num">0–80°C</span>.</div>
+                            <div>• مستوى منظومة العزل (<span className="font-mono-num">API 65 · KSR-KUBLER</span>): مدى <span className="font-mono-num">0–270 mm</span>.</div>
+                          </>
+                        )}
+                      </div>
+
+                      {info.id === 'p102b' && (
+                        <div className="rounded-lg border border-amber-500/45 bg-amber-950/45 p-2 text-amber-200">
+                          <span className="font-bold">تنبيه إنذار مهم: </span>
+                          الإنذار <span className="font-mono-num">I_102B2_BRN_ALM</span> بشاشة الـ HMI معناه عطل حرق/انقطاع فعلي في قراءة التيار داخل <span className="font-mono-num">SWB-01</span> لمضخة P-102B، مو تسريب سيل.
+                        </div>
+                      )}
+
+                      <div className="space-y-1 rounded-lg border border-stone-800 bg-stone-950/65 p-2.5">
+                        <div className="font-bold text-cyan-300">شنو موجود بشاشة الـ PLC / HMI؟ (التبويبات الـ 7 والألوان)</div>
+                        <div>• <span className="font-mono-num font-bold text-stone-100">PROCESS:</span> المخطط الحي للخزانات والمصافي (<span className="font-mono-num">STR-A/B</span> و<span className="font-mono-num">PDT-001A/B</span>) والمضخات الـ 4 والصمامات <span className="font-mono-num">MOV-001..009</span> ومتحكمات السرعة <span className="font-mono-num">SIC-010A/B</span>.</div>
+                        <div>• <span className="font-mono-num font-bold text-stone-100">BOOSTER PUMP / MAIN PUMP:</span> صفحات تفاصيل كل مضخة مع قراءات الحرارة والاهتزاز ومستوى العزل <span className="font-mono-num">API 65</span> وحدود الإنذار والفصل.</div>
+                        <div>• <span className="font-mono-num font-bold text-stone-100">ONE LINE DIAGRAM:</span> المخطط الكهربائي من <span className="font-mono-num">SWB-01 (11kV)</span> والمحولات <span className="font-mono-num">TR-01A/B</span> إلى <span className="font-mono-num">PMCC-01 (400V)</span> ومغيرات السرعة <span className="font-mono-num">VSD</span>.</div>
+                        <div>• <span className="font-mono-num font-bold text-stone-100">PLC AI 01 / AI 02:</span> كل القنوات التناظرية من <span className="font-mono-num">AI_1</span> إلى <span className="font-mono-num">AI_6</span> (16 قناة بكل راك)؛ تقرأ حرارات <span className="font-mono-num">TT</span>، مستويات <span className="font-mono-num">LT</span>، ضغوط <span className="font-mono-num">PT-010/012/014/016/019A/B</span>، فرق ضغط المصافي <span className="font-mono-num">PDT-001A/B</span>، جريان <span className="font-mono-num">FT-018A/B</span>، سرعة/تيار/قدرة المين <span className="font-mono-num">I_102A/B</span>، واهتزازات <span className="font-mono-num">VT</span>.</div>
+                        <div>• <span className="font-mono-num font-bold text-stone-100">ARCHITECTURE:</span> هيكل المنظومة؛ راكات <span className="font-mono-num">RACK-M/S/1/2</span>، سيرفرات <span className="font-mono-num">HMI1/HMI2</span>، محولات الشبكة <span className="font-mono-num">HUB1/HUB2</span>، شاشتي المشغل <span className="font-mono-num">VKS-A/B 24&quot;</span>، وطابعتي الإنذارات والتقارير <span className="font-mono-num">PR1/PR2</span>.</div>
+                        <div className="pt-1 border-t border-stone-800/80 text-stone-300">
+                          <span className="font-bold text-stone-100">دليل ألوان الشاشة: </span>
+                          <span className="text-emerald-300 font-bold">الأخضر</span> مفتوح/يعمل ·{' '}
+                          <span className="text-red-300 font-bold">الأحمر</span> مسدود/متوقف ·{' '}
+                          <span className="text-yellow-300 font-bold">الأصفر</span> وضع محلي LOCAL أو MISMATCH ·{' '}
+                          <span className="text-purple-300 font-bold">البنفسجي</span> عطل FAULT/TRIP.
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {(info.id === 'inst_building' || info.id === 'power_station') && (
+                  <PlcUpsAndPowerPanel sim={sim} onUpdateSim={onUpdateSim} compact showGuide />
                 )}
 
                 {resolveControllerManualByEquipmentId(info.id) && (
