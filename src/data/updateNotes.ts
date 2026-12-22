@@ -6,14 +6,27 @@ export interface StationUpdateNote {
   highlights?: string[];
 }
 
-export const APP_UPDATE_VERSION = '2026.12.22';
-export const APP_UPDATE_DATE_AR = '21 ديسمبر 2026';
-export const APP_UPDATE_TITLE_AR = 'تسجيل الدخول، المساعد الذكي الفوري، وتسهيل اللمس';
+export const APP_UPDATE_VERSION = '2026.12.23';
+export const APP_UPDATE_DATE_AR = '22 ديسمبر 2026';
+export const APP_UPDATE_TITLE_AR = 'تحديث الخزانات الرصاصية، محاكاة بطاريات الـ PLC، ودخول الباور ستيشن';
 export const APP_UPDATE_SUMMARY_AR =
-  'إضافة تسجيل الدخول بالإيميل وGoogle مع الحفظ السحابي، إضافة المساعد الذكي المحلي للعمل داخل الـ APK وبدون إنترنت، إصلاح حد طلبات الذكاء الاصطناعي (429)، وتنعيم التحكم واللمس.';
+  'تكبير وصفّ خزانات الجريان باللون الرصاصي مع دخول النفط من أعلى المنتصف، محاكاة بطاريات وUPS الـ PLC خطوة بخطوة داخل بناية الدقيقة، الدخول داخل جملون Power Station وبنل المغذيات، وإضافة التفاصيل الكاملة لمضخات البروجيتي والروهر.';
 export const UPDATE_NOTICE_STORAGE_KEY = 'noor_simu_seen_update_version';
 
 export const STATION_UPDATE_NOTES: StationUpdateNote[] = [
+  {
+    id: 'tanks_gray_ups_powerstation_20261222',
+    category: 'التحديث الجديد (2026.12.22)',
+    title: 'الخزانات الرصاصية، محاكاة بطارية UPS، ودخول جملون Power Station',
+    detail:
+      'تم تكبير خزاني الجريان A وB وإرجاعهما لنفس الاصطفاف (شمال–جنوب) باللون الرصاصي مع إدخال أنبوب النفط من أعلى منتصف السقف، وإضافة دخول فعلي داخل جملون Power Station وبنل المغذيات المطابق للصورة، ومحاكاة تفاعلية خطوة بخطوة للبطاريات والـ UPS داخل غرفة PLC.',
+    highlights: [
+      'خزانات الجريان A وB: ارتفاع مضاعف (16.8م)، صف شمال–جنوب، لون رصاصي، وأنبوب دخول النفط من أعلى منتصف السقف.',
+      'بناية الدقيقة (الطابق الثاني): إضافة رف البطاريات بجانب الـ UPS، وعند الضغط عليه تفتح محاكاة تفاعلية من 5 خطوات (Power Station ← ByPass ← Online ← Battery ← الإطفاء الآمن).',
+      'جملون Power Station: إمكانية الدخول إلى الداخل ورؤية بنل المغذيات (أولاً 160A / ثانياً POWER STATION / ثالثاً 63A 220V الى PLC الدقيقة) والتحكم به.',
+      'تفاصيل مضخات البروجيتي والروهر باللهجة العراقية داخل تبويب «التفاصيل» مع شرح البنل وطرق الربط ومحتويات شاشة PLC.',
+    ],
+  },
   {
     id: 'field_walkthrough_guide_20261219',
     category: 'التحديث الجديد (2026.12.19)',
