@@ -1,5 +1,10 @@
 import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
+import {
+  IncomingPushMessage,
+  initOneSignalPush,
+  requestOneSignalPushPermission,
+} from './oneSignalPush';
 
 export type UpdateNotificationPermission = 'granted' | 'denied' | 'default' | 'unsupported';
 
@@ -90,10 +95,16 @@ async function ensureWebServiceWorker(): Promise<ServiceWorkerRegistration | nul
 
 export async function initUpdateNotificationSystem(
   onNotificationTap?: (version?: string) => void,
+  onPushMessage?: (msg: IncomingPushMessage) => void,
 ): Promise<void> {
   if (onNotificationTap && !tapListeners.includes(onNotificationTap)) {
     tapListeners.push(onNotificationTap);
   }
+
+  void initOneSignalPush({
+    onOpenUpdates: (version) => emitNotificationTap(version),
+    onMessage: onPushMessage,
+  });
 
   if (Capacitor.isNativePlatform()) {
     await ensureNativeChannel();
@@ -145,7 +156,10 @@ export async function requestUpdateNotificationPermission(): Promise<UpdateNotif
       await ensureNativeChannel();
       const status = await LocalNotifications.requestPermissions();
       const mapped = mapCapPerm(status.display);
-      if (mapped === 'granted') setNotificationEnabledPref(true);
+      if (mapped === 'granted') {
+        setNotificationEnabledPref(true);
+        void requestOneSignalPushPermission();
+      }
       return mapped;
     } catch {
       return 'unsupported';
@@ -161,6 +175,7 @@ export async function requestUpdateNotificationPermission(): Promise<UpdateNotif
     if (result === 'granted') {
       setNotificationEnabledPref(true);
       await ensureWebServiceWorker();
+      void requestOneSignalPushPermission();
     }
     return result;
   } catch {

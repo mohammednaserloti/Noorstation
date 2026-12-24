@@ -207,6 +207,8 @@ jobs:
         run: npm install --no-save --legacy-peer-deps @capacitor/cli@6.2.0 @capacitor/android@6.2.0 @capacitor/splash-screen@6.0.2 @capacitor/assets@3 sharp
 
       - name: Initialize Capacitor Android project & branding assets
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
           node << 'EOF'
             const fs = require('fs');
@@ -242,11 +244,19 @@ jobs:
             const manifestPath = 'android/app/src/main/AndroidManifest.xml';
             if (fs.existsSync(manifestPath)) {
               let manifest = fs.readFileSync(manifestPath, 'utf8');
-              if (!manifest.includes('android.permission.POST_NOTIFICATIONS')) {
-                manifest = manifest.replace(
-                  '</manifest>',
-                  '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n</manifest>'
-                );
+              const neededPerms = [
+                'android.permission.POST_NOTIFICATIONS',
+                'android.permission.SCHEDULE_EXACT_ALARM',
+                'android.permission.RECEIVE_BOOT_COMPLETED',
+                'android.permission.VIBRATE',
+              ];
+              for (const perm of neededPerms) {
+                if (!manifest.includes(perm)) {
+                  manifest = manifest.replace(
+                    '</manifest>',
+                    `    <uses-permission android:name="${perm}" />\n</manifest>`
+                  );
+                }
               }
               if (manifest.includes('android:windowSoftInputMode=')) {
                 manifest = manifest.replace(
@@ -316,6 +326,43 @@ jobs:
               process.exit(1);
             });
           EOF
+          if [ -d "public/sounds" ]; then
+            mkdir -p android/app/src/main/res/raw
+            cp -f public/sounds/*.wav android/app/src/main/res/raw/
+          fi
+          if [ -f "google-services.json" ]; then
+            cp -f google-services.json android/app/google-services.json
+            echo "Found google-services.json in repository root."
+          elif [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > android/app/google-services.json
+            echo "Decoded google-services.json from GitHub Secret."
+          else
+            echo "::warning::google-services.json not found yet. Add google-services.json (repo root) or GOOGLE_SERVICES_JSON_BASE64 secret to activate OneSignal/FCM background push on Android."
+          fi
+          if [ -f "android/app/google-services.json" ]; then
+            node << 'EOF'
+              const fs = require('fs');
+              const rootGradlePath = 'android/build.gradle';
+              if (fs.existsSync(rootGradlePath)) {
+                let rootGradle = fs.readFileSync(rootGradlePath, 'utf8');
+                if (!rootGradle.includes('com.google.gms:google-services')) {
+                  rootGradle = rootGradle.replace(
+                    /(dependencies\s*\{)/,
+                    "$1\n        classpath 'com.google.gms:google-services:4.4.2'"
+                  );
+                  fs.writeFileSync(rootGradlePath, rootGradle, 'utf8');
+                }
+              }
+              const appGradlePath = 'android/app/build.gradle';
+              if (fs.existsSync(appGradlePath)) {
+                let appGradle = fs.readFileSync(appGradlePath, 'utf8');
+                if (!appGradle.includes('com.google.gms.google-services')) {
+                  appGradle += "\napply plugin: 'com.google.gms.google-services'\n";
+                  fs.writeFileSync(appGradlePath, appGradle, 'utf8');
+                }
+              }
+            EOF
+          fi
           npx @capacitor/assets generate --android --iconBackgroundColor '#ffffff' --splashBackgroundColor '#ffffff'
           npx cap sync android
 

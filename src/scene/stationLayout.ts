@@ -16,6 +16,11 @@ import { buildElectricalRoomInterior, SwitchgearRoomHandles } from './switchgear
 import { buildTankPumpsAndSatelliteZones } from './tankPumpsBuilder';
 import { createInitialSimulationState } from '../simulation/stationSimulation';
 import { EquipmentTag, SimulationState } from './types';
+import {
+  createScatteredLightBeamMaterial,
+  createSoftFixtureHaloMaterial,
+  createSoftGroundPoolMaterial,
+} from './softLightEffects';
 
 export interface FlareSystemHandle {
   setIgnited: (high: boolean, low: boolean) => void;
@@ -1407,6 +1412,58 @@ function buildElectricalAndCompressorsArea(
   if (!isSoftwareGl) roof.castShadow = true;
   g.add(roof);
 
+  // Overhead industrial LED lighting under the Compressors & Generators shed roof
+  const shedGlowGroup = new THREE.Group();
+  shedGlowGroup.name = 'comp_shed_night_glow';
+  shedGlowGroup.visible = false;
+
+  const shedPadTopY = 0.16;
+  const shedLightZs = [-4.8, -1.6, 1.6, 4.8];
+  const shedBeamTopY = roofH - 0.17;
+  const shedBeamH = shedBeamTopY - shedPadTopY;
+  const shedConeMat = createScatteredLightBeamMaterial({
+    colorTop: 0xfff5d6,
+    colorBottom: 0xf7d07a,
+    opacity: 0.16,
+    edgePower: 2.8,
+    falloffPower: 2.0,
+    groundFadeEnd: 0.42,
+  });
+  const shedPoolMat = createSoftGroundPoolMaterial(0xffebb5, 0.36);
+  const shedHaloMat = createSoftFixtureHaloMaterial(0xfff4d6, 0.52);
+
+  for (const lz of shedLightZs) {
+    const housing = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.1, 1.5), materials.steelDark);
+    housing.position.set(shedX, roofH - 0.08, shedZ + lz);
+    g.add(housing);
+
+    const tube = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.06, 1.38), materials.lampBulb);
+    tube.position.set(shedX, roofH - 0.14, shedZ + lz);
+    g.add(tube);
+
+    const cone = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 2.85, shedBeamH, 20, 1, true), shedConeMat);
+    cone.position.set(shedX, shedPadTopY + shedBeamH * 0.5, shedZ + lz);
+    cone.renderOrder = 6;
+    shedGlowGroup.add(cone);
+
+    const floorPool = new THREE.Mesh(new THREE.CircleGeometry(4.8, 24), shedPoolMat);
+    floorPool.rotation.x = -Math.PI / 2;
+    floorPool.position.set(shedX, shedPadTopY + 0.015, shedZ + lz);
+    floorPool.renderOrder = 5;
+    shedGlowGroup.add(floorPool);
+
+    const halo = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 2.4), shedHaloMat);
+    halo.rotation.x = -Math.PI / 2;
+    halo.position.set(shedX, shedBeamTopY - 0.02, shedZ + lz);
+    halo.renderOrder = 7;
+    shedGlowGroup.add(halo);
+  }
+  g.add(shedGlowGroup);
+
+  const existingGlowList = (parent.userData.nightGlowMeshes as THREE.Object3D[] | undefined) ?? [];
+  existingGlowList.push(shedGlowGroup);
+  parent.userData.nightGlowMeshes = existingGlowList;
+
   const compHdrX = shedX - 2.15;
   const compA_Z = shedZ - 5.1;
   const compB_Z = shedZ - 2.6;
@@ -2309,8 +2366,24 @@ function buildLightPoles(
 
     // Keep wide area lights modest for GPU performance
     if (!isSoftwareGl && idx < 4) {
-      const pt = new THREE.PointLight(0xfef08a, 0, 48, 1.25);
+      const pt = new THREE.PointLight(0xfef08a, 0, 52, 1.2);
       pt.position.set(px, 6.2, pz);
+      pt.visible = false;
+      parent.add(pt);
+      lights.push(pt);
+    }
+  }
+
+  // Dedicated bright real night lights for Compressors & Generators shed and Main Boulevard
+  if (!isSoftwareGl) {
+    const extraSpots: Array<[number, number, number, number]> = [
+      [-53.5, 3.6, 48.5, 32], // Inside سقيفة الضاغطات والمولدات
+      [-40, 8.2, 166, 56],    // Main Boulevard West intersection
+      [50, 8.2, 166, 56],     // Main Boulevard East intersection
+    ];
+    for (const [lx, ly, lz, dist] of extraSpots) {
+      const pt = new THREE.PointLight(0xfef08a, 0, dist, 1.15);
+      pt.position.set(lx, ly, lz);
       pt.visible = false;
       parent.add(pt);
       lights.push(pt);

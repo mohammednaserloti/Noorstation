@@ -13,11 +13,11 @@ export interface TankPumpsStepSpec {
 export const TANK_PUMPS_WALKTHROUGH_STEPS: TankPumpsStepSpec[] = [
   {
     index: 0,
-    title: '1 · توصيل قاطع Power Station',
-    hint: 'أغلق قاطع جملون محطة الطاقة (Power Station) لإيصال جهد 380V AC إلى مضخات الخزانات وصمامات MOV.',
+    title: '1 · الدخول إلى جملون Power Station وتوصيل التغذية',
+    hint: 'تم الدخول إلى داخل جملون محطة الطاقة — شغّل القواطع بالترتيب (أولاً 160A ← ثانياً POWER STATION ← ثالثاً 63A 220V) أو اضغط الزر للتوصيل.',
     targetTag: 'Power Station',
     target3dId: 'power_station',
-    actionLabel: 'توصيل القاطع',
+    actionLabel: 'فتح البنل وتوصيل القاطع',
     isDone: (sim) => sim.powerStationBreakerClosed,
   },
   {

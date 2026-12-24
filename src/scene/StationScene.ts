@@ -184,6 +184,7 @@ export interface StationEngineCallbacks {
 const _offset = new THREE.Vector3();
 const _spherical = new THREE.Spherical();
 const _forward = new THREE.Vector3();
+const _panMove = new THREE.Vector3();
 const _right = new THREE.Vector3();
 const _highlightTint = new THREE.Color(0x22d3ee);
 const _projVec = new THREE.Vector3();
@@ -290,6 +291,8 @@ export class StationSceneEngine {
   private dustPoints?: THREE.Points;
   private nextLightningAt = 0;
   private lightningFlashUntil = 0;
+  private readonly scratchDummy = new THREE.Object3D();
+  private autosavePaused = false;
 
   private transparentSeparators: Record<SeparatorId, boolean> = {
     sep_test: false,
@@ -326,7 +329,7 @@ export class StationSceneEngine {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, isTouchDevice ? 1.25 : 1.5),
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, isTouchDevice ? 1.0 : 1.5),
     );
     this.renderer.setSize(container.clientWidth, container.clientHeight);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
@@ -1817,7 +1820,7 @@ export class StationSceneEngine {
     }
 
     if (this.insidePlcBuilding) {
-      if (dist > (isTouch ? 34 : 12) || dt > (isTouch ? 720 : 450)) {
+      if (dist > (isTouch ? 18 : 10) || dt > (isTouch ? 520 : 420)) {
         this.touchDragActive = true;
         return;
       }
@@ -1839,7 +1842,7 @@ export class StationSceneEngine {
     }
 
     if (this.insidePowerStation) {
-      if (dist > (isTouch ? 34 : 12) || dt > (isTouch ? 720 : 450)) {
+      if (dist > (isTouch ? 18 : 10) || dt > (isTouch ? 520 : 420)) {
         this.touchDragActive = true;
         return;
       }
@@ -1856,7 +1859,7 @@ export class StationSceneEngine {
       return;
     }
 
-    if (dist > (isTouch ? 34 : 12) || dt > (isTouch ? 760 : 480)) {
+    if (dist > (isTouch ? 18 : 10) || dt > (isTouch ? 540 : 440)) {
       this.touchDragActive = true;
       return;
     }
@@ -2429,10 +2432,10 @@ export class StationSceneEngine {
 
   private applyOutdoorControlTuning(): void {
     this.controls.enableDamping = !this.isSoftwareGl;
-    this.controls.dampingFactor = 0.068;
-    this.controls.rotateSpeed = 1.05;
-    this.controls.panSpeed = 1.95;
-    this.controls.zoomSpeed = 1.85;
+    this.controls.dampingFactor = 0.11;
+    this.controls.rotateSpeed = 1.32;
+    this.controls.panSpeed = 2.4;
+    this.controls.zoomSpeed = 2.25;
     this.controls.minDistance = 2.2;
     this.controls.maxDistance = 640;
     this.controls.minPolarAngle = 0.08;
@@ -2573,14 +2576,14 @@ export class StationSceneEngine {
         if (_forward.lengthSq() > 0.0001) _forward.normalize();
         _right.crossVectors(_forward, this.camera.up).normalize();
 
-        const move = new THREE.Vector3();
-        if (action === 'panLeft') move.addScaledVector(_right, -panSpeed);
-        if (action === 'panRight') move.addScaledVector(_right, panSpeed);
-        if (action === 'panForward') move.addScaledVector(_forward, panSpeed);
-        if (action === 'panBack') move.addScaledVector(_forward, -panSpeed);
+        _panMove.set(0, 0, 0);
+        if (action === 'panLeft') _panMove.addScaledVector(_right, -panSpeed);
+        if (action === 'panRight') _panMove.addScaledVector(_right, panSpeed);
+        if (action === 'panForward') _panMove.addScaledVector(_forward, panSpeed);
+        if (action === 'panBack') _panMove.addScaledVector(_forward, -panSpeed);
 
-        this.controls.target.add(move);
-        this.camera.position.add(move);
+        this.controls.target.add(_panMove);
+        this.camera.position.add(_panMove);
         return;
       }
     }
@@ -2593,13 +2596,29 @@ export class StationSceneEngine {
     this.flareHandle.setIgnited(high, low);
   }
 
+  public setAutosavePaused(paused: boolean): void {
+    this.autosavePaused = paused;
+  }
+
+  public replaceSimulationState(next: SimulationState, persist = false): void {
+    this.simState = next;
+    this.flareHandle.setIgnited(this.simState.highFlareLit, this.simState.lowFlareLit);
+    this.flowVisualizer.update(this.simState, this.clock.elapsedTime, 0);
+    if (persist && !this.autosavePaused) {
+      saveSimulationState(this.simState);
+    }
+    this.callbacks.onSimulationTick?.(this.simState);
+  }
+
   public updateSimulation(
     updater: (prev: SimulationState) => SimulationState,
   ): void {
     this.simState = updater(this.simState);
     this.flareHandle.setIgnited(this.simState.highFlareLit, this.simState.lowFlareLit);
     this.flowVisualizer.update(this.simState, this.clock.elapsedTime, 0);
-    saveSimulationState(this.simState);
+    if (!this.autosavePaused) {
+      saveSimulationState(this.simState);
+    }
     this.callbacks.onSimulationTick?.(this.simState);
   }
 
@@ -2757,10 +2776,17 @@ export class StationSceneEngine {
             !this.simState.switchgear.faults?.utilityLoss
           : this.simState.generatorsRunning.a || this.simState.generatorsRunning.b;
       const extLit = busUp && this.simState.switchgear.extLightingOn;
-      this.materials.lampBulb.emissiveIntensity = extLit ? (this.nightMode ? 3.2 : 0.85) : 0.04;
+      const nightGlowOn = this.nightMode && extLit;
+      this.materials.lampBulb.emissiveIntensity = extLit ? (this.nightMode ? 5.2 : 1.0) : 0.04;
       for (const l of this.nightLights) {
-        l.visible = this.nightMode && extLit;
-        l.intensity = this.nightMode && extLit ? 34 : 0;
+        l.visible = nightGlowOn;
+        l.intensity = nightGlowOn ? 58 : 0;
+      }
+      const glowMeshes = this.stationRoot.userData.nightGlowMeshes as THREE.Object3D[] | undefined;
+      if (glowMeshes) {
+        for (const gm of glowMeshes) {
+          gm.visible = nightGlowOn;
+        }
       }
 
       // Live atmosphere animations (clouds, fog banks, rain, dust, storm lightning)
@@ -2769,7 +2795,7 @@ export class StationSceneEngine {
       if (this.cloudDeck) {
         this.cloudDeck.visible = !indoors && this.atmosphereState.cloudCoverPct >= 18;
         if (this.cloudDeck.visible && delta > 0) {
-          const dummy = new THREE.Object3D();
+          const dummy = this.scratchDummy;
           const windX = Math.sin((this.atmosphereState.windDeg * Math.PI) / 180) * (1 + this.atmosphereState.windSpeedMs * 0.2);
           for (let i = 0; i < this.cloudSeeds.length; i++) {
             const s = this.cloudSeeds[i];
@@ -2787,7 +2813,7 @@ export class StationSceneEngine {
       if (this.fogBank) {
         this.fogBank.visible = !indoors && this.atmosphereState.weather === 'fog';
         if (this.fogBank.visible && delta > 0) {
-          const dummy = new THREE.Object3D();
+          const dummy = this.scratchDummy;
           const windX = Math.sin((this.atmosphereState.windDeg * Math.PI) / 180) * (0.8 + this.atmosphereState.windSpeedMs * 0.25);
           for (let i = 0; i < this.fogSeeds.length; i++) {
             const s = this.fogSeeds[i];
@@ -2904,11 +2930,11 @@ export class StationSceneEngine {
       );
 
       if (!this.isControlsDragging) {
-        if (this.stationEntered && elapsed - this.lastUiSyncTime >= 0.45) {
+        if (this.stationEntered && elapsed - this.lastUiSyncTime >= 1.1) {
           this.lastUiSyncTime = elapsed;
           this.callbacks.onSimulationTick?.(this.simState);
         }
-        if (this.stationEntered && elapsed - this.lastSaveTime >= 6.0) {
+        if (this.stationEntered && !this.autosavePaused && elapsed - this.lastSaveTime >= 6.0) {
           this.lastSaveTime = elapsed;
           saveSimulationState(this.simState);
         }

@@ -4,6 +4,8 @@ import {
   AlertCircle,
   BookOpen,
   ChevronDown,
+  ExternalLink,
+  Globe,
   Loader2,
   MapPin,
   RefreshCw,
@@ -41,6 +43,20 @@ function resolveAiSearchUrl(): string {
   return '/api/search-ai';
 }
 
+interface GroundedSource {
+  url: string;
+  title?: string;
+}
+
+function isSafeExternalUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
 export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarProps> = ({
   sim,
   onSelectEquipment,
@@ -48,8 +64,13 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
 }) => {
   const [expanded, setExpanded] = useState(false);
   const [query, setQuery] = useState('');
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true,
+  );
   const [aiLoading, setAiLoading] = useState(false);
   const [aiAnswer, setAiAnswer] = useState<string | null>(null);
+  const [aiSources, setAiSources] = useState<GroundedSource[]>([]);
+  const [aiGrounded, setAiGrounded] = useState(false);
   const [aiSource, setAiSource] = useState<'remote' | 'local' | null>(null);
   const [aiMatchedProblemId, setAiMatchedProblemId] = useState<string | null>(null);
   const [aiMatchedEquipmentId, setAiMatchedEquipmentId] = useState<string | null>(null);
@@ -60,8 +81,20 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
   const inputRef = useRef<HTMLInputElement | null>(null);
   const activeAbortRef = useRef<AbortController | null>(null);
   const lastCompletedQueryRef = useRef<string>('');
+  const lastRemoteQueryRef = useRef<string>('');
   const simRef = useRef<SimulationState>(sim);
   simRef.current = sim;
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   useEffect(() => {
     const onPointerDown = (e: PointerEvent) => {
@@ -147,6 +180,8 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
     const local = answerWithLocalSmartAssistant(cleanQuery, simRef.current);
     lastCompletedQueryRef.current = cleanQuery;
     setAiAnswer(local.answer);
+    setAiSources([]);
+    setAiGrounded(false);
     setAiSource('local');
     setAiMatchedProblemId(local.matchedProblemId ?? null);
     setAiMatchedEquipmentId(local.matchedEquipmentId ?? null);
@@ -157,7 +192,7 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
   const runAiSearch = useCallback(async (targetQuery: string, force = false) => {
     const clean = targetQuery.trim();
     if (clean.length < 2) return;
-    if (!force && lastCompletedQueryRef.current === clean) return;
+    if (!force && lastRemoteQueryRef.current === clean) return;
 
     activeAbortRef.current?.abort();
     const controller = new AbortController();
@@ -166,18 +201,27 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
     setAiRequestedQuery(clean);
     setAiLoading(true);
     setAiError(null);
-    setAiAnswer(null);
-    setAiSource(null);
-    setAiMatchedProblemId(null);
-    setAiMatchedEquipmentId(null);
+    // Keep existing local answer visible as a fast fallback while searching online
+    if (force) {
+      setAiAnswer(null);
+      setAiSources([]);
+      setAiGrounded(false);
+      setAiSource(null);
+      setAiMatchedProblemId(null);
+      setAiMatchedEquipmentId(null);
+    }
 
     const url = resolveAiSearchUrl();
+    if (!isOnline) {
+      applyLocalAssistant(clean);
+      return;
+    }
     if (Capacitor.isNativePlatform() && url === '/api/search-ai') {
       applyLocalAssistant(clean);
       return;
     }
 
-    const timeoutId = window.setTimeout(() => controller.abort(), 14000);
+    const timeoutId = window.setTimeout(() => controller.abort(), 22000);
     try {
       const resp = await fetch(url, {
         method: 'POST',
@@ -188,7 +232,12 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
 
       const contentType = resp.headers.get('content-type') || '';
       const data = contentType.includes('application/json')
-        ? ((await resp.json().catch(() => ({}))) as { answer?: string; error?: string })
+        ? ((await resp.json().catch(() => ({}))) as {
+            answer?: string;
+            sources?: GroundedSource[];
+            grounded?: boolean;
+            error?: string;
+          })
         : {};
 
       if (!resp.ok) {
@@ -203,6 +252,8 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
         if (!controller.signal.aborted) {
           const local = answerWithLocalSmartAssistant(clean, simRef.current);
           setAiAnswer(local.answer);
+          setAiSources([]);
+          setAiGrounded(false);
           setAiSource('local');
           setAiMatchedProblemId(local.matchedProblemId ?? null);
           setAiMatchedEquipmentId(local.matchedEquipmentId ?? null);
@@ -221,9 +272,19 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
         return;
       }
 
+      const safeSources = Array.isArray(data.sources)
+        ? data.sources.filter(
+            (s): s is GroundedSource =>
+              Boolean(s && typeof s.url === 'string' && isSafeExternalUrl(s.url)),
+          )
+        : [];
+
       if (!controller.signal.aborted) {
         lastCompletedQueryRef.current = clean;
+        lastRemoteQueryRef.current = clean;
         setAiAnswer(answerText);
+        setAiSources(safeSources);
+        setAiGrounded(Boolean(data.grounded || safeSources.length > 0));
         setAiSource('remote');
         setAiError(null);
         setAiLoading(false);
@@ -235,6 +296,8 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
       const isAbort = err instanceof Error && err.name === 'AbortError';
       const local = answerWithLocalSmartAssistant(clean, simRef.current);
       setAiAnswer(local.answer);
+      setAiSources([]);
+      setAiGrounded(false);
       setAiSource('local');
       setAiMatchedProblemId(local.matchedProblemId ?? null);
       setAiMatchedEquipmentId(local.matchedEquipmentId ?? null);
@@ -247,16 +310,19 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
     } finally {
       window.clearTimeout(timeoutId);
     }
-  }, [applyLocalAssistant]);
+  }, [applyLocalAssistant, isOnline]);
 
   // Reset AI state when user clears or changes query significantly
   useEffect(() => {
     if (!trimmedQuery) {
       activeAbortRef.current?.abort();
       lastCompletedQueryRef.current = '';
+      lastRemoteQueryRef.current = '';
       setAiRequestedQuery('');
       setAiLoading(false);
       setAiAnswer(null);
+      setAiSources([]);
+      setAiGrounded(false);
       setAiSource(null);
       setAiMatchedProblemId(null);
       setAiMatchedEquipmentId(null);
@@ -268,6 +334,8 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
       activeAbortRef.current?.abort();
       setAiLoading(false);
       setAiAnswer(null);
+      setAiSources([]);
+      setAiGrounded(false);
       setAiSource(null);
       setAiMatchedProblemId(null);
       setAiMatchedEquipmentId(null);
@@ -275,20 +343,45 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
     }
   }, [trimmedQuery, aiRequestedQuery]);
 
-  // While typing, ONLY show the instant local smart assistant (never spam remote Gemini API on keystrokes)
+  // Instant local answer first, then automatically upgrade to online web-grounded Gemini search when online and user pauses typing
   useEffect(() => {
     if (!expanded || !hasNoLocalMatches) return;
     if (aiRequestedQuery === trimmedQuery && (aiLoading || aiAnswer || aiError)) return;
 
-    const timer = window.setTimeout(() => {
+    const localTimer = window.setTimeout(() => {
       setAiRequestedQuery(trimmedQuery);
       applyLocalAssistant(trimmedQuery);
     }, 280);
 
     return () => {
-      window.clearTimeout(timer);
+      window.clearTimeout(localTimer);
     };
   }, [expanded, hasNoLocalMatches, trimmedQuery, aiRequestedQuery, aiLoading, aiAnswer, aiError, applyLocalAssistant]);
+
+  useEffect(() => {
+    if (!expanded || !hasNoLocalMatches || !isOnline || isStandaloneWithoutBackend) return;
+    if (trimmedQuery.length < 4) return;
+    if (lastRemoteQueryRef.current === trimmedQuery) return;
+    if (aiSource === 'remote' || aiLoading || aiError) return;
+
+    const remoteTimer = window.setTimeout(() => {
+      void runAiSearch(trimmedQuery, false);
+    }, 950);
+
+    return () => {
+      window.clearTimeout(remoteTimer);
+    };
+  }, [
+    expanded,
+    hasNoLocalMatches,
+    isOnline,
+    isStandaloneWithoutBackend,
+    trimmedQuery,
+    aiSource,
+    aiLoading,
+    aiError,
+    runAiSearch,
+  ]);
 
   const showAiPanel =
     trimmedQuery.length >= 2 &&
@@ -395,8 +488,16 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
             onClick={() => void runAiSearch(trimmedQuery, true)}
             className="flex w-full items-center justify-center gap-2 rounded-xl border border-violet-600/70 bg-violet-950/45 px-3 py-2 text-xs font-bold text-violet-200 hover:bg-violet-900/60 cursor-pointer transition-colors"
           >
-            <Sparkles className="h-3.5 w-3.5 text-violet-300 shrink-0" />
-            <span>اسأل الذكاء الاصطناعي عن «{trimmedQuery}»</span>
+            {isOnline && !isStandaloneWithoutBackend ? (
+              <Globe className="h-3.5 w-3.5 text-violet-300 shrink-0" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5 text-violet-300 shrink-0" />
+            )}
+            <span>
+              {isOnline && !isStandaloneWithoutBackend
+                ? `بحث موسّع بالذكاء والإنترنت عن «${trimmedQuery}»`
+                : `اسأل المساعد المحلي عن «${trimmedQuery}»`}
+            </span>
           </button>
         )}
 
@@ -408,8 +509,15 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
                 <span>المساعد الذكي للمحطة</span>
               </div>
               {!aiLoading && aiSource && (
-                <span className="text-[10px] text-violet-300/80">
-                  {aiSource === 'remote' ? 'متصل بالخادم' : 'إجابة محلية فورية'}
+                <span className="flex items-center gap-1 text-[10px] text-violet-300/85">
+                  {aiSource === 'remote' ? (
+                    <>
+                      <Globe className="h-3 w-3 text-emerald-300" />
+                      <span>{aiGrounded ? 'ذكاء + بحث ويب' : 'متصل بالإنترنت'}</span>
+                    </>
+                  ) : (
+                    <span>إجابة محلية فورية</span>
+                  )}
                 </span>
               )}
               {!aiLoading && aiError && (
@@ -427,7 +535,7 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
             {aiLoading && (
               <div className="flex items-center gap-2 text-xs text-stone-300">
                 <Loader2 className="h-4 w-4 animate-spin text-violet-300 shrink-0" />
-                <span>جاري البحث عن أفضل إجابة لـ «{trimmedQuery}»…</span>
+                <span>جاري البحث الموسّع في الإنترنت والذكاء عن «{trimmedQuery}»…</span>
               </div>
             )}
 
@@ -436,6 +544,27 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
                 <p className="text-xs leading-relaxed text-stone-100 whitespace-pre-line">
                   {aiAnswer}
                 </p>
+                {aiSources.length > 0 && (
+                  <div className="space-y-1 border-t border-violet-700/40 pt-2">
+                    <div className="text-[10px] font-bold text-violet-300">
+                      مصادر البحث من الإنترنت:
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      {aiSources.map((src, i) => (
+                        <a
+                          key={src.url}
+                          href={src.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-center gap-1.5 rounded-lg border border-stone-700/70 bg-stone-950/60 px-2 py-1 text-[10px] text-sky-300 hover:border-sky-500/70 hover:text-sky-200 transition-colors"
+                        >
+                          <ExternalLink className="h-3 w-3 shrink-0" />
+                          <span className="truncate">{src.title || `مصدر ${i + 1}`}</span>
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 {(aiMatchedEquipmentId || aiMatchedProblemId) && (
                   <div className="flex flex-wrap items-center gap-1.5 pt-1">
                     {aiMatchedEquipmentId && (
@@ -476,15 +605,27 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
               </div>
             )}
 
-            {!aiLoading && aiSource === 'local' && !isStandaloneWithoutBackend && (
+            {!aiLoading && aiSource === 'local' && !isStandaloneWithoutBackend && isOnline && (
               <button
                 type="button"
                 onClick={() => void runAiSearch(trimmedQuery, true)}
                 className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-violet-500/50 bg-violet-900/45 px-2.5 py-1.5 text-[11px] font-bold text-violet-100 hover:bg-violet-800/60 cursor-pointer transition-colors"
               >
-                <Sparkles className="h-3.5 w-3.5 text-violet-300 shrink-0" />
-                <span>اسأل الذكاء المتصل بالإنترنت أيضاً</span>
+                <Globe className="h-3.5 w-3.5 text-violet-300 shrink-0" />
+                <span>بحث موسّع بالذكاء والإنترنت</span>
               </button>
+            )}
+
+            {!aiLoading && aiSource === 'local' && isStandaloneWithoutBackend && (
+              <div className="text-[10px] leading-relaxed text-stone-400 border-t border-violet-700/35 pt-1.5">
+                تعمل نسخة الهاتف حالياً بالبحث المحلي فقط — لتفعيل البحث عبر الإنترنت على تطبيق الهاتف اربط رابط الخادم (`VITE_AI_API_URL`) عند البناء.
+              </div>
+            )}
+
+            {!aiLoading && aiSource === 'local' && !isOnline && (
+              <div className="text-[10px] leading-relaxed text-stone-400 border-t border-violet-700/35 pt-1.5">
+                لا يوجد اتصال بالإنترنت حالياً — تم الرد من الدليل المحلي.
+              </div>
             )}
           </div>
         )}

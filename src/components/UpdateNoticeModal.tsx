@@ -153,7 +153,7 @@ export const UpdateNoticeModal: React.FC<UpdateNoticeModalProps> = ({
   const isNotificationsActive = permission === 'granted' && notifPrefEnabled;
 
   return (
-    <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-stone-950/85 backdrop-blur-md p-3 sm:p-5">
+    <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-stone-950/90 p-3 sm:p-5">
       <div className="flex w-full max-w-2xl max-h-[90dvh] flex-col overflow-hidden rounded-2xl border border-amber-500/45 bg-stone-900/98 shadow-2xl text-right">
         {/* Header */}
         <div className="shrink-0 flex items-center justify-between gap-3 border-b border-stone-800 bg-stone-950/70 px-4 py-3.5 sm:px-6 sm:py-4">

@@ -11,6 +11,7 @@ import {
   ArrowRight,
   ArrowUp,
   BatteryCharging,
+  Bell,
   Building2,
   CheckCircle2,
   ChevronDown,
@@ -21,6 +22,7 @@ import {
   CloudSun,
   Compass,
   DoorOpen,
+  Fingerprint,
   Gamepad2,
   Hand,
   Home,
@@ -32,6 +34,7 @@ import {
   PointerOff,
   RotateCcw,
   Sun,
+  Trophy,
   User as UserIcon,
   UserCheck,
   Wind,
@@ -43,17 +46,49 @@ import {
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
 import {
   auth,
+  type ChallengeDifficulty,
+  type ChallengeStatsDoc,
+  createEmptyChallengeStats,
   deleteStationSnapshotFromCloud,
+  loadChallengeStatsFromCloud,
   loadStationSnapshotFromCloud,
+  sanitizeChallengeStats,
+  saveChallengeStatsToCloud,
   saveStationSnapshotToCloud,
 } from './firebase';
 import { AccountAuthModal } from './components/AccountAuthModal';
+import {
+  ChallengeModal,
+  type ChallengeReportSummary,
+  FaultHuntHudBar,
+  type FaultHuntLogEntry,
+  type QuizMistakeEntry,
+} from './components/ChallengeModal';
+import {
+  type ChallengeMode,
+  type ChallengeQuestion,
+  DIFFICULTY_META,
+  type FaultHuntScenarioDef,
+  pickNextFaultScenario,
+  pickQuizRound,
+  QUIZ_ROUND_LENGTH,
+} from './data/challengeBank';
 import { initLiveUpdater, type OtaUpdateInfo } from './utils/otaUpdater';
 import { initUpdateNotificationSystem } from './utils/updateNotifications';
+import { type IncomingPushMessage } from './utils/oneSignalPush';
+import { UpdateNoticeModal } from './components/UpdateNoticeModal';
+import { APP_UPDATE_VERSION, UPDATE_NOTICE_STORAGE_KEY } from './data/updateNotes';
+import { AttendanceAlarmModal } from './components/AttendanceAlarmModal';
+import {
+  type AttendanceSettings,
+  hasAnyEnabledAlarm,
+  loadAttendanceSettings,
+  syncAttendanceNotifications,
+} from './utils/attendanceAlarms';
 import { TankPumpsWalkthroughCard } from './components/TankPumpsWalkthroughCard';
 import { TANK_PUMPS_WALKTHROUGH_STEPS } from './data/tankPumpsWalkthroughSteps';
+const CHALLENGE_LOCAL_STORAGE_KEY = 'noor_simu_challenge_stats_v1';
 const APP_ICON_URL = './assets/aistudio/icon_05b049dc.jpg';
-const INTRO_VIDEO_URL = './assets/aistudio/video__17__d5d7d8fc.mp4';
 const CALIBRATION_PAUSE_STORAGE_KEY = 'noor_simu_paused_calibration_v1';
 import {
   CAMERA_PRESETS,
@@ -71,6 +106,7 @@ import {
 } from './scene/types';
 import {
   applySimulationSnapshot,
+  buildSimulationSnapshot,
   clearAllSwitchgearFaults,
   clearRoFault,
   injectFaultScenario,
@@ -171,6 +207,7 @@ export default function App() {
   const [ruhrModalTab, setRuhrModalTab] = useState<RuhrModalTab>('info');
   const [ruhrWalkthroughStep, setRuhrWalkthroughStep] = useState<number | null>(null);
   const [tankPumpsWalkthroughStep, setTankPumpsWalkthroughStep] = useState<number | null>(null);
+  const [tankPumpsWalkthroughPaused, setTankPumpsWalkthroughPaused] = useState(false);
   const liveBaseAtmosphereRef = useRef<LiveAtmosphereState>(buildClockFallbackAtmosphere());
   const [atmoPreset, setAtmoPreset] = useState<AtmospherePresetId>('auto');
   const [atmosphere, setAtmosphere] = useState<LiveAtmosphereState>(() =>
@@ -207,9 +244,7 @@ export default function App() {
     sep_3: false,
   });
   const [contextLost, setContextLost] = useState(false);
-  const [showIntroVideo, setShowIntroVideo] = useState(true);
-  const [videoPlaying, setVideoPlaying] = useState(false);
-  const [readyToInitEngine, setReadyToInitEngine] = useState(false);
+  const [avatarLoadError, setAvatarLoadError] = useState(false);
   const [readyOtaUpdate, setReadyOtaUpdate] = useState<OtaUpdateInfo | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authUser, setAuthUser] = useState<FirebaseUser | null>(null);
@@ -218,19 +253,98 @@ export default function App() {
   const [lastCloudSaveMs, setLastCloudSaveMs] = useState<number | null>(null);
   const [hasCloudSave, setHasCloudSave] = useState(false);
   const [cloudBusy, setCloudBusy] = useState<'none' | 'save' | 'load' | 'delete'>('none');
-  const introVideoRef = useRef<HTMLVideoElement | null>(null);
-  const showIntroRef = useRef(true);
-  showIntroRef.current = showIntroVideo;
+
+  // Challenge Mode state (isolated from original simulation via snapshot)
+  const [challengeStage, setChallengeStage] = useState<
+    'closed' | 'menu' | 'quiz' | 'fault_hunt' | 'report'
+  >('closed');
+  const [challengeMode, setChallengeMode] = useState<ChallengeMode>('fault_hunt');
+  const [challengeDifficulty, setChallengeDifficulty] =
+    useState<ChallengeDifficulty>('beginner');
+  const [challengeStats, setChallengeStats] = useState<ChallengeStatsDoc>(() => {
+    try {
+      const raw = window.localStorage.getItem(CHALLENGE_LOCAL_STORAGE_KEY);
+      if (!raw) return createEmptyChallengeStats();
+      return sanitizeChallengeStats(JSON.parse(raw));
+    } catch {
+      return createEmptyChallengeStats();
+    }
+  });
+  const challengeSnapshotRef = useRef<Record<string, unknown> | null>(null);
+  const [quizQuestions, setQuizQuestions] = useState<ChallengeQuestion[]>([]);
+  const [quizIndex, setQuizIndex] = useState(0);
+  const [quizSelected, setQuizSelected] = useState<number | null>(null);
+  const [quizTimeLeft, setQuizTimeLeft] = useState(DIFFICULTY_META.beginner.timeLimitSec);
+  const [quizScore, setQuizScore] = useState(0);
+  const [quizStreak, setQuizStreak] = useState(0);
+  const [quizLastGain, setQuizLastGain] = useState(0);
+  const [quizCorrectCount, setQuizCorrectCount] = useState(0);
+  const [quizTimes, setQuizTimes] = useState<number[]>([]);
+  const [quizMistakes, setQuizMistakes] = useState<QuizMistakeEntry[]>([]);
+  const [faultScenario, setFaultScenario] = useState<FaultHuntScenarioDef | null>(null);
+  const [faultRoundNum, setFaultRoundNum] = useState(1);
+  const [faultElapsedSec, setFaultElapsedSec] = useState(0);
+  const [faultScore, setFaultScore] = useState(0);
+  const [faultStreak, setFaultStreak] = useState(0);
+  const [faultBestStreak, setFaultBestStreak] = useState(0);
+  const [faultHintShown, setFaultHintShown] = useState(false);
+  const [faultResolvedGain, setFaultResolvedGain] = useState<number | null>(null);
+  const [faultLogs, setFaultLogs] = useState<FaultHuntLogEntry[]>([]);
+  const [challengeReport, setChallengeReport] = useState<ChallengeReportSummary | null>(null);
+  const [showAttendanceModal, setShowAttendanceModal] = useState(false);
+  const [attendanceSettings, setAttendanceSettings] = useState<AttendanceSettings>(() =>
+    loadAttendanceSettings(),
+  );
+  const [attendanceToast, setAttendanceToast] = useState<{
+    tone: 'ok' | 'warn';
+    text: string;
+  } | null>(null);
+  const [showUpdateNotice, setShowUpdateNotice] = useState<boolean>(() => {
+    try {
+      if (typeof window !== 'undefined' && window.location.search.includes('showUpdates=1')) {
+        return true;
+      }
+      return window.localStorage.getItem(UPDATE_NOTICE_STORAGE_KEY) !== APP_UPDATE_VERSION;
+    } catch {
+      return false;
+    }
+  });
+
+  const [incomingPushMessage, setIncomingPushMessage] = useState<IncomingPushMessage | null>(null);
 
   useEffect(() => {
-    void initUpdateNotificationSystem();
+    void initUpdateNotificationSystem(
+      () => {
+        setShowUpdateNotice(true);
+      },
+      (msg) => {
+        setIncomingPushMessage(msg);
+      },
+    );
     void initLiveUpdater((info) => {
       setReadyOtaUpdate(info);
     });
+    const savedAlarms = loadAttendanceSettings();
+    if (hasAnyEnabledAlarm(savedAlarms)) {
+      void syncAttendanceNotifications(savedAlarms, { requestPermission: false });
+    }
   }, []);
 
   useEffect(() => {
+    engineRef.current?.setRenderPaused(
+      showAttendanceModal || showUpdateNotice || Boolean(incomingPushMessage),
+    );
+  }, [showAttendanceModal, showUpdateNotice, incomingPushMessage]);
+
+  useEffect(() => {
+    if (!attendanceToast) return;
+    const t = window.setTimeout(() => setAttendanceToast(null), 3800);
+    return () => window.clearTimeout(t);
+  }, [attendanceToast]);
+
+  useEffect(() => {
     const unsub = onAuthStateChanged(auth, (u) => {
+      setAvatarLoadError(false);
       setAuthUser(u);
       setAuthEmailVerified(Boolean(u?.emailVerified));
       setAuthReady(true);
@@ -260,10 +374,360 @@ export default function App() {
       .catch(() => {
         // Handled cleanly inside firebase.ts error logger; leave UI usable offline
       });
+    void loadChallengeStatsFromCloud(authUser)
+      .then((cloud) => {
+        if (cancelled || !cloud) return;
+        setChallengeStats((local) => {
+          const mergeQuiz = (d: ChallengeDifficulty) => ({
+            bestScore: Math.max(local.bestQuiz[d].bestScore, cloud.bestQuiz[d].bestScore),
+            bestCorrect: Math.max(local.bestQuiz[d].bestCorrect, cloud.bestQuiz[d].bestCorrect),
+            fastestSec:
+              local.bestQuiz[d].fastestSec > 0 && cloud.bestQuiz[d].fastestSec > 0
+                ? Math.min(local.bestQuiz[d].fastestSec, cloud.bestQuiz[d].fastestSec)
+                : Math.max(local.bestQuiz[d].fastestSec, cloud.bestQuiz[d].fastestSec),
+          });
+          const mergeFault = (d: ChallengeDifficulty) => ({
+            bestScore: Math.max(local.bestFaultHunt[d].bestScore, cloud.bestFaultHunt[d].bestScore),
+            bestStreak: Math.max(local.bestFaultHunt[d].bestStreak, cloud.bestFaultHunt[d].bestStreak),
+            bestResolved: Math.max(local.bestFaultHunt[d].bestResolved, cloud.bestFaultHunt[d].bestResolved),
+          });
+          const merged: ChallengeStatsDoc = {
+            bestQuiz: {
+              beginner: mergeQuiz('beginner'),
+              intermediate: mergeQuiz('intermediate'),
+              expert: mergeQuiz('expert'),
+            },
+            bestFaultHunt: {
+              beginner: mergeFault('beginner'),
+              intermediate: mergeFault('intermediate'),
+              expert: mergeFault('expert'),
+            },
+            totalRounds: Math.max(local.totalRounds, cloud.totalRounds),
+            updatedAtMs: cloud.updatedAtMs ?? local.updatedAtMs,
+          };
+          try {
+            window.localStorage.setItem(CHALLENGE_LOCAL_STORAGE_KEY, JSON.stringify(merged));
+          } catch {
+            // ignore storage quota errors
+          }
+          return merged;
+        });
+      })
+      .catch(() => {
+        // Offline / rules handled inside firebase.ts
+      });
     return () => {
       cancelled = true;
     };
   }, [authReady, authUid, authEmailVerified, authUser]);
+
+  // Quiz countdown timer
+  useEffect(() => {
+    if (challengeStage !== 'quiz' || quizSelected !== null) return;
+    if (quizTimeLeft <= 0) {
+      const q = quizQuestions[quizIndex];
+      if (!q) return;
+      setQuizSelected(-1);
+      setQuizStreak(0);
+      setQuizLastGain(0);
+      setQuizTimes((prev) => [...prev, DIFFICULTY_META[challengeDifficulty].timeLimitSec]);
+      setQuizMistakes((prev) => [
+        ...prev,
+        {
+          questionAr: q.questionAr,
+          chosenAr: 'انتهى الوقت دون إجابة',
+          correctAr: q.optionsAr[q.correctIndex],
+          explanationAr: q.explanationAr,
+        },
+      ]);
+      return;
+    }
+    const t = window.setTimeout(() => setQuizTimeLeft((v) => Math.max(0, v - 1)), 1000);
+    return () => window.clearTimeout(t);
+  }, [challengeStage, quizSelected, quizTimeLeft, quizQuestions, quizIndex, challengeDifficulty]);
+
+  // Fault Hunt live timer
+  useEffect(() => {
+    if (challengeStage !== 'fault_hunt' || faultResolvedGain !== null) return;
+    const t = window.setInterval(() => setFaultElapsedSec((v) => v + 1), 1000);
+    return () => window.clearInterval(t);
+  }, [challengeStage, faultResolvedGain]);
+
+  // Fault Hunt live resolution watcher
+  useEffect(() => {
+    if (challengeStage !== 'fault_hunt' || !faultScenario || faultResolvedGain !== null) return;
+    if (!faultScenario.isResolved(simState)) return;
+    const meta = DIFFICULTY_META[challengeDifficulty];
+    const speedBonus = Math.max(0, 120 - faultElapsedSec * 2);
+    const hintPenalty = faultHintShown ? meta.hintPenalty : 0;
+    const gained = Math.max(
+      40,
+      Math.round((150 + speedBonus - hintPenalty) * meta.scoreMultiplier),
+    );
+    setFaultResolvedGain(gained);
+    setFaultScore((s) => s + gained);
+    setFaultStreak((st) => {
+      const next = st + 1;
+      setFaultBestStreak((b) => Math.max(b, next));
+      return next;
+    });
+    setFaultLogs((prev) => [
+      ...prev,
+      {
+        titleAr: faultScenario.titleAr,
+        resolved: true,
+        usedHint: faultHintShown,
+        timeSec: faultElapsedSec,
+        points: gained,
+        causeAr: faultScenario.causeAr,
+        fixSummaryAr: faultScenario.fixSummaryAr,
+      },
+    ]);
+  }, [
+    simState,
+    challengeStage,
+    faultScenario,
+    faultResolvedGain,
+    challengeDifficulty,
+    faultElapsedSec,
+    faultHintShown,
+  ]);
+
+  const persistChallengeStats = (nextStats: ChallengeStatsDoc): boolean => {
+    setChallengeStats(nextStats);
+    try {
+      window.localStorage.setItem(CHALLENGE_LOCAL_STORAGE_KEY, JSON.stringify(nextStats));
+    } catch {
+      // ignore storage errors
+    }
+    if (authUser && authEmailVerified) {
+      void saveChallengeStatsToCloud(authUser, nextStats).catch(() => {
+        // Error logged by handleFirestoreError; local copy remains intact
+      });
+      return true;
+    }
+    return false;
+  };
+
+  const backupSimulationForChallenge = () => {
+    if (challengeSnapshotRef.current) return;
+    const eng = engineRef.current;
+    if (!eng) return;
+    challengeSnapshotRef.current = buildSimulationSnapshot(eng.getSimulationState());
+    eng.setAutosavePaused(true);
+  };
+
+  const restoreSimulationFromChallenge = () => {
+    const eng = engineRef.current;
+    const snap = challengeSnapshotRef.current;
+    if (eng && snap) {
+      eng.replaceSimulationState(applySimulationSnapshot(snap), false);
+    }
+    challengeSnapshotRef.current = null;
+    eng?.setAutosavePaused(false);
+  };
+
+  const handleOpenChallengeMenu = () => {
+    setShowFaultPicker(false);
+    setShowTroubleshooting(false);
+    setWeatherMenuOpen(false);
+    setShowPlcModal(false);
+    setShowUpsModal(false);
+    setShowPowerPanelModal(false);
+    if (guidedCalibration) {
+      setPausedCalibration(guidedCalibration);
+      setGuidedCalibration(null);
+      engineRef.current?.setCalibrationAnchorId(null);
+    }
+    setChallengeReport(null);
+    setChallengeStage('menu');
+  };
+
+  const handleCloseChallengeAndRestore = () => {
+    restoreSimulationFromChallenge();
+    setFaultScenario(null);
+    setFaultResolvedGain(null);
+    setChallengeReport(null);
+    setChallengeStage('closed');
+  };
+
+  const launchNextFaultRound = (roundNo: number, lastId: FaultHuntScenarioDef['id'] | null) => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    const nextScenario = pickNextFaultScenario(challengeDifficulty, lastId);
+    const nextSim = nextScenario.inject(eng.getSimulationState());
+    setFaultScenario(nextScenario);
+    setFaultRoundNum(roundNo);
+    setFaultElapsedSec(0);
+    setFaultHintShown(false);
+    setFaultResolvedGain(null);
+    setShowPlcModal(false);
+    setShowFaultPicker(false);
+    eng.replaceSimulationState(nextSim, false);
+    setChallengeStage('fault_hunt');
+  };
+
+  const handleStartChallenge = () => {
+    backupSimulationForChallenge();
+    setChallengeReport(null);
+    if (challengeMode === 'quiz') {
+      const qs = pickQuizRound(challengeDifficulty, QUIZ_ROUND_LENGTH);
+      setQuizQuestions(qs);
+      setQuizIndex(0);
+      setQuizSelected(null);
+      setQuizTimeLeft(DIFFICULTY_META[challengeDifficulty].timeLimitSec);
+      setQuizScore(0);
+      setQuizStreak(0);
+      setQuizLastGain(0);
+      setQuizCorrectCount(0);
+      setQuizTimes([]);
+      setQuizMistakes([]);
+      setChallengeStage('quiz');
+    } else {
+      setFaultScore(0);
+      setFaultStreak(0);
+      setFaultBestStreak(0);
+      setFaultLogs([]);
+      launchNextFaultRound(1, null);
+    }
+  };
+
+  const handleAnswerQuiz = (optionIdx: number) => {
+    if (quizSelected !== null) return;
+    const q = quizQuestions[quizIndex];
+    if (!q) return;
+    const meta = DIFFICULTY_META[challengeDifficulty];
+    const spent = Math.max(1, meta.timeLimitSec - quizTimeLeft);
+    setQuizTimes((prev) => [...prev, spent]);
+    setQuizSelected(optionIdx);
+    if (optionIdx === q.correctIndex) {
+      const speedBonus = Math.round((quizTimeLeft / Math.max(1, meta.timeLimitSec)) * 60);
+      const streakBonus = quizStreak >= 1 ? Math.min(40, quizStreak * 10) : 0;
+      const gain = Math.round((100 + speedBonus + streakBonus) * meta.scoreMultiplier);
+      setQuizScore((s) => s + gain);
+      setQuizStreak((st) => st + 1);
+      setQuizCorrectCount((c) => c + 1);
+      setQuizLastGain(gain);
+    } else {
+      setQuizStreak(0);
+      setQuizLastGain(0);
+      setQuizMistakes((prev) => [
+        ...prev,
+        {
+          questionAr: q.questionAr,
+          chosenAr: q.optionsAr[optionIdx] ?? '—',
+          correctAr: q.optionsAr[q.correctIndex],
+          explanationAr: q.explanationAr,
+        },
+      ]);
+    }
+  };
+
+  const handleNextQuiz = () => {
+    if (quizIndex + 1 < quizQuestions.length) {
+      setQuizIndex((i) => i + 1);
+      setQuizSelected(null);
+      setQuizTimeLeft(DIFFICULTY_META[challengeDifficulty].timeLimitSec);
+      setQuizLastGain(0);
+      return;
+    }
+    // End of 10-question round -> compute report & persist best score
+    const totalSec = Math.round(quizTimes.reduce((acc, v) => acc + v, 0));
+    const avgSec = Math.round(totalSec / Math.max(1, quizTimes.length));
+    const prevBest = challengeStats.bestQuiz[challengeDifficulty].bestScore;
+    const isNewBest = quizScore > prevBest;
+    const nextStats: ChallengeStatsDoc = {
+      ...challengeStats,
+      totalRounds: Math.min(100000, challengeStats.totalRounds + 1),
+      bestQuiz: {
+        ...challengeStats.bestQuiz,
+        [challengeDifficulty]: {
+          bestScore: Math.max(prevBest, quizScore),
+          bestCorrect: Math.max(
+            challengeStats.bestQuiz[challengeDifficulty].bestCorrect,
+            quizCorrectCount,
+          ),
+          fastestSec:
+            challengeStats.bestQuiz[challengeDifficulty].fastestSec > 0
+              ? Math.min(challengeStats.bestQuiz[challengeDifficulty].fastestSec, totalSec)
+              : totalSec,
+        },
+      },
+    };
+    const savedToCloud = persistChallengeStats(nextStats);
+    setChallengeReport({
+      mode: 'quiz',
+      difficulty: challengeDifficulty,
+      score: quizScore,
+      previousBest: prevBest,
+      isNewBest,
+      correctOrResolved: quizCorrectCount,
+      totalAttempted: quizQuestions.length,
+      avgTimeSec: avgSec,
+      quizMistakes,
+      faultLogs: [],
+      savedToCloud,
+    });
+    setChallengeStage('report');
+  };
+
+  const handleEndFaultHunt = () => {
+    const finalLogs = [...faultLogs];
+    if (faultScenario && faultResolvedGain === null) {
+      finalLogs.push({
+        titleAr: faultScenario.titleAr,
+        resolved: false,
+        usedHint: faultHintShown,
+        timeSec: faultElapsedSec,
+        points: 0,
+        causeAr: faultScenario.causeAr,
+        fixSummaryAr: faultScenario.fixSummaryAr,
+      });
+    }
+    const resolvedLogs = finalLogs.filter((l) => l.resolved);
+    const avgSec =
+      resolvedLogs.length > 0
+        ? Math.round(resolvedLogs.reduce((a, l) => a + l.timeSec, 0) / resolvedLogs.length)
+        : 0;
+    const prevBest = challengeStats.bestFaultHunt[challengeDifficulty].bestScore;
+    const isNewBest = faultScore > prevBest;
+    const nextStats: ChallengeStatsDoc = {
+      ...challengeStats,
+      totalRounds: Math.min(100000, challengeStats.totalRounds + 1),
+      bestFaultHunt: {
+        ...challengeStats.bestFaultHunt,
+        [challengeDifficulty]: {
+          bestScore: Math.max(prevBest, faultScore),
+          bestStreak: Math.max(
+            challengeStats.bestFaultHunt[challengeDifficulty].bestStreak,
+            faultBestStreak,
+          ),
+          bestResolved: Math.max(
+            challengeStats.bestFaultHunt[challengeDifficulty].bestResolved,
+            resolvedLogs.length,
+          ),
+        },
+      },
+    };
+    const savedToCloud = persistChallengeStats(nextStats);
+    setChallengeReport({
+      mode: 'fault_hunt',
+      difficulty: challengeDifficulty,
+      score: faultScore,
+      previousBest: prevBest,
+      isNewBest,
+      correctOrResolved: resolvedLogs.length,
+      totalAttempted: finalLogs.length,
+      avgTimeSec: avgSec,
+      streakBest: faultBestStreak,
+      quizMistakes: [],
+      faultLogs: finalLogs,
+      savedToCloud,
+    });
+    setFaultScenario(null);
+    setFaultResolvedGain(null);
+    setChallengeStage('report');
+  };
 
   // Lock full app viewport height so the mobile soft keyboard never pushes up the screen, 3D view, or camera buttons
   useEffect(() => {
@@ -346,58 +810,6 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!showIntroVideo) {
-      setReadyToInitEngine(true);
-      return;
-    }
-    const vid = introVideoRef.current;
-    let unmuteOnGesture: (() => void) | null = null;
-
-    if (vid) {
-      vid.muted = false;
-      vid.volume = 1;
-      void vid.play().catch(() => {
-        // Fallback if browser blocks unmuted autoplay before first gesture
-        vid.muted = true;
-        void vid.play().catch(() => {
-          setShowIntroVideo(false);
-        });
-        unmuteOnGesture = () => {
-          if (introVideoRef.current) {
-            introVideoRef.current.muted = false;
-            introVideoRef.current.volume = 1;
-            void introVideoRef.current.play().catch(() => {});
-          }
-          if (unmuteOnGesture) {
-            window.removeEventListener('pointerdown', unmuteOnGesture);
-            window.removeEventListener('keydown', unmuteOnGesture);
-          }
-        };
-        window.addEventListener('pointerdown', unmuteOnGesture, { once: true });
-        window.addEventListener('keydown', unmuteOnGesture, { once: true });
-      });
-    }
-
-    // Pre-build 3D engine quietly after the intro video starts so transition has zero loading screen
-    const initDelay = window.setTimeout(() => {
-      setReadyToInitEngine(true);
-    }, 1400);
-
-    const safetyTimer = window.setTimeout(() => {
-      setShowIntroVideo(false);
-    }, 12500);
-    return () => {
-      window.clearTimeout(initDelay);
-      window.clearTimeout(safetyTimer);
-      if (unmuteOnGesture) {
-        window.removeEventListener('pointerdown', unmuteOnGesture);
-        window.removeEventListener('keydown', unmuteOnGesture);
-      }
-    };
-  }, [showIntroVideo]);
-
-  useEffect(() => {
-    if (!readyToInitEngine) return;
     const el = mountRef.current;
     if (!el) return;
 
@@ -502,14 +914,13 @@ export default function App() {
         setShowPowerPanelModal(true);
       },
     });
-    engine.setRenderPaused(showIntroRef.current);
     engineRef.current = engine;
 
     return () => {
       engine.dispose();
       engineRef.current = null;
     };
-  }, [readyToInitEngine]);
+  }, []);
 
   // Live Real-World Clock & Open-Meteo Weather Synchronization
   useEffect(() => {
@@ -532,11 +943,7 @@ export default function App() {
 
   useEffect(() => {
     engineRef.current?.applyAtmosphere(atmosphere);
-  }, [readyToInitEngine, atmosphere]);
-
-  useEffect(() => {
-    engineRef.current?.setRenderPaused(showIntroVideo);
-  }, [showIntroVideo]);
+  }, [atmosphere]);
 
   useEffect(() => {
     engineRef.current?.bindFloatingOverlayRefs(
@@ -548,7 +955,6 @@ export default function App() {
       ruhrStepOverlayRef.current,
     );
   }, [
-    readyToInitEngine,
     entered,
     insideElecRoom,
     insidePlcRoom,
@@ -604,25 +1010,42 @@ export default function App() {
     const engine = engineRef.current;
     if (!engine) return;
     if (tankPumpsWalkthroughStep === null) {
+      setTankPumpsWalkthroughPaused(false);
       if (ruhrWalkthroughStep === null) {
         engine.setRuhrStepAnchor(null);
         engine.highlightEquipment(null);
       }
       return;
     }
+    // When paused, leave camera and controls completely free so operator can run custom commands
+    if (tankPumpsWalkthroughPaused) {
+      engine.setRuhrStepAnchor(null);
+      return;
+    }
 
     const spec = TANK_PUMPS_WALKTHROUGH_STEPS[tankPumpsWalkthroughStep];
     if (!spec) return;
 
-    const wasIndoor = insideElecRoom || insidePlcRoom;
+    // Step 0 (Power Station): enter inside the truss shed itself to operate the feeder panel
+    if (spec.target3dId === 'power_station') {
+      if (insideElecRoom) engine.exitElectricalRoom();
+      if (insidePlcRoom) engine.exitPlcRoom();
+      engine.setRuhrStepAnchor(null);
+      if (!insidePowerStation) {
+        engine.enterPowerStation();
+      }
+      return;
+    }
+
+    const wasIndoor = insideElecRoom || insidePlcRoom || insidePowerStation;
     if (insideElecRoom) engine.exitElectricalRoom();
     if (insidePlcRoom) engine.exitPlcRoom();
+    if (insidePowerStation) engine.exitPowerStation();
 
     const focusStep = () => {
       const eng = engineRef.current;
       if (!eng) return;
-      const isBuilding =
-        spec.target3dId === 'power_station' || spec.target3dId === 'inst_building';
+      const isBuilding = spec.target3dId === 'inst_building';
       if (isBuilding) {
         eng.highlightEquipment(spec.target3dId);
         eng.zoomToEquipment(spec.target3dId);
@@ -637,7 +1060,14 @@ export default function App() {
       return () => window.clearTimeout(timer);
     }
     focusStep();
-  }, [tankPumpsWalkthroughStep, insideElecRoom, insidePlcRoom, ruhrWalkthroughStep]);
+  }, [
+    tankPumpsWalkthroughStep,
+    tankPumpsWalkthroughPaused,
+    insideElecRoom,
+    insidePlcRoom,
+    insidePowerStation,
+    ruhrWalkthroughStep,
+  ]);
 
   // Guided Ruhr Pump 6-step cross-boundary walkthrough automation
   useEffect(() => {
@@ -1184,38 +1614,8 @@ export default function App() {
         </div>
       )}
 
-      {/* Fullscreen Intro Video on App Launch (Sound Always On) */}
-      {showIntroVideo && (
-        <div className="absolute inset-0 z-50 flex items-center justify-center bg-[#dce5ec]">
-          {!videoPlaying && (
-            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#dce5ec]">
-              <img
-                src={APP_ICON_URL}
-                alt="NOOR SIMU"
-                className="h-24 w-24 rounded-3xl bg-white object-cover shadow-lg"
-              />
-            </div>
-          )}
-          <video
-            ref={introVideoRef}
-            src={INTRO_VIDEO_URL}
-            autoPlay
-            playsInline
-            preload="auto"
-            disablePictureInPicture
-            disableRemotePlayback
-            onPlaying={() => setVideoPlaying(true)}
-            onEnded={() => setShowIntroVideo(false)}
-            onError={() => setShowIntroVideo(false)}
-            className={`h-full w-full object-contain portrait:object-cover transition-opacity duration-200 ${
-              videoPlaying ? 'opacity-100' : 'opacity-0'
-            }`}
-          />
-        </div>
-      )}
-
       {/* Discreet Banner When a Background OTA Station Update Has Downloaded */}
-      {!showIntroVideo && readyOtaUpdate && (
+      {readyOtaUpdate && (
         <div className="pointer-events-auto fixed bottom-4 sm:bottom-6 inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[460px] z-50 rounded-2xl border border-amber-500/75 bg-stone-900/98 p-3.5 text-stone-100 shadow-2xl">
           <div className="flex items-start justify-between gap-2.5">
             <div className="min-w-0 space-y-0.5 text-right">
@@ -1258,9 +1658,55 @@ export default function App() {
       )}
 
       {/* Redesigned Entry Screen over Live 360° Rotating Station */}
-      {!showIntroVideo && !entered && (
+      {!entered && (
         <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center bg-gradient-to-b from-stone-950/35 via-stone-950/10 to-stone-950/65 p-4 sm:p-6">
-          <div className="pointer-events-auto relative z-10 w-full max-w-md rounded-2xl border border-stone-700/70 bg-stone-950/75 backdrop-blur-xl p-6 sm:p-7 text-center shadow-2xl space-y-6">
+          <div className="pointer-events-auto relative z-10 w-full max-w-md rounded-2xl border border-stone-700/80 bg-stone-950/92 p-6 sm:p-7 text-center shadow-2xl space-y-5">
+            {/* Signed-in User Photo & Name (Start Screen Only) */}
+            {authUser ? (
+              <button
+                type="button"
+                onClick={() => setShowAccountModal(true)}
+                className="mx-auto flex max-w-full items-center gap-2.5 rounded-xl border border-stone-700/80 bg-stone-900/85 px-3 py-2 text-right transition-colors hover:border-amber-400/60 hover:bg-stone-800/90 cursor-pointer"
+                title="إدارة الحساب والحفظ السحابي"
+              >
+                {authUser.photoURL && !avatarLoadError ? (
+                  <img
+                    src={authUser.photoURL}
+                    alt={authUser.displayName || 'صورة المستخدم'}
+                    referrerPolicy="no-referrer"
+                    onError={() => setAvatarLoadError(true)}
+                    className="h-9 w-9 shrink-0 rounded-full object-cover border border-amber-400/60"
+                  />
+                ) : (
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-amber-400/60 bg-amber-500/20 text-sm font-bold text-amber-200">
+                    {(authUser.displayName || authUser.email || 'U')
+                      .trim()
+                      .slice(0, 1)
+                      .toUpperCase()}
+                  </div>
+                )}
+                <div className="min-w-0 text-right">
+                  <div className="truncate text-sm font-bold text-stone-100 leading-tight">
+                    {authUser.displayName || authUser.email?.split('@')[0] || 'مستخدم مسجّل'}
+                  </div>
+                  <div className="truncate text-[11px] text-stone-400">
+                    {authEmailVerified ? 'حساب موثّق · الحفظ السحابي جاهز' : 'بانتظار تفعيل البريد'}
+                  </div>
+                </div>
+              </button>
+            ) : (
+              <div className="flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => setShowAccountModal(true)}
+                  className="flex min-h-[38px] items-center gap-2 rounded-xl border border-stone-700/80 bg-stone-900/75 px-3.5 py-1.5 text-xs font-semibold text-stone-200 transition-colors hover:border-amber-400/60 hover:bg-stone-800/85 hover:text-stone-50 cursor-pointer"
+                >
+                  <UserIcon className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                  <span>تسجيل الدخول لحفظ النتائج سحابياً</span>
+                </button>
+              </div>
+            )}
+
             {/* Brand Header */}
             <div className="flex flex-col items-center gap-3">
               <div className="rounded-2xl p-1 bg-gradient-to-b from-amber-400/50 to-stone-700/40 shadow-lg">
@@ -1310,18 +1756,41 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setSplashDialog('about_designer')}
-                  className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-stone-700/80 bg-stone-900/75 px-3 py-2.5 text-xs sm:text-sm font-semibold text-stone-200 transition-colors hover:border-amber-400/60 hover:bg-stone-800/85 hover:text-stone-50 whitespace-nowrap cursor-pointer"
+                  className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-stone-700/80 bg-stone-900/90 px-3 py-2.5 text-xs sm:text-sm font-semibold text-stone-200 transition-colors hover:border-amber-400/60 hover:bg-stone-800 hover:text-stone-50 whitespace-nowrap cursor-pointer"
                 >
                   <UserCheck className="h-4 w-4 text-amber-400 shrink-0" />
                   <span>نبذة عن المصمم</span>
                 </button>
               </div>
+
+              {/* Attendance Fingerprint Alarm Button (Start Screen Only) */}
+              <button
+                type="button"
+                onClick={() => setShowAttendanceModal(true)}
+                className={`relative flex w-full min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                  hasAnyEnabledAlarm(attendanceSettings)
+                    ? 'border-emerald-500/75 bg-emerald-950/45 text-emerald-200 hover:border-emerald-400 hover:bg-emerald-950/70'
+                    : 'border-stone-700/80 bg-stone-900/90 text-stone-200 hover:border-amber-400/60 hover:bg-stone-800 hover:text-stone-50'
+                }`}
+              >
+                <Fingerprint
+                  className={`h-4 w-4 shrink-0 ${
+                    hasAnyEnabledAlarm(attendanceSettings) ? 'text-emerald-400' : 'text-amber-400'
+                  }`}
+                />
+                <span>منبه بصمة الدوام</span>
+                {hasAnyEnabledAlarm(attendanceSettings) && (
+                  <span className="rounded-md bg-emerald-500/20 border border-emerald-400/50 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-300">
+                    مفعّل
+                  </span>
+                )}
+              </button>
             </div>
           </div>
 
           {/* Redesigned About Station / About Designer Dialog */}
           {splashDialog !== 'none' && (
-            <div className="pointer-events-auto absolute inset-0 z-50 flex items-center justify-center bg-stone-950/80 backdrop-blur-md p-4">
+            <div className="pointer-events-auto absolute inset-0 z-50 flex items-center justify-center bg-stone-950/90 p-4">
               <div className="w-full max-w-lg rounded-2xl border border-stone-700/85 bg-stone-900/95 p-6 shadow-2xl space-y-5 text-right">
                 {/* Segmented Switcher + Close */}
                 <div className="flex items-center justify-between gap-2 border-b border-stone-800 pb-4">
@@ -1439,7 +1908,7 @@ export default function App() {
       )}
 
       {/* Indoor Electrical Room Switchgear & RO HUD */}
-      {!showIntroVideo && entered && insideElecRoom && (
+      {entered && insideElecRoom && (
         <SwitchgearHud
           sim={simState}
           activeBay={elecActiveBay}
@@ -1492,7 +1961,7 @@ export default function App() {
       )}
 
       {/* Indoor 2nd-Floor PLC Control Room HUD (بناية الدقيقة) */}
-      {!showIntroVideo && entered && insidePlcRoom && (
+      {entered && insidePlcRoom && (
         <div
           dir="rtl"
           className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-3 sm:p-4"
@@ -1538,19 +2007,21 @@ export default function App() {
                 </button>
               </div>
             </div>
-            <ActiveFaultGuideBar
-              guides={activeFaultGuides}
-              onNavigate={handleNavigateFaultGuide}
-            />
+            {challengeStage !== 'fault_hunt' && (
+              <ActiveFaultGuideBar
+                guides={activeFaultGuides}
+                onNavigate={handleNavigateFaultGuide}
+              />
+            )}
           </div>
           <div className="pointer-events-none text-center text-[11px] text-sky-200/90 drop-shadow">
-            اضغط على شاشة الحاسوب لفتح PLC، أو اضغط على وحدة البطاريات / UPS على يمين الغرفة لفتح المحاكاة خطوة بخطوة
+            اضغط على شاشة الحاسوب لفتح PLC، أو اضغط على وحدة الـ UPS على يمين الغرفة لفتح المحاكاة خطوة بخطوة
           </div>
         </div>
       )}
 
       {/* Indoor Power Station Truss Shed HUD (جملون Power Station) */}
-      {!showIntroVideo && entered && insidePowerStation && (
+      {entered && insidePowerStation && (
         <div
           dir="rtl"
           className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-3 sm:p-4"
@@ -1673,36 +2144,6 @@ export default function App() {
                   </div>
                 )}
               </div>
-
-              {/* Account / Email Login & Cloud Save Button */}
-              <button
-                type="button"
-                onClick={() => {
-                  setWeatherMenuOpen(false);
-                  setShowAccountModal(true);
-                }}
-                className={`relative flex h-[40px] w-[40px] items-center justify-center rounded-xl border transition-colors shadow-lg cursor-pointer shrink-0 ${
-                  authEmailVerified
-                    ? 'border-emerald-600/80 bg-stone-900/92 text-emerald-300 hover:bg-stone-800'
-                    : authUser
-                      ? 'border-amber-500/80 bg-stone-900/92 text-amber-300 hover:bg-stone-800'
-                      : 'border-stone-700/80 bg-stone-900/92 text-sky-300 hover:bg-stone-800'
-                }`}
-                title={
-                  authEmailVerified
-                    ? `الحساب: ${authUser?.email ?? ''} (حفظ سحابي جاهز)`
-                    : authUser
-                      ? 'بانتظار تفعيل البريد الإلكتروني'
-                      : 'تسجيل الدخول بالإيميل والحفظ السحابي'
-                }
-                aria-label="الحساب والحفظ السحابي"
-              >
-                {authEmailVerified ? (
-                  <UserCheck className="h-4 w-4" />
-                ) : (
-                  <UserIcon className="h-4 w-4" />
-                )}
-              </button>
             </div>
 
             <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
@@ -1763,6 +2204,31 @@ export default function App() {
                 <span className="hidden sm:inline">المحاكاة والأعطال</span>
               </button>
 
+              {/* Challenge Mode Button */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (challengeStage === 'closed') {
+                    handleOpenChallengeMenu();
+                  } else {
+                    handleCloseChallengeAndRestore();
+                  }
+                }}
+                className={`flex min-h-[40px] items-center gap-1.5 rounded-xl border px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  challengeStage !== 'closed'
+                    ? 'border-amber-400 bg-amber-500 text-stone-950'
+                    : 'border-amber-600/70 bg-stone-900/92 text-amber-300 hover:border-amber-400 hover:bg-stone-800'
+                }`}
+                title="التحدي والتدريب التفاعلي"
+              >
+                <Trophy
+                  className={`h-4 w-4 ${
+                    challengeStage !== 'closed' ? 'text-stone-950' : 'text-amber-400'
+                  }`}
+                />
+                <span className="hidden sm:inline">التحدي</span>
+              </button>
+
               {/* Merged Search + Operational Problems & Solutions */}
               <SearchAndTroubleshootingBar
                 sim={simState}
@@ -1794,13 +2260,42 @@ export default function App() {
           </header>
 
           {/* Outdoor Universal Active Fault Guidance Bar */}
-          {!showFaultPicker && !showTroubleshooting && activeFaultGuides.length > 0 && (
-            <div className="pointer-events-none fixed top-14 inset-x-0 z-20 flex justify-center px-3">
-              <ActiveFaultGuideBar
-                guides={activeFaultGuides}
-                onNavigate={handleNavigateFaultGuide}
-              />
-            </div>
+          {challengeStage !== 'fault_hunt' &&
+            !showFaultPicker &&
+            !showTroubleshooting &&
+            activeFaultGuides.length > 0 && (
+              <div className="pointer-events-none fixed top-14 inset-x-0 z-20 flex justify-center px-3">
+                <ActiveFaultGuideBar
+                  guides={activeFaultGuides}
+                  onNavigate={handleNavigateFaultGuide}
+                />
+              </div>
+            )}
+
+          {/* Open-Ended Fault Hunt Compact HUD Bar */}
+          {challengeStage === 'fault_hunt' && faultScenario && (
+            <FaultHuntHudBar
+              scenario={faultScenario}
+              difficulty={challengeDifficulty}
+              roundNumber={faultRoundNum}
+              elapsedSec={faultElapsedSec}
+              score={faultScore}
+              streak={faultStreak}
+              hintShown={faultHintShown}
+              resolvedGain={faultResolvedGain}
+              onShowHint={() => setFaultHintShown(true)}
+              onNavigateTarget={() => {
+                if (!faultScenario.targetId) return;
+                if (faultScenario.location === 'plc') {
+                  setPlcActionWarning(null);
+                  setShowPlcModal(true);
+                } else {
+                  handleFocusAndInspect(faultScenario.targetId);
+                }
+              }}
+              onNextFault={() => launchNextFaultRound(faultRoundNum + 1, faultScenario.id)}
+              onEndAndReport={handleEndFaultHunt}
+            />
           )}
 
           {/* Brief Action Notice Toast */}
@@ -2094,7 +2589,7 @@ export default function App() {
 
           {/* Confirm Reset to Initial Station Settings Modal */}
           {showResetConfirm && (
-            <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-stone-950/75 backdrop-blur-sm p-4">
+            <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-stone-950/88 p-4">
               <div className="w-full max-w-sm rounded-2xl border border-stone-700/85 bg-stone-900/98 p-5 shadow-2xl space-y-4 text-right">
                 <div className="flex items-center justify-between gap-2 border-b border-stone-800 pb-3">
                   <div className="flex items-center gap-2 text-amber-300 font-bold text-sm sm:text-base">
@@ -2511,23 +3006,59 @@ export default function App() {
         </div>
       )}
 
-      {/* Floating Field-Tracked Tank Pumps 6-Step Walkthrough Card */}
+      {/* Floating Field-Tracked Tank Pumps 6-Step Walkthrough Card (or Resume Pill when paused) */}
       {entered &&
         tankPumpsWalkthroughStep !== null &&
-        ruhrWalkthroughStep === null && (
+        ruhrWalkthroughStep === null &&
+        (tankPumpsWalkthroughPaused ? (
+          <div className="pointer-events-auto fixed bottom-16 left-1/2 -translate-x-1/2 z-[45] flex items-center gap-2 rounded-2xl border-2 border-amber-400/90 bg-stone-950/95 px-3 py-2 shadow-2xl">
+            <span className="text-xs font-bold text-amber-200 whitespace-nowrap">
+              محاكاة المضخات متوقفة مؤقتاً ({tankPumpsWalkthroughStep + 1}/{TANK_PUMPS_WALKTHROUGH_STEPS.length})
+            </span>
+            <button
+              type="button"
+              onClick={() => setTankPumpsWalkthroughPaused(false)}
+              className="flex min-h-[34px] items-center gap-1 rounded-xl bg-amber-500 px-3 py-1 text-xs font-extrabold text-stone-950 hover:bg-amber-400 cursor-pointer whitespace-nowrap"
+            >
+              <Play className="h-3.5 w-3.5 fill-current" />
+              <span>استئناف</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTankPumpsWalkthroughPaused(false);
+                setTankPumpsWalkthroughStep(null);
+                engineRef.current?.setRuhrStepAnchor(null);
+                engineRef.current?.highlightEquipment(null);
+              }}
+              className="rounded-lg p-1 text-stone-400 hover:bg-stone-800 hover:text-white cursor-pointer"
+              aria-label="إغلاق محاكاة مضخات الخزانات"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        ) : (
           <div
             ref={ruhrStepOverlayRef}
-            style={{ top: 0, left: 0 }}
+            style={
+              insidePowerStation
+                ? { top: 'auto', left: '50%', bottom: 16, transform: 'translateX(-50%)' }
+                : { top: 0, left: 0 }
+            }
             className="pointer-events-none fixed z-[45]"
           >
             <TankPumpsWalkthroughCard
               step={tankPumpsWalkthroughStep}
               sim={simState}
+              paused={tankPumpsWalkthroughPaused}
+              onTogglePause={() => setTankPumpsWalkthroughPaused(true)}
               onExecuteStep={(idx) => {
                 const eng = engineRef.current;
                 if (!eng) return;
                 setPlcActionWarning(null);
                 if (idx === 0) {
+                  if (!insidePowerStation) eng.enterPowerStation();
+                  setShowPowerPanelModal(true);
                   if (!simState.powerStationBreakerClosed) eng.togglePowerStationBreaker();
                 } else if (idx === 1) {
                   eng.operatePlc({ type: 'set_mode', mode: 'manual' });
@@ -2546,8 +3077,9 @@ export default function App() {
                 }
                 if (idx < TANK_PUMPS_WALKTHROUGH_STEPS.length - 1) {
                   window.setTimeout(() => {
+                    setShowPowerPanelModal(false);
                     setTankPumpsWalkthroughStep((cur) => (cur === idx ? idx + 1 : cur));
-                  }, 450);
+                  }, idx === 0 ? 900 : 450);
                 }
               }}
               onPrev={() =>
@@ -2559,13 +3091,14 @@ export default function App() {
                 )
               }
               onClose={() => {
+                setTankPumpsWalkthroughPaused(false);
                 setTankPumpsWalkthroughStep(null);
                 engineRef.current?.setRuhrStepAnchor(null);
                 engineRef.current?.highlightEquipment(null);
               }}
             />
           </div>
-        )}
+        ))}
 
       {/* Cross-Boundary Small Floating Ruhr 6-Step Guided Walkthrough Box Beside Target Element */}
       {entered && ruhrWalkthroughStep !== null && (() => {
@@ -2669,6 +3202,33 @@ export default function App() {
         );
       })()}
 
+      {(challengeStage === 'menu' ||
+        challengeStage === 'quiz' ||
+        challengeStage === 'report') && (
+        <ChallengeModal
+          stage={challengeStage}
+          mode={challengeMode}
+          difficulty={challengeDifficulty}
+          stats={challengeStats}
+          cloudReady={Boolean(authUser && authEmailVerified)}
+          onSelectMode={setChallengeMode}
+          onSelectDifficulty={setChallengeDifficulty}
+          onStart={handleStartChallenge}
+          onCloseAndRestore={handleCloseChallengeAndRestore}
+          quizQuestions={quizQuestions}
+          quizIndex={quizIndex}
+          quizSelected={quizSelected}
+          quizTimeLeft={quizTimeLeft}
+          quizScore={quizScore}
+          quizStreak={quizStreak}
+          quizLastGain={quizLastGain}
+          onAnswerQuiz={handleAnswerQuiz}
+          onNextQuiz={handleNextQuiz}
+          report={challengeReport}
+          onPlayAgain={handleStartChallenge}
+        />
+      )}
+
       <AccountAuthModal
         open={showAccountModal}
         user={authUser}
@@ -2686,6 +3246,109 @@ export default function App() {
           setAuthEmailVerified(Boolean(u?.emailVerified));
         }}
       />
+
+      <AttendanceAlarmModal
+        open={showAttendanceModal}
+        settings={attendanceSettings}
+        onSaveSettings={(next) => setAttendanceSettings(next)}
+        onSavedToast={(text, tone) => setAttendanceToast({ text, tone })}
+        onClose={() => setShowAttendanceModal(false)}
+      />
+
+      {showUpdateNotice && (
+        <UpdateNoticeModal
+          appIconUrl={APP_ICON_URL}
+          readyOtaUpdate={readyOtaUpdate}
+          onUpdateFound={(info) => setReadyOtaUpdate(info)}
+          onDismiss={() => {
+            try {
+              window.localStorage.setItem(UPDATE_NOTICE_STORAGE_KEY, APP_UPDATE_VERSION);
+            } catch {
+              // Ignore storage quota/privacy failures
+            }
+            setShowUpdateNotice(false);
+          }}
+        />
+      )}
+
+      {incomingPushMessage && (
+        <div
+          dir="rtl"
+          className="pointer-events-auto fixed inset-0 z-[55] flex items-center justify-center bg-stone-950/90 p-3 sm:p-5"
+        >
+          <div className="flex w-full max-w-md flex-col overflow-hidden rounded-2xl border border-amber-500/45 bg-stone-900 shadow-2xl text-right">
+            <div className="flex items-center justify-between gap-3 border-b border-stone-800 bg-stone-950/80 px-4 py-3.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/20 text-amber-400">
+                  <Bell className="h-4.5 w-4.5" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold text-amber-400">إشعار من إدارة محطة النور</p>
+                  <h3 className="truncate text-sm font-bold text-stone-100">
+                    {incomingPushMessage.title}
+                  </h3>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIncomingPushMessage(null)}
+                className="rounded-lg p-1.5 text-stone-400 hover:bg-stone-800 hover:text-white cursor-pointer"
+                aria-label="إغلاق الرسالة"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="px-4 py-4 text-sm leading-relaxed text-stone-200 whitespace-pre-wrap">
+              {incomingPushMessage.body}
+            </div>
+            <div className="flex items-center justify-end gap-2 border-t border-stone-800 bg-stone-950/60 px-4 py-3">
+              {incomingPushMessage.url && (
+                <a
+                  href={incomingPushMessage.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="rounded-xl border border-amber-500/40 bg-amber-500/15 px-3.5 py-2 text-xs font-bold text-amber-200 hover:bg-amber-500/25"
+                >
+                  فتح الرابط
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => setIncomingPushMessage(null)}
+                className="rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-stone-950 hover:bg-amber-400 cursor-pointer"
+              >
+                حسناً
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {attendanceToast && (
+        <div
+          dir="rtl"
+          className={`pointer-events-auto fixed bottom-5 inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:max-w-md z-[60] flex items-center gap-2 rounded-2xl border px-3.5 py-2.5 text-xs font-bold shadow-2xl ${
+            attendanceToast.tone === 'ok'
+              ? 'border-emerald-500/70 bg-stone-950/95 text-emerald-200'
+              : 'border-amber-500/70 bg-stone-950/95 text-amber-200'
+          }`}
+        >
+          {attendanceToast.tone === 'ok' ? (
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+          ) : (
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+          )}
+          <span className="flex-1 leading-relaxed">{attendanceToast.text}</span>
+          <button
+            type="button"
+            onClick={() => setAttendanceToast(null)}
+            className="rounded-lg p-1 text-stone-400 hover:text-white cursor-pointer"
+            aria-label="إغلاق الإشعار"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

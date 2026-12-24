@@ -107,6 +107,82 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidQuizLevelStats(levelData) {
+      return levelData is map
+        && levelData.keys().hasAll(['bestScore', 'bestCorrect', 'fastestSec'])
+        && levelData.keys().hasOnly(['bestScore', 'bestCorrect', 'fastestSec'])
+        && levelData.bestScore is int
+        && levelData.bestScore >= 0
+        && levelData.bestScore <= 2500
+        && levelData.bestCorrect is int
+        && levelData.bestCorrect >= 0
+        && levelData.bestCorrect <= 10
+        && levelData.fastestSec is int
+        && levelData.fastestSec >= 0
+        && levelData.fastestSec <= 3600;
+    }
+
+    function isValidFaultLevelStats(levelData) {
+      return levelData is map
+        && levelData.keys().hasAll(['bestScore', 'bestStreak', 'bestResolved'])
+        && levelData.keys().hasOnly(['bestScore', 'bestStreak', 'bestResolved'])
+        && levelData.bestScore is int
+        && levelData.bestScore >= 0
+        && levelData.bestScore <= 100000
+        && levelData.bestStreak is int
+        && levelData.bestStreak >= 0
+        && levelData.bestStreak <= 1000
+        && levelData.bestResolved is int
+        && levelData.bestResolved >= 0
+        && levelData.bestResolved <= 1000;
+    }
+
+    function isValidChallengeStats(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'schemaVersion',
+          'bestQuiz',
+          'bestFaultHunt',
+          'totalRounds',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'schemaVersion',
+          'bestQuiz',
+          'bestFaultHunt',
+          'totalRounds',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.schemaVersion is int
+        && data.schemaVersion == 1
+        && data.bestQuiz is map
+        && data.bestQuiz.keys().hasAll(['beginner', 'intermediate', 'expert'])
+        && data.bestQuiz.keys().hasOnly(['beginner', 'intermediate', 'expert'])
+        && isValidQuizLevelStats(data.bestQuiz.beginner)
+        && isValidQuizLevelStats(data.bestQuiz.intermediate)
+        && isValidQuizLevelStats(data.bestQuiz.expert)
+        && data.bestFaultHunt is map
+        && data.bestFaultHunt.keys().hasAll(['beginner', 'intermediate', 'expert'])
+        && data.bestFaultHunt.keys().hasOnly(['beginner', 'intermediate', 'expert'])
+        && isValidFaultLevelStats(data.bestFaultHunt.beginner)
+        && isValidFaultLevelStats(data.bestFaultHunt.intermediate)
+        && isValidFaultLevelStats(data.bestFaultHunt.expert)
+        && data.totalRounds is int
+        && data.totalRounds >= 0
+        && data.totalRounds <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // /users/{userId} — Private User Profile (PII Isolated to Verified Owner)
     // -------------------------------------------------------------------------
@@ -177,6 +253,49 @@ service cloud.firestore {
           && isVerifiedUser()
           && isValidId(userId)
           && isValidId(saveId);
+      }
+
+      // -----------------------------------------------------------------------
+      // /users/{userId}/challengeStats/{statsId} — Verified Owner Best Scores
+      // -----------------------------------------------------------------------
+      match /challengeStats/{statsId} {
+        allow get: if isOwner(userId)
+          && isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(statsId);
+
+        allow list: if false;
+
+        allow create: if isOwner(userId)
+          && isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(statsId)
+          && isValidChallengeStats(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isOwner(userId)
+          && isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(statsId)
+          && isValidChallengeStats(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().schemaVersion == existing().schemaVersion
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'bestQuiz',
+            'bestFaultHunt',
+            'totalRounds',
+            'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow delete: if isOwner(userId)
+          && isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(statsId);
       }
     }
   }

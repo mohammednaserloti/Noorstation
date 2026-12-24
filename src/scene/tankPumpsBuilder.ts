@@ -3,6 +3,11 @@ import { createFlangeMesh, tagInteractiveObject } from './equipmentBuilders';
 import { StationMaterials, createNameplateTexture } from './materials';
 import { PipingGraphBuilder } from './nozzleRegistry';
 import { EquipmentTag, PlcMovId, PlcPumpId, SimulationState } from './types';
+import {
+  createScatteredLightBeamMaterial,
+  createSoftFixtureHaloMaterial,
+  createSoftGroundPoolMaterial,
+} from './softLightEffects';
 
 export interface MovVisualRef {
   id: PlcMovId;
@@ -645,6 +650,179 @@ export function buildTankPumpsAndSatelliteZones(
       const x2 = nsRoads[i + 1].x - nsRoads[i + 1].w * 0.5;
       addWalk(x1, x2, 1.4, sz);
     }
+  }
+
+  // Street Lighting Poles along all roads, spaced every 50m (InstancedMesh — minimal draw calls)
+  const poleSpecs: Array<{ x: number; z: number; rotY: number }> = [];
+  const poleSpacing = 50;
+  const endMargin = 10.0; // Clear of road intersections
+  const poleShoulderOffset = 1.05;
+
+  // Along E-W roads (arms point inward along +Z or -Z)
+  for (const ew of ewRoads) {
+    const northSide = ew.z === 220; // South perimeter lights face north into station
+    const sideSign = northSide ? -1 : 1;
+    const pz = ew.z + sideSign * (ew.d * 0.5 + poleShoulderOffset);
+    // Avoid overlapping sidewalks right along Main Boulevard (Z=166)
+    const adjPz = ew.z === 166 ? ew.z + (ew.d * 0.5 + 1.85) : pz;
+    const rotY = sideSign > 0 ? Math.PI / 2 : -Math.PI / 2;
+
+    for (let i = 0; i < nsRoads.length - 1; i++) {
+      const x1 = nsRoads[i].x + nsRoads[i].w * 0.5 + endMargin;
+      const x2 = nsRoads[i + 1].x - nsRoads[i + 1].w * 0.5 - endMargin;
+      if (x2 <= x1) continue;
+      for (let x = x1; x <= x2; x += poleSpacing) {
+        poleSpecs.push({ x, z: adjPz, rotY });
+      }
+    }
+  }
+  // West spur E-W road (Z=23.5) — place centered pole(s) every 50m
+  const spurMidX = (nsRoads[0].x + nsRoads[1].x) * 0.5;
+  poleSpecs.push({ x: spurMidX, z: spurZ + spurD * 0.5 + poleShoulderOffset, rotY: Math.PI / 2 });
+
+  // Along N-S roads (arms point inward along +X or -X)
+  for (const ns of nsRoads) {
+    const sideSign = ns.x === 148 ? -1 : 1; // Keep east perimeter poles inside the fence
+    const px = ns.x + sideSign * (ns.w * 0.5 + poleShoulderOffset);
+    const rotY = sideSign > 0 ? Math.PI : 0;
+    const hasSpur = ns.x === -128 || ns.x === -40;
+    const zCrossings: { z: number; d: number }[] = hasSpur
+      ? [ewRoads[0], ewRoads[1], { z: spurZ, d: spurD }, ewRoads[2], ewRoads[3]]
+      : ewRoads;
+
+    for (let j = 0; j < zCrossings.length - 1; j++) {
+      const z1 = zCrossings[j].z + zCrossings[j].d * 0.5 + endMargin;
+      const z2 = zCrossings[j + 1].z - zCrossings[j + 1].d * 0.5 - endMargin;
+      if (z2 <= z1) continue;
+      for (let z = z1; z <= z2; z += poleSpacing) {
+        // Keep clear of Fire Station bay doors & Production door
+        if (ns.x === -40 && z >= 142 && z <= 158) continue;
+        poleSpecs.push({ x: px, z, rotY });
+      }
+    }
+  }
+
+  if (poleSpecs.length > 0) {
+    const poleSteelMat = new THREE.MeshStandardMaterial({
+      color: 0xcbd5e1,
+      roughness: 0.38,
+      metalness: 0.72,
+    });
+    const fixtureDarkMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.5,
+      metalness: 0.55,
+    });
+    const coneGlowMat = createScatteredLightBeamMaterial({
+      colorTop: 0xffeec4,
+      colorBottom: 0xf4c46b,
+      opacity: 0.24,
+      edgePower: 2.9,
+      falloffPower: 2.25,
+      groundFadeEnd: 0.44,
+    });
+    const poolGlowMat = createSoftGroundPoolMaterial(0xffdfa0, 0.58);
+    const haloGlowMat = createSoftFixtureHaloMaterial(0xffecc2, 0.72);
+
+    const beamTopY = 7.84;
+    const beamH = beamTopY - roadTopY; // Terminates cleanly at road asphalt surface
+    const count = poleSpecs.length;
+    const baseMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.56, 0.56, 0.56), materials.concrete, count);
+    const shaftMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.085, 0.14, 7.6, 8), poleSteelMat, count);
+    const armMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1.85, 0.11, 0.11), poleSteelMat, count);
+    const headMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.84, 0.16, 0.42), fixtureDarkMat, count);
+    const lensMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.7, 0.08, 0.32), materials.lampBulb, count);
+    const coneMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.22, 4.8, beamH, 24, 1, true), coneGlowMat, count);
+    const poolMesh = new THREE.InstancedMesh(new THREE.CircleGeometry(11.5, 28), poolGlowMat, count);
+    const haloMesh = new THREE.InstancedMesh(new THREE.CircleGeometry(2.1, 20), haloGlowMat, count);
+
+    baseMesh.receiveShadow = true;
+    baseMesh.name = 'street_light_bases';
+    shaftMesh.name = 'street_light_poles';
+    armMesh.name = 'street_light_arms';
+    headMesh.name = 'street_light_heads';
+    lensMesh.name = 'street_light_bulbs';
+    coneMesh.name = 'street_light_cones';
+    poolMesh.name = 'street_light_pools';
+    haloMesh.name = 'street_light_halos';
+    coneMesh.visible = false;
+    poolMesh.visible = false;
+    haloMesh.visible = false;
+    coneMesh.renderOrder = 6;
+    poolMesh.renderOrder = 5;
+    haloMesh.renderOrder = 7;
+
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < count; i++) {
+      const p = poleSpecs[i];
+      const cosR = Math.cos(p.rotY);
+      const sinR = Math.sin(p.rotY);
+      const tipX = p.x + cosR * 1.82;
+      const tipZ = p.z - sinR * 1.82;
+
+      dummy.position.set(p.x, 0.28, p.z);
+      dummy.rotation.set(0, p.rotY, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      baseMesh.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(p.x, 0.56 + 3.8, p.z);
+      dummy.updateMatrix();
+      shaftMesh.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(p.x + cosR * 0.92, 8.05, p.z - sinR * 0.92);
+      dummy.updateMatrix();
+      armMesh.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(tipX, 7.96, tipZ);
+      dummy.updateMatrix();
+      headMesh.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(tipX, 7.86, tipZ);
+      dummy.updateMatrix();
+      lensMesh.setMatrixAt(i, dummy.matrix);
+
+      // Soft Fresnel-faded air scatter from lens down to road surface (fades to 0 at ground)
+      dummy.position.set(tipX, roadTopY + beamH * 0.5, tipZ);
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      coneMesh.setMatrixAt(i, dummy.matrix);
+
+      // Wide soft Gaussian light pool fading smoothly into asphalt
+      dummy.position.set(tipX, roadTopY + 0.025, tipZ);
+      dummy.rotation.set(-Math.PI / 2, 0, 0);
+      dummy.updateMatrix();
+      poolMesh.setMatrixAt(i, dummy.matrix);
+
+      // Soft fixture glare bloom directly underneath the luminaire lens
+      dummy.position.set(tipX, 7.81, tipZ);
+      dummy.rotation.set(-Math.PI / 2, 0, 0);
+      dummy.updateMatrix();
+      haloMesh.setMatrixAt(i, dummy.matrix);
+    }
+    baseMesh.instanceMatrix.needsUpdate = true;
+    shaftMesh.instanceMatrix.needsUpdate = true;
+    armMesh.instanceMatrix.needsUpdate = true;
+    headMesh.instanceMatrix.needsUpdate = true;
+    lensMesh.instanceMatrix.needsUpdate = true;
+    coneMesh.instanceMatrix.needsUpdate = true;
+    poolMesh.instanceMatrix.needsUpdate = true;
+    haloMesh.instanceMatrix.needsUpdate = true;
+
+    baseMesh.computeBoundingSphere();
+    shaftMesh.computeBoundingSphere();
+    armMesh.computeBoundingSphere();
+    headMesh.computeBoundingSphere();
+    lensMesh.computeBoundingSphere();
+    coneMesh.computeBoundingSphere();
+    poolMesh.computeBoundingSphere();
+    haloMesh.computeBoundingSphere();
+
+    g.add(baseMesh, shaftMesh, armMesh, headMesh, lensMesh, coneMesh, poolMesh, haloMesh);
+
+    const glowList = (parent.userData.nightGlowMeshes as THREE.Object3D[] | undefined) ?? [];
+    glowList.push(coneMesh, poolMesh, haloMesh);
+    parent.userData.nightGlowMeshes = glowList;
   }
 
   // =========================================================================
@@ -2493,59 +2671,30 @@ export function buildTankPumpsAndSatelliteZones(
   plcCabSign.position.set(instX - 2.1, plcFloorY + 1.5, instZ + 0.04);
   plcInteriorGroup.add(plcCabSign);
 
-  // UPS Unit & Battery Bank Rack beside the desk (East side) — clickable for step-by-step Battery/UPS simulation
+  // Single UPS Unit beside the desk (East side) — clickable for step-by-step UPS simulation
   const upsGroup = new THREE.Group();
   upsGroup.name = 'plc_ups';
   const upsCab = new THREE.Mesh(
-    new THREE.BoxGeometry(1.05, 1.85, 0.8),
+    new THREE.BoxGeometry(1.12, 1.9, 0.84),
     new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.4 }),
   );
-  upsCab.position.set(instX + 2.05, plcFloorY + 1.0, instZ - 0.35);
+  upsCab.position.set(instX + 2.25, plcFloorY + 1.0, instZ - 0.35);
   upsGroup.add(upsCab);
   const upsLcdMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
   const upsLcd = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.52, 0.24),
+    new THREE.PlaneGeometry(0.56, 0.25),
     upsLcdMat,
   );
-  upsLcd.position.set(instX + 2.05, plcFloorY + 1.56, instZ + 0.06);
+  upsLcd.position.set(instX + 2.25, plcFloorY + 1.56, instZ + 0.08);
   upsGroup.add(upsLcd);
   const upsSign = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.92, 0.28),
+    new THREE.PlaneGeometry(0.96, 0.28),
     new THREE.MeshBasicMaterial({
-      map: createNameplateTexture('UPS / BATTERY', 'اضغط لمحاكاة البطارية', '#0f172a', '#fde047', maxAniso),
+      map: createNameplateTexture('UPS', 'اضغط لمحاكاة الـ UPS', '#0f172a', '#fde047', maxAniso),
     }),
   );
-  upsSign.position.set(instX + 2.05, plcFloorY + 1.18, instZ + 0.06);
+  upsSign.position.set(instX + 2.25, plcFloorY + 1.18, instZ + 0.08);
   upsGroup.add(upsSign);
-
-  // Adjacent open Battery Bank Rack holding two tiers of sealed AGM battery cells
-  const rackFrameMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.55 });
-  const battCellMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4, metalness: 0.2 });
-  const battCapMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.35, metalness: 0.6 });
-  const rackX = instX + 3.05;
-  const rackZ = instZ - 0.35;
-  for (const sx of [-0.4, 0.4]) {
-    for (const sz of [-0.28, 0.28]) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.04, 1.5, 0.04), rackFrameMat);
-      post.position.set(rackX + sx, plcFloorY + 0.82, rackZ + sz);
-      upsGroup.add(post);
-    }
-  }
-  for (const sy of [0.22, 0.82, 1.42]) {
-    const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.04, 0.6), rackFrameMat);
-    shelf.position.set(rackX, plcFloorY + sy, rackZ);
-    upsGroup.add(shelf);
-    if (sy < 1.4) {
-      for (const bx of [-0.22, 0.0, 0.22]) {
-        const cell = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.34, 0.36), battCellMat);
-        cell.position.set(rackX + bx, plcFloorY + sy + 0.19, rackZ);
-        upsGroup.add(cell);
-        const cap = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.04, 0.1), battCapMat);
-        cap.position.set(rackX + bx, plcFloorY + sy + 0.37, rackZ + 0.08);
-        upsGroup.add(cap);
-      }
-    }
-  }
 
   tagInteractiveObject(upsGroup, 'plc_ups');
   upsGroup.traverse((obj) => {
@@ -2705,7 +2854,12 @@ export function buildTankPumpsAndSatelliteZones(
   fwPad.position.set(fwX, 0.15, fwZ);
   fwPad.receiveShadow = true;
   g.add(fwPad);
-  const fwTank = new THREE.Mesh(new THREE.CylinderGeometry(5.8, 5.8, 7.2, 28), materials.valveRed);
+  const fwBlueMat = new THREE.MeshStandardMaterial({
+    color: 0x1d4ed8,
+    roughness: 0.42,
+    metalness: 0.35,
+  });
+  const fwTank = new THREE.Mesh(new THREE.CylinderGeometry(5.8, 5.8, 7.2, 28), fwBlueMat);
   fwTank.position.set(fwX, 3.9, fwZ);
   if (!isSoftwareGl) fwTank.castShadow = true;
   fwTank.receiveShadow = true;
@@ -2716,14 +2870,14 @@ export function buildTankPumpsAndSatelliteZones(
   );
   fwBand.position.set(fwX, 5.6, fwZ);
   g.add(fwBand);
-  const fwRoof = new THREE.Mesh(new THREE.ConeGeometry(6.05, 1.35, 28), materials.valveRed);
+  const fwRoof = new THREE.Mesh(new THREE.ConeGeometry(6.05, 1.35, 28), fwBlueMat);
   fwRoof.position.set(fwX, 8.15, fwZ);
   if (!isSoftwareGl) fwRoof.castShadow = true;
   g.add(fwRoof);
   const fwPlate = new THREE.Mesh(
     new THREE.PlaneGeometry(4.2, 1.0),
     new THREE.MeshBasicMaterial({
-      map: createNameplateTexture('FIRE WATER', 'خزان الإطفاء', '#7f1d1d', '#ffffff', maxAniso),
+      map: createNameplateTexture('FIRE WATER', 'خزان الإطفاء', '#1e3a8a', '#ffffff', maxAniso),
       side: THREE.DoubleSide,
     }),
   );

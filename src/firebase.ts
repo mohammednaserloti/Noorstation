@@ -261,3 +261,138 @@ export async function deleteStationSnapshotFromCloud(user: User): Promise<void> 
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+export type ChallengeDifficulty = 'beginner' | 'intermediate' | 'expert';
+
+export interface QuizLevelStats {
+  bestScore: number;
+  bestCorrect: number;
+  fastestSec: number;
+}
+
+export interface FaultLevelStats {
+  bestScore: number;
+  bestStreak: number;
+  bestResolved: number;
+}
+
+export interface ChallengeStatsDoc {
+  bestQuiz: Record<ChallengeDifficulty, QuizLevelStats>;
+  bestFaultHunt: Record<ChallengeDifficulty, FaultLevelStats>;
+  totalRounds: number;
+  updatedAtMs: number | null;
+}
+
+export function createEmptyChallengeStats(): ChallengeStatsDoc {
+  return {
+    bestQuiz: {
+      beginner: { bestScore: 0, bestCorrect: 0, fastestSec: 0 },
+      intermediate: { bestScore: 0, bestCorrect: 0, fastestSec: 0 },
+      expert: { bestScore: 0, bestCorrect: 0, fastestSec: 0 },
+    },
+    bestFaultHunt: {
+      beginner: { bestScore: 0, bestStreak: 0, bestResolved: 0 },
+      intermediate: { bestScore: 0, bestStreak: 0, bestResolved: 0 },
+      expert: { bestScore: 0, bestStreak: 0, bestResolved: 0 },
+    },
+    totalRounds: 0,
+    updatedAtMs: null,
+  };
+}
+
+function clampInt(value: unknown, min: number, max: number): number {
+  const n = typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : 0;
+  return Math.max(min, Math.min(max, n));
+}
+
+function sanitizeQuizLevel(raw: unknown): QuizLevelStats {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  return {
+    bestScore: clampInt(obj.bestScore, 0, 2500),
+    bestCorrect: clampInt(obj.bestCorrect, 0, 10),
+    fastestSec: clampInt(obj.fastestSec, 0, 3600),
+  };
+}
+
+function sanitizeFaultLevel(raw: unknown): FaultLevelStats {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  return {
+    bestScore: clampInt(obj.bestScore, 0, 100000),
+    bestStreak: clampInt(obj.bestStreak, 0, 1000),
+    bestResolved: clampInt(obj.bestResolved, 0, 1000),
+  };
+}
+
+export function sanitizeChallengeStats(raw: unknown): ChallengeStatsDoc {
+  const base = createEmptyChallengeStats();
+  if (!raw || typeof raw !== 'object') return base;
+  const obj = raw as Record<string, unknown>;
+  const quiz = obj.bestQuiz && typeof obj.bestQuiz === 'object' ? (obj.bestQuiz as Record<string, unknown>) : {};
+  const fault = obj.bestFaultHunt && typeof obj.bestFaultHunt === 'object' ? (obj.bestFaultHunt as Record<string, unknown>) : {};
+  return {
+    bestQuiz: {
+      beginner: sanitizeQuizLevel(quiz.beginner),
+      intermediate: sanitizeQuizLevel(quiz.intermediate),
+      expert: sanitizeQuizLevel(quiz.expert),
+    },
+    bestFaultHunt: {
+      beginner: sanitizeFaultLevel(fault.beginner),
+      intermediate: sanitizeFaultLevel(fault.intermediate),
+      expert: sanitizeFaultLevel(fault.expert),
+    },
+    totalRounds: clampInt(obj.totalRounds, 0, 100000),
+    updatedAtMs: obj.updatedAt instanceof Timestamp ? obj.updatedAt.toMillis() : null,
+  };
+}
+
+const CHALLENGE_STATS_DOC_ID = 'best';
+
+export async function loadChallengeStatsFromCloud(
+  user: User,
+): Promise<ChallengeStatsDoc | null> {
+  if (!user.emailVerified) return null;
+  const path = `users/${user.uid}/challengeStats/${CHALLENGE_STATS_DOC_ID}`;
+  const statsRef = doc(db, 'users', user.uid, 'challengeStats', CHALLENGE_STATS_DOC_ID);
+  try {
+    const snap = await getDoc(statsRef);
+    if (!snap.exists()) return null;
+    return sanitizeChallengeStats(snap.data());
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function saveChallengeStatsToCloud(
+  user: User,
+  stats: ChallengeStatsDoc,
+): Promise<void> {
+  if (!user.emailVerified) return;
+  await ensureUserProfile(user);
+  const path = `users/${user.uid}/challengeStats/${CHALLENGE_STATS_DOC_ID}`;
+  const statsRef = doc(db, 'users', user.uid, 'challengeStats', CHALLENGE_STATS_DOC_ID);
+  const clean = sanitizeChallengeStats(stats);
+  try {
+    const existing = await getDoc(statsRef);
+    if (!existing.exists()) {
+      await setDoc(statsRef, {
+        ownerId: user.uid,
+        schemaVersion: 1,
+        bestQuiz: clean.bestQuiz,
+        bestFaultHunt: clean.bestFaultHunt,
+        totalRounds: clean.totalRounds,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(statsRef, {
+        bestQuiz: clean.bestQuiz,
+        bestFaultHunt: clean.bestFaultHunt,
+        totalRounds: clean.totalRounds,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+

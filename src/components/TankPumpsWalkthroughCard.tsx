@@ -1,11 +1,13 @@
 import React from 'react';
-import { CheckCircle2, Play, X } from 'lucide-react';
+import { CheckCircle2, Pause, Play, X } from 'lucide-react';
 import { SimulationState } from '../scene/types';
 import { TANK_PUMPS_WALKTHROUGH_STEPS } from '../data/tankPumpsWalkthroughSteps';
 
 interface TankPumpsWalkthroughCardProps {
   step: number;
   sim: SimulationState;
+  paused?: boolean;
+  onTogglePause?: () => void;
   onExecuteStep: (stepIdx: number) => void;
   onPrev: () => void;
   onNext: () => void;
@@ -15,6 +17,8 @@ interface TankPumpsWalkthroughCardProps {
 export const TankPumpsWalkthroughCard: React.FC<TankPumpsWalkthroughCardProps> = ({
   step,
   sim,
+  paused = false,
+  onTogglePause,
   onExecuteStep,
   onPrev,
   onNext,
@@ -29,7 +33,7 @@ export const TankPumpsWalkthroughCard: React.FC<TankPumpsWalkthroughCardProps> =
   return (
     <div
       dir="rtl"
-      className="pointer-events-auto w-[min(268px,calc(100vw-24px))] rounded-2xl border-2 border-amber-400/90 bg-stone-950/96 p-2.5 shadow-2xl space-y-1.5"
+      className="pointer-events-auto w-[min(276px,calc(100vw-24px))] rounded-2xl border-2 border-amber-400/90 bg-stone-950/96 p-2.5 shadow-2xl space-y-1.5"
       onClick={(e) => e.stopPropagation()}
     >
       <div className="flex items-center justify-between gap-1.5 border-b border-stone-800 pb-1">
@@ -37,14 +41,32 @@ export const TankPumpsWalkthroughCard: React.FC<TankPumpsWalkthroughCardProps> =
           <Play className="h-3.5 w-3.5 fill-current shrink-0" />
           <span>مضخات الخزانات · {step + 1} / {total}</span>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded-lg p-1 text-stone-400 hover:bg-stone-800 hover:text-white cursor-pointer"
-          aria-label="إنهاء محاكاة مضخات الخزانات"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
+        <div className="flex items-center gap-1">
+          {onTogglePause && (
+            <button
+              type="button"
+              onClick={onTogglePause}
+              className={`flex items-center gap-1 rounded-lg border px-1.5 py-0.5 text-[10px] font-bold cursor-pointer transition-colors ${
+                paused
+                  ? 'border-emerald-500/80 bg-emerald-950/80 text-emerald-200 hover:bg-emerald-900'
+                  : 'border-amber-500/70 bg-stone-800 text-amber-200 hover:bg-stone-700'
+              }`}
+              title={paused ? 'استئناف المحاكاة' : 'إيقاف مؤقت لتنفيذ أوامر يدوية'}
+              aria-label={paused ? 'استئناف المحاكاة' : 'إيقاف مؤقت'}
+            >
+              {paused ? <Play className="h-3 w-3 fill-current" /> : <Pause className="h-3 w-3" />}
+              <span>{paused ? 'استئناف' : 'إيقاف مؤقت'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1 text-stone-400 hover:bg-stone-800 hover:text-white cursor-pointer"
+            aria-label="إنهاء محاكاة مضخات الخزانات"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
       </div>
 
       <div className="space-y-0.5">

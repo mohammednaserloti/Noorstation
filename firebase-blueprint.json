@@ -100,6 +100,54 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ChallengeStats": {
+      "title": "ChallengeStats",
+      "description": "Compact per-user best scores and records for NOOR SIMU Challenge Mode (Quiz and Fault Hunt).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning user (immutable).",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "schemaVersion": {
+          "type": "integer",
+          "description": "ChallengeStats schema version (currently 1)."
+        },
+        "bestQuiz": {
+          "type": "object",
+          "description": "Best 10-question quiz score, correct count (0..10), and fastest completion time per difficulty (beginner, intermediate, expert)."
+        },
+        "bestFaultHunt": {
+          "type": "object",
+          "description": "Best open-ended Fault Hunt score, best streak, and resolved count per difficulty (beginner, intermediate, expert)."
+        },
+        "totalRounds": {
+          "type": "integer",
+          "description": "Total completed challenge rounds across quiz and fault hunt (0..100000)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of initial stats creation (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last stats update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "schemaVersion",
+        "bestQuiz",
+        "bestFaultHunt",
+        "totalRounds",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -110,6 +158,10 @@
     "/users/{userId}/saves/{saveId}": {
       "schema": { "$ref": "#/entities/StationSnapshot" },
       "description": "User-owned station simulation snapshot (e.g. saves/latest) storing native simulation state and preferences."
+    },
+    "/users/{userId}/challengeStats/{statsId}": {
+      "schema": { "$ref": "#/entities/ChallengeStats" },
+      "description": "Verified-owner best Challenge Mode scores document (challengeStats/best)."
     }
   }
 }

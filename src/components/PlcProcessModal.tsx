@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BellOff,
@@ -6,6 +6,7 @@ import {
   Cpu,
   Focus,
   Gauge,
+  HelpCircle,
   Network,
   Play,
   Power,
@@ -104,6 +105,119 @@ function toneForLimit(val: number, alarm: number, trip: number): string {
   return 'text-emerald-300 bg-slate-950/90 border-slate-700';
 }
 
+interface PlcCommandHelp {
+  titleAr: string;
+  tag?: string;
+  purposeAr: string;
+  detailsAr: string;
+  warningAr?: string;
+}
+
+const MOV_ROLE_MAP: Record<PlcMovId, { label: string; role: string; pairHint: string }> = {
+  mov_001: { label: 'MOV-001', role: 'مدخل سترينر A (سحب P-101A)', pairHint: 'إنترلوك سحب مباشر لمضخة التعزيز P-101A' },
+  mov_002: { label: 'MOV-002', role: 'دفع مضخة التعزيز P-101A', pairHint: 'إنترلوك دفع لمضخة التعزيز P-101A باتجاه خط المضخات الرئيسية' },
+  mov_003: { label: 'MOV-003', role: 'مدخل سترينر B (سحب P-101B)', pairHint: 'إنترلوك سحب مباشر لمضخة التعزيز P-101B' },
+  mov_004: { label: 'MOV-004', role: 'دفع مضخة التعزيز P-101B', pairHint: 'إنترلوك دفع لمضخة التعزيز P-101B باتجاه خط المضخات الرئيسية' },
+  mov_005: { label: 'MOV-005', role: 'خط الإرجاع للخزانات (Recirculation)', pairHint: 'يعيد تدوير النفط الخام نحو خزانات الجريان عند الحاجة لتقليل الضغط أو التشغيل التجريبي' },
+  mov_006: { label: 'MOV-006', role: 'سحب المضخة الرئيسية P-102A', pairHint: 'إنترلوك سحب إلزامي لتشغيل المضخة الرئيسية P-102A' },
+  mov_007: { label: 'MOV-007', role: 'تصدير المضخة الرئيسية P-102A', pairHint: 'إنترلوك دفع/تصدير المضخة الرئيسية P-102A باتجاه خط البزركان' },
+  mov_008: { label: 'MOV-008', role: 'سحب المضخة الرئيسية P-102B', pairHint: 'إنترلوك سحب إلزامي لتشغيل المضخة الرئيسية P-102B' },
+  mov_009: { label: 'MOV-009', role: 'تصدير المضخة الرئيسية P-102B', pairHint: 'إنترلوك دفع/تصدير المضخة الرئيسية P-102B باتجاه خط البزركان' },
+};
+
+function getMovCommandHelp(id: PlcMovId, isOpen: boolean): PlcCommandHelp {
+  const info = MOV_ROLE_MAP[id];
+  return {
+    titleAr: isOpen ? `إغلاق الصمام الكهربائي ${info.label}` : `فتح الصمام الكهربائي ${info.label}`,
+    tag: `${info.label} · ${isOpen ? 'CLOSE CMD' : 'OPEN CMD'}`,
+    purposeAr: info.role,
+    detailsAr: `${info.pairHint}. دلالة ألوان الصمام في اللوحة: الأخضر مفتوح (OPEN)، الأحمر مغلق (CLS)، الأصفر عدم تطابق أو حركة انتقالية (MIS)، البنفسجي عطل (FLT).`,
+    warningAr: 'يتطلب تغذية واصلة من SWB-01 / PMCC-01 وأن لا تكون لوحة PLC على الوضع OFF.',
+  };
+}
+
+function getMovRemoteHelp(id: PlcMovId, isRemote: boolean): PlcCommandHelp {
+  const info = MOV_ROLE_MAP[id];
+  return {
+    titleAr: `تبديل وضع التحكم ${isRemote ? 'إلى محلي' : 'إلى عن بُعد'} (${info.label})`,
+    tag: `${info.label} · ${isRemote ? 'REM → LOC' : 'LOC → REM'}`,
+    purposeAr: `التبديل بين تحكم غرفة السيطرة (REMOTE) والتحكم الميداني المباشر بجانب الصمام (LOCAL).`,
+    detailsAr: `الوضع الحالي: ${isRemote ? 'REMOTE (يمكن إرسال أوامر الفتح والإغلاق من لوحة PLC)' : 'LOCAL (أوامر اللوحة محجوبة للصيانة الميدانية)'}.`,
+  };
+}
+
+function getPumpRemoteHelp(id: PlcPumpId, isRemote: boolean): PlcCommandHelp {
+  const isMain = id === 'p102a' || id === 'p102b';
+  const tag = id.toUpperCase().replace('P', 'P-');
+  return {
+    titleAr: `وضع تحكم المضخة ${tag} (${isRemote ? 'REMOTE' : 'LOCAL'})`,
+    tag: `${tag} · ${isMain ? '615 kW VSD' : '132 kW 400V'}`,
+    purposeAr: 'تحديد جهة السماح بتشغيل وإيقاف المضخة بين غرفة السيطرة PLC والموقع الميداني.',
+    detailsAr: isRemote
+      ? 'المضخة حالياً على REMOTE (جاهزة للتشغيل من شاشة PLC). الضغط يبدّلها إلى LOCAL.'
+      : 'المضخة حالياً على LOCAL (يُمنع تشغيلها عن بُعد لحماية فريق الصيانة). الضغط يبدّلها إلى REMOTE.',
+  };
+}
+
+function getPumpStartHelp(id: PlcPumpId): PlcCommandHelp {
+  const isMain = id === 'p102a' || id === 'p102b';
+  const L = isMain ? PROGETTI_PUMP_LIMITS.main : PROGETTI_PUMP_LIMITS.booster;
+  const tag = id.toUpperCase().replace('P', 'P-');
+  const interlocks: Record<PlcPumpId, string> = {
+    p101a: 'فتح MOV-001 و MOV-002 + وجود تغذية 400V + وضع REMOTE + خلو من أعطال الاهتزاز والحرارة.',
+    p101b: 'فتح MOV-003 و MOV-004 + وجود تغذية 400V + وضع REMOTE + خلو من أعطال الحماية.',
+    p102a: 'تشغيل مضخة تعزيز (Booster) + فتح MOV-006 و MOV-007 + تغذية 11kV VSD + وضع REMOTE.',
+    p102b: 'تشغيل مضخة تعزيز (Booster) + فتح MOV-008 و MOV-009 + تغذية 11kV VSD + وضع REMOTE.',
+  };
+  return {
+    titleAr: `تشغيل المضخة ${tag}`,
+    tag: `${tag} · START (${L.powerKw} kW)`,
+    purposeAr: isMain
+      ? `بدء ضخ النفط الخام للتصدير عبر وحدة تغيير السرعة (${L.voltage} · ${L.model}).`
+      : `رفع ضغط السحب القادم من الخزانات لتغذية المضخات الرئيسية (${L.voltage} · ${L.model}).`,
+    detailsAr: `حدود الحماية التلقائية (Trip): الاهتزاز إنذار ${L.vibAlarmMmS} / فصل ${L.vibTripMmS} mm/s، حرارة بيرنك المضخة إنذار ${L.pumpBrgAlarmC} / فصل ${L.pumpBrgTripC}°C، حرارة الملفات إنذار ${L.windingAlarmC} / فصل ${L.windingTripC}°C.`,
+    warningAr: `شروط الإنترلوك قبل التشغيل: ${interlocks[id]}`,
+  };
+}
+
+function getPumpStopHelp(id: PlcPumpId): PlcCommandHelp {
+  const isMain = id === 'p102a' || id === 'p102b';
+  const tag = id.toUpperCase().replace('P', 'P-');
+  return {
+    titleAr: `إيقاف المضخة ${tag}`,
+    tag: `${tag} · STOP`,
+    purposeAr: 'إرسال أمر إيقاف فوري وآمن للمضخة وتصفير التيار والسرعة.',
+    detailsAr: isMain
+      ? 'يوقف دفع المضخة الرئيسية ويخفّض معدل التصدير FT-018A/B.'
+      : 'يوقف مضخة التعزيز ويخفّض ضغط السحب للمضخات الرئيسية.',
+    warningAr: !isMain
+      ? 'إيقاف مضخة التعزيز الوحيدة أثناء عمل مضخة رئيسية قد يسبب فقدان ضغط السحب وتوقف التصدير.'
+      : undefined,
+  };
+}
+
+const MODE_HELP: Record<'off' | 'manual' | 'auto', PlcCommandHelp> = {
+  off: {
+    titleAr: 'وضع الإيقاف الكلي للوحة (OFF)',
+    tag: 'PLC MODE · OFF',
+    purposeAr: 'إيقاف جميع المضخات ومنع تنفيذ أي أوامر تشغيل أو حركة صمامات من لوحة PLC.',
+    detailsAr: 'يُصفّر تيار وسرعة جميع المضخات ويوقف عمليات الضخ وإرجاع النفط (Recirculation) فوراً.',
+    warningAr: 'استخدمه عند الإطفاء الكامل أو الطوارئ أو العزل التشغيلي.',
+  },
+  manual: {
+    titleAr: 'الوضع اليدوي (MANUAL)',
+    tag: 'PLC MODE · MAN',
+    purposeAr: 'منح المشغّل تحكماً فردياً مباشراً بكل صمام MOV وبكل مضخة مع بقاء حمايات الإنترلوك فعالة.',
+    detailsAr: 'مناسب لتسلسل التشغيل خطوة بخطوة واختبار الصمامات أو المضخات بشكل مستقل.',
+  },
+  auto: {
+    titleAr: 'الوضع التلقائي (AUTO)',
+    tag: 'PLC MODE · AUTO',
+    purposeAr: 'السماح لمنظومة PLC بتنسيق عمل المضخات والصمامات وحسابات التصدير وفق المتطلبات التشغيلية.',
+    detailsAr: 'تظل جميع حدود الحماية التلقائية والإنترلوكات نشطة بالكامل.',
+  },
+};
+
 export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
   open,
   sim,
@@ -117,7 +231,66 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<PlcTabId>('process');
   const [selectedInfo, setSelectedInfo] = useState<PanelElementInfo | null>(null);
+  const [activeHelp, setActiveHelp] = useState<PlcCommandHelp | null>(null);
+
+  const lpTimerRef = useRef<number | null>(null);
+  const lpStartRef = useRef<{ x: number; y: number } | null>(null);
+  const lpFiredRef = useRef(false);
+
+  const cancelLongPress = () => {
+    if (lpTimerRef.current !== null) {
+      window.clearTimeout(lpTimerRef.current);
+      lpTimerRef.current = null;
+    }
+    lpStartRef.current = null;
+  };
+
+  useEffect(() => {
+    return () => {
+      if (lpTimerRef.current !== null) {
+        window.clearTimeout(lpTimerRef.current);
+        lpTimerRef.current = null;
+      }
+    };
+  }, []);
+
   if (!open) return null;
+
+  const bindLongPress = (info: PlcCommandHelp) => ({
+    onPointerDown: (e: React.PointerEvent) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      cancelLongPress();
+      lpFiredRef.current = false;
+      lpStartRef.current = { x: e.clientX, y: e.clientY };
+      lpTimerRef.current = window.setTimeout(() => {
+        lpFiredRef.current = true;
+        lpTimerRef.current = null;
+        setActiveHelp(info);
+        try {
+          if ('vibrate' in navigator) navigator.vibrate(25);
+        } catch {
+          // Ignore unavailable vibration API
+        }
+      }, 480);
+    },
+    onPointerMove: (e: React.PointerEvent) => {
+      if (!lpStartRef.current) return;
+      const dx = Math.abs(e.clientX - lpStartRef.current.x);
+      const dy = Math.abs(e.clientY - lpStartRef.current.y);
+      if (dx > 10 || dy > 10) cancelLongPress();
+    },
+    onPointerUp: () => cancelLongPress(),
+    onPointerLeave: () => cancelLongPress(),
+    onPointerCancel: () => cancelLongPress(),
+    onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
+    onClickCapture: (e: React.MouseEvent) => {
+      if (lpFiredRef.current) {
+        e.preventDefault();
+        e.stopPropagation();
+        lpFiredRef.current = false;
+      }
+    },
+  });
 
   const showElInfo = (id: string) => {
     const info = getPlcElementInfo(id, sim);
@@ -185,7 +358,8 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
           <button
             type="button"
             onClick={() => onAction({ type: 'toggle_mov_remote', id })}
-            className={`rounded px-1 py-0.5 text-[9px] font-bold cursor-pointer ${
+            {...bindLongPress(getMovRemoteHelp(id, m.remote))}
+            className={`rounded px-1 py-0.5 text-[9px] font-bold cursor-pointer select-none touch-manipulation ${
               m.remote ? 'bg-sky-700/80 text-sky-100' : 'bg-yellow-500 text-stone-950'
             }`}
           >
@@ -196,8 +370,9 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
         <button
           type="button"
           onClick={() => onAction({ type: 'set_mov', id, open: !isOpen })}
-          className="group relative flex flex-col items-center py-0.5 cursor-pointer"
-          title={`تبديل ${label} (أمر: ${isOpen ? 'OPEN' : 'CLOSE'})`}
+          {...bindLongPress(getMovCommandHelp(id, isOpen))}
+          className="group relative flex flex-col items-center py-0.5 cursor-pointer select-none touch-manipulation"
+          title={`تبديل ${label} (اضغط مطولاً للشرح)`}
         >
           {/* Open/Close Command Indicator Square */}
           <span
@@ -289,7 +464,8 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
           <button
             type="button"
             onClick={() => onAction({ type: 'toggle_pump_remote', id })}
-            className={`rounded-lg border px-1.5 py-0.5 text-[10px] font-bold cursor-pointer ${
+            {...bindLongPress(getPumpRemoteHelp(id, p.remote))}
+            className={`rounded-lg border px-1.5 py-0.5 text-[10px] font-bold cursor-pointer select-none touch-manipulation ${
               p.remote
                 ? 'border-sky-500/70 bg-sky-900/70 text-sky-200'
                 : 'border-yellow-400 bg-yellow-500 text-stone-950'
@@ -316,7 +492,8 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
           <button
             type="button"
             onClick={() => onAction({ type: 'set_pump', id, run: true })}
-            className={`flex-1 min-h-[34px] rounded-lg text-[11px] font-extrabold cursor-pointer transition-colors ${
+            {...bindLongPress(getPumpStartHelp(id))}
+            className={`flex-1 min-h-[34px] rounded-lg text-[11px] font-extrabold cursor-pointer select-none touch-manipulation transition-colors ${
               p.running
                 ? 'bg-emerald-500 text-stone-950'
                 : 'border border-emerald-500/70 bg-emerald-950/60 text-emerald-200 hover:bg-emerald-800/70'
@@ -327,7 +504,8 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
           <button
             type="button"
             onClick={() => onAction({ type: 'set_pump', id, run: false })}
-            className={`flex-1 min-h-[34px] rounded-lg text-[11px] font-extrabold cursor-pointer transition-colors ${
+            {...bindLongPress(getPumpStopHelp(id))}
+            className={`flex-1 min-h-[34px] rounded-lg text-[11px] font-extrabold cursor-pointer select-none touch-manipulation transition-colors ${
               !p.running
                 ? 'border border-red-500/80 bg-red-600 text-white'
                 : 'border border-red-500/60 bg-slate-900 text-red-300 hover:bg-red-950'
@@ -378,7 +556,8 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
               <button
                 type="button"
                 onClick={() => onAction({ type: 'toggle_pump_remote', id })}
-                className={`rounded-lg px-2 py-1 text-[10px] font-bold cursor-pointer ${
+                {...bindLongPress(getPumpRemoteHelp(id, p.remote))}
+                className={`rounded-lg px-2 py-1 text-[10px] font-bold cursor-pointer select-none touch-manipulation ${
                   p.remote ? 'bg-sky-700 text-white' : 'bg-yellow-400 text-stone-950'
                 }`}
               >
@@ -387,14 +566,16 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
               <button
                 type="button"
                 onClick={() => onAction({ type: 'set_pump', id, run: true })}
-                className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[10px] font-extrabold text-white cursor-pointer"
+                {...bindLongPress(getPumpStartHelp(id))}
+                className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[10px] font-extrabold text-white cursor-pointer select-none touch-manipulation"
               >
                 START
               </button>
               <button
                 type="button"
                 onClick={() => onAction({ type: 'set_pump', id, run: false })}
-                className="rounded-lg bg-red-600 px-2.5 py-1 text-[10px] font-extrabold text-white cursor-pointer"
+                {...bindLongPress(getPumpStopHelp(id))}
+                className="rounded-lg bg-red-600 px-2.5 py-1 text-[10px] font-extrabold text-white cursor-pointer select-none touch-manipulation"
               >
                 STOP
               </button>
@@ -496,7 +677,8 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
               <button
                 type="button"
                 onClick={() => onAction({ type: 'toggle_pump_remote', id })}
-                className={`rounded-lg px-2 py-1 text-[10px] font-bold cursor-pointer ${
+                {...bindLongPress(getPumpRemoteHelp(id, p.remote))}
+                className={`rounded-lg px-2 py-1 text-[10px] font-bold cursor-pointer select-none touch-manipulation ${
                   p.remote ? 'bg-sky-700 text-white' : 'bg-yellow-400 text-stone-950'
                 }`}
               >
@@ -505,14 +687,16 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
               <button
                 type="button"
                 onClick={() => onAction({ type: 'set_pump', id, run: true })}
-                className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[10px] font-extrabold text-white cursor-pointer"
+                {...bindLongPress(getPumpStartHelp(id))}
+                className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[10px] font-extrabold text-white cursor-pointer select-none touch-manipulation"
               >
                 START
               </button>
               <button
                 type="button"
                 onClick={() => onAction({ type: 'set_pump', id, run: false })}
-                className="rounded-lg bg-red-600 px-2.5 py-1 text-[10px] font-extrabold text-white cursor-pointer"
+                {...bindLongPress(getPumpStopHelp(id))}
+                className="rounded-lg bg-red-600 px-2.5 py-1 text-[10px] font-extrabold text-white cursor-pointer select-none touch-manipulation"
               >
                 STOP
               </button>
@@ -560,7 +744,15 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
               )}
               {/* SIC-010A/B VSD control */}
               <div dir="ltr" className="rounded-lg border border-amber-500/40 bg-slate-950/90 p-2 space-y-1 text-[10px] font-mono-num">
-                <div className="flex items-center justify-between text-amber-300 font-bold">
+                <div
+                  {...bindLongPress({
+                    titleAr: `متحكم السرعة SIC-010${which.toUpperCase()} (VSDS)`,
+                    tag: `SIC-010${which.toUpperCase()} · VSD SPEED SP`,
+                    purposeAr: 'تعديل سرعة دوران المضخة الرئيسية (0% – 100%) عبر محوّل التردد المتغير VSD.',
+                    detailsAr: 'التحكم في السرعة يضبط معدل التدفق (FT-018) وضغط خط التصدير واستهلاك القدرة (kW) بسلاسة دون صدمات هيدروليكية.',
+                  })}
+                  className="flex items-center justify-between text-amber-300 font-bold select-none touch-manipulation cursor-help"
+                >
                   <span>SIC-010{which.toUpperCase()} · VSDS</span>
                   <span>{powerStationLive ? 'VSD READY' : 'NO POWER'}</span>
                 </div>
@@ -950,7 +1142,8 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
                   key={m}
                   type="button"
                   onClick={() => onAction({ type: 'set_mode', mode: m })}
-                  className={`rounded-md px-2 py-1 uppercase cursor-pointer transition-colors ${
+                  {...bindLongPress(MODE_HELP[m])}
+                  className={`rounded-md px-2 py-1 uppercase cursor-pointer select-none touch-manipulation transition-colors ${
                     plc.mode === m
                       ? m === 'off'
                         ? 'bg-red-600 text-white'
@@ -968,12 +1161,18 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
             <button
               type="button"
               onClick={() => onAction({ type: 'toggle_sound' })}
-              className={`flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-bold cursor-pointer ${
+              {...bindLongPress({
+                titleAr: 'كتم أو تشغيل جرس الإنذار (Sound)',
+                tag: 'ALARM HORN',
+                purposeAr: 'التحكم في صوت صافرة التنبيه عند حدوث أعطال أو تجاوز حدود الحماية.',
+                detailsAr: 'كتم الصوت لا يُلغي الإنذار ولا يعالجه؛ تبقى الرسالة نشطة في شريط Alarm Summary حتى يتم الإقرار بها وزوال السبب.',
+              })}
+              className={`flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-bold cursor-pointer select-none touch-manipulation ${
                 plc.soundOn
                   ? 'border-sky-600/80 bg-sky-950/60 text-sky-200'
                   : 'border-slate-700 bg-slate-900 text-slate-400'
               }`}
-              title="كتم / تشغيل صوت الإنذار"
+              title="كتم / تشغيل صوت الإنذار (اضغط مطولاً للشرح)"
             >
               {plc.soundOn ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
               <span>Sound</span>
@@ -982,7 +1181,14 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
             <button
               type="button"
               onClick={() => onAction({ type: 'ack_all' })}
-              className="flex h-8 items-center gap-1 rounded-lg border border-amber-500/70 bg-amber-950/60 px-2.5 text-[11px] font-bold text-amber-200 hover:bg-amber-900/70 cursor-pointer"
+              {...bindLongPress({
+                titleAr: 'الإقرار بجميع الإنذارات (Ack All)',
+                tag: 'ACK ALL',
+                purposeAr: 'تأكيد اطلاع المشغّل على جميع الإنذارات غير المُقرّ بها حالياً.',
+                detailsAr: 'يتحوّل لون الإنذار النشط من الأحمر المتوهج (ON) إلى الكهرماني (ON(ACK)) ويُسجَّل وقت الإقرار في عمود ACK.',
+                warningAr: 'الإقرار بالإنذار لا يزيل العطل الفعلي ولا يُعيد تشغيل المضخات المتوقفة.',
+              })}
+              className="flex h-8 items-center gap-1 rounded-lg border border-amber-500/70 bg-amber-950/60 px-2.5 text-[11px] font-bold text-amber-200 hover:bg-amber-900/70 cursor-pointer select-none touch-manipulation"
             >
               <CheckCheck className="h-3.5 w-3.5" />
               <span>Ack All ({unackedCount})</span>
@@ -991,7 +1197,14 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
             <button
               type="button"
               onClick={() => onAction({ type: 'reset_all' })}
-              className="flex h-8 items-center gap-1 rounded-lg border border-emerald-500/70 bg-emerald-950/60 px-2.5 text-[11px] font-bold text-emerald-200 hover:bg-emerald-900/70 cursor-pointer"
+              {...bindLongPress({
+                titleAr: 'إعادة ضبط الأعطال (Reset All)',
+                tag: 'RESET ALL',
+                purposeAr: 'تصفير جميع إشارات الأعطال المُقفلة (Trips) بعد معالجة السبب الميداني.',
+                detailsAr: 'يزيل أعطال المصافي (PDT 001A/B)، وحرارة الملفات، والاهتزاز العالي، وتسرّب الختم، وعدم تطابق الصمام MOV-005.',
+                warningAr: 'في المحطة الواقعية يُمنع عمل Reset قبل فحص المعدة ميدانياً والتأكد من زوال الخطر.',
+              })}
+              className="flex h-8 items-center gap-1 rounded-lg border border-emerald-500/70 bg-emerald-950/60 px-2.5 text-[11px] font-bold text-emerald-200 hover:bg-emerald-900/70 cursor-pointer select-none touch-manipulation"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>Reset All</span>
@@ -1006,6 +1219,12 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
               <X className="h-4 w-4" />
             </button>
           </div>
+        </div>
+
+        {/* Subtle long-press hint */}
+        <div className="flex items-center justify-center gap-1.5 border-b border-slate-800/80 bg-slate-900/70 px-3 py-1 text-[10px] font-semibold text-amber-300/90">
+          <HelpCircle className="h-3 w-3 shrink-0" />
+          <span>اضغط مطولاً على أي أمر أو زر في اللوحة لعرض شرحه وفائدته وشروط تشغيله</span>
         </div>
 
         {/* Scrollable SCADA Canvas */}
@@ -1044,7 +1263,14 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
               <button
                 type="button"
                 onClick={onTogglePowerStation}
-                className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-extrabold cursor-pointer ${
+                {...bindLongPress({
+                  titleAr: 'قاطع تغذية محطة القدرة (Power Station)',
+                  tag: 'SWB-01 / PMCC-01 BREAKER',
+                  purposeAr: 'توصيل أو فصل التغذية الكهربائية القادمة من جملون Power Station إلى لوحة SWB-01 (11kV) و PMCC-01 (400V).',
+                  detailsAr: 'عند الإغلاق تصل الكهرباء إلى مشغلات الصمامات MOV ومضخات التعزيز (132kW) والمضخات الرئيسية (615kW VSD).',
+                  warningAr: 'يتطلب توفر جهد على القضبان (Bus) من الشبكة الوطنية أو المولدات في بناية الكهرباء.',
+                })}
+                className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-extrabold cursor-pointer select-none touch-manipulation ${
                   sim.powerStationBreakerClosed
                     ? 'bg-emerald-500 text-stone-950'
                     : 'bg-red-600 text-white'
@@ -1318,7 +1544,13 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
                 </button>
                 <div
                   onClick={(e) => { e.stopPropagation(); showElInfo('sic'); }}
-                  className="rounded-lg bg-slate-950/80 px-2.5 py-1.5 flex items-center justify-between gap-1 cursor-pointer hover:ring-1 hover:ring-amber-500"
+                  {...bindLongPress({
+                    titleAr: 'متحكم سرعة المضخة الرئيسية SIC-010A',
+                    tag: 'SIC-010A · VSD SP',
+                    purposeAr: 'تغيير نسبة سرعة المضخة الرئيسية P-102A (35% – 100%) عبر وحدة VSD.',
+                    detailsAr: 'زيادة السرعة ترفع الضغط ومعدل الضخ FT-018A نحو خط البزركان وتزيد من سحب التيار والقدرة.',
+                  })}
+                  className="rounded-lg bg-slate-950/80 px-2.5 py-1.5 flex items-center justify-between gap-1 cursor-pointer select-none hover:ring-1 hover:ring-amber-500"
                 >
                   <Gauge className="h-3.5 w-3.5 text-amber-400 shrink-0" />
                   <span className="text-slate-400">SIC-010A</span>
@@ -1328,6 +1560,7 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
                     max={100}
                     step={5}
                     value={plc.sic010a}
+                    onPointerDown={(e) => e.stopPropagation()}
                     onChange={(e) => onAction({ type: 'set_sic', which: 'a', value: Number(e.target.value) })}
                     className="w-14 accent-amber-400 cursor-pointer"
                   />
@@ -1353,7 +1586,15 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
                       key={f.key}
                       type="button"
                       onClick={() => onAction({ type: 'set_fault', key: f.key, active: !f.active })}
-                      className={`rounded-xl border px-2 py-2 text-center font-bold cursor-pointer transition-colors ${
+                      {...bindLongPress({
+                        titleAr: `محاكاة عطل: ${f.label}`,
+                        tag: 'FAULT SIMULATION',
+                        purposeAr: 'تفعيل أو إيقاف هذا العطل يدوياً لتدريب المشغّل على تشخيص الإنذارات والاستجابة لها.',
+                        detailsAr: f.active
+                          ? 'العطل مفعّل حالياً؛ الضغط يزيله، كما يمكنك إزالته عبر زر Reset All بعد الفحص.'
+                          : 'عند التفعيل يظهر إنذار في Alarm Summary وتُفعّل حماية الفصل (Trip) إن تجاوز الحد المسموح.',
+                      })}
+                      className={`rounded-xl border px-2 py-2 text-center font-bold cursor-pointer select-none touch-manipulation transition-colors ${
                         f.active
                           ? 'border-purple-400 bg-purple-900/80 text-purple-100'
                           : 'border-slate-700 bg-slate-950/70 text-slate-300 hover:bg-slate-800'
@@ -1447,6 +1688,75 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
           ))}
         </div>
       </div>
+
+      {/* Long-press Command Help Overlay */}
+      {activeHelp && (
+        <div
+          dir="rtl"
+          onClick={(e) => {
+            e.stopPropagation();
+            setActiveHelp(null);
+          }}
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-stone-950/75 p-4 backdrop-blur-[2px]"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-amber-500/70 bg-stone-950 text-stone-100 shadow-2xl overflow-hidden"
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-stone-800 bg-gradient-to-l from-stone-900 via-amber-950/40 to-stone-900 px-4 py-3">
+              <div className="space-y-1">
+                {activeHelp.tag && (
+                  <div
+                    dir="ltr"
+                    className="inline-block rounded bg-amber-500/20 border border-amber-500/40 px-1.5 py-0.5 font-mono-num text-[10px] font-bold text-amber-300"
+                  >
+                    {activeHelp.tag}
+                  </div>
+                )}
+                <div className="flex items-center gap-1.5 text-sm font-black text-white">
+                  <HelpCircle className="h-4 w-4 text-amber-400 shrink-0" />
+                  <span>{activeHelp.titleAr}</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveHelp(null)}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-stone-700 bg-stone-900 text-stone-300 hover:bg-stone-800 hover:text-white cursor-pointer"
+                aria-label="إغلاق شرح الأمر"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2.5 px-4 py-3.5 text-xs leading-relaxed">
+              <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-2.5">
+                <div className="mb-1 text-[10px] font-extrabold text-sky-300">الغرض والفائدة</div>
+                <p className="text-slate-100">{activeHelp.purposeAr}</p>
+              </div>
+
+              <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-2.5">
+                <div className="mb-1 text-[10px] font-extrabold text-emerald-300">كيف يعمل وتفاصيل التشغيل</div>
+                <p className="text-slate-200">{activeHelp.detailsAr}</p>
+              </div>
+
+              {activeHelp.warningAr && (
+                <div className="flex items-start gap-2 rounded-xl border border-amber-500/50 bg-amber-950/40 p-2.5 text-amber-200">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                  <p>{activeHelp.warningAr}</p>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setActiveHelp(null)}
+                className="w-full rounded-xl bg-amber-500 py-2 text-xs font-black text-stone-950 hover:bg-amber-400 cursor-pointer transition-colors"
+              >
+                فهمت
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

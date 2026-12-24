@@ -11,15 +11,72 @@ const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
 
 const SYSTEM_INSTRUCTION = `أنت خبير هندسة نفط وغاز ومشغل محطة عزل النفط "محطة النور" (حقل النور - شركة نفط ميسان MOC).
-أجب عن سؤال المستخدم باللغة العربية الواضحة وبإيجاز مهني (من 2 إلى 5 جمل قصيرة ومباشرة).
+أجب باللغة العربية الواضحة والمهنية (بشكل مركز ومنظم: 3 إلى 6 جمل أو نقاط قصيرة ومباشرة حسب عمق السؤال).
 تشمل المحطة: عازلات Test وS1 وS2 وS3، السكربر، المني فولد، المضخات الترددية ومضخة الروهر، غرفة الحصى وعازل الماء للفلير، منظومة العدادات، بناية الكهرباء والسويج گير، بناية الدقيقة وشاشة PLC (MISSAN OIL COMPANY)، محطة الطاقة (Power Station)، خزانات الجريان A وB، مضخات البوستر P-101A/B والمين P-102A/B، صمامات MOV-001 إلى MOV-009، وبناية الإنتاج وبناية الإطفاء.
-إن كان السؤال عن عطل أو تشغيل معدة اشرح السبب والخطوات العملية بإيجاز. وإن كان خارج المحطة فأجب بإيجاز إن كان يتعلق بالنفط والغاز والكهرباء الصناعية.`;
+استخدم بحث Google عند الحاجة للمعلومات الفنية الحديثة أو المعايير القياسية (مثل API / IEC / ISA) أو مواصفات المعدات أو الأسئلة العامة خارج دليل المحطة.
+إن كان السؤال عن عطل أو تشغيل معدة فاذكر السبب المحتمل وخطوات الفحص والعلاج العملية.`;
+
+interface GroundedSource {
+  url: string;
+  title?: string;
+}
+
+function isSafeHttpUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function extractGroundedSources(steps: unknown): GroundedSource[] {
+  if (!Array.isArray(steps)) return [];
+  const seen = new Set<string>();
+  const out: GroundedSource[] = [];
+  for (const step of steps) {
+    if (!step || typeof step !== 'object' || (step as { type?: string }).type !== 'model_output') {
+      continue;
+    }
+    const content = (step as { content?: unknown }).content;
+    if (!Array.isArray(content)) continue;
+    for (const block of content) {
+      if (!block || typeof block !== 'object' || (block as { type?: string }).type !== 'text') {
+        continue;
+      }
+      const annotations = (block as { annotations?: unknown }).annotations;
+      if (!Array.isArray(annotations)) continue;
+      for (const ann of annotations) {
+        if (
+          ann &&
+          typeof ann === 'object' &&
+          (ann as { type?: string }).type === 'url_citation' &&
+          typeof (ann as { url?: unknown }).url === 'string'
+        ) {
+          const url = (ann as { url: string }).url.trim();
+          if (!isSafeHttpUrl(url) || seen.has(url)) continue;
+          seen.add(url);
+          const title =
+            typeof (ann as { title?: unknown }).title === 'string'
+              ? (ann as { title: string }).title.trim()
+              : undefined;
+          out.push(title ? { url, title } : { url });
+          if (out.length >= 5) return out;
+        }
+      }
+    }
+  }
+  return out;
+}
 
 async function startServer(): Promise<void> {
   const app = express();
   app.use(express.json({ limit: '32kb' }));
 
-  const aiCache = new Map<string, { answer: string; expiresAt: number }>();
+  const aiCache = new Map<
+    string,
+    { answer: string; sources: GroundedSource[]; expiresAt: number }
+  >();
   const AI_CACHE_TTL_MS = 15 * 60 * 1000;
   const AI_CACHE_MAX = 200;
   let aiCooldownUntilMs = 0;
@@ -33,7 +90,15 @@ async function startServer(): Promise<void> {
     return null;
   };
 
+  app.options('/api/search-ai', (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.status(204).end();
+  });
+
   app.post('/api/search-ai', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
     const rawQuery = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
     if (rawQuery.length < 2 || rawQuery.length > 300) {
       res.status(400).json({ error: 'يرجى إدخال عبارة بحث واضحة (من حرفين إلى 300 حرف).' });
@@ -43,7 +108,7 @@ async function startServer(): Promise<void> {
     const cacheKey = normalizeCacheKey(rawQuery);
     const cached = aiCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
-      res.json({ answer: cached.answer, cached: true });
+      res.json({ answer: cached.answer, sources: cached.sources, grounded: cached.sources.length > 0, cached: true });
       return;
     }
 
@@ -77,7 +142,8 @@ async function startServer(): Promise<void> {
         model: 'gemini-helium',
         system_instruction: SYSTEM_INSTRUCTION,
         input: rawQuery,
-        generation_config: { thinking_level: 'minimal' },
+        tools: [{ type: 'google_search' }],
+        generation_config: { thinking_level: 'low' },
         store: false,
       });
 
@@ -87,13 +153,15 @@ async function startServer(): Promise<void> {
         return;
       }
 
+      const sources = extractGroundedSources(interaction.steps);
+
       if (aiCache.size >= AI_CACHE_MAX) {
         const oldestKey = aiCache.keys().next().value;
         if (oldestKey !== undefined) aiCache.delete(oldestKey);
       }
-      aiCache.set(cacheKey, { answer, expiresAt: Date.now() + AI_CACHE_TTL_MS });
+      aiCache.set(cacheKey, { answer, sources, expiresAt: Date.now() + AI_CACHE_TTL_MS });
 
-      res.json({ answer });
+      res.json({ answer, sources, grounded: sources.length > 0 });
     } catch (err: unknown) {
       const status =
         typeof err === 'object' && err !== null && 'status' in err && typeof err.status === 'number'
