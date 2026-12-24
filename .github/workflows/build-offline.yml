@@ -347,7 +347,7 @@ jobs:
                 let rootGradle = fs.readFileSync(rootGradlePath, 'utf8');
                 if (!rootGradle.includes('com.google.gms:google-services')) {
                   rootGradle = rootGradle.replace(
-                    /(dependencies\s*\{)/,
+                    /(buildscript\s*\{[\s\S]*?dependencies\s*\{)/,
                     "$1\n        classpath 'com.google.gms:google-services:4.4.2'"
                   );
                   fs.writeFileSync(rootGradlePath, rootGradle, 'utf8');
@@ -361,7 +361,7 @@ jobs:
                   fs.writeFileSync(appGradlePath, appGradle, 'utf8');
                 }
               }
-            EOF
+          EOF
           fi
           npx @capacitor/assets generate --android --iconBackgroundColor '#ffffff' --splashBackgroundColor '#ffffff'
           npx cap sync android
