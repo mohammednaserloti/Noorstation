@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "981535742214",
+    "project_id": "noor-simu",
+    "storage_bucket": "noor-simu.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:981535742214:android:03af4cc674ade306c72687",
+        "android_client_info": {
+          "package_name": "com.alnoor.gasstation"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB8nSSR88i7k0WbxE4DYwPwHJJgN9Awmuo"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
