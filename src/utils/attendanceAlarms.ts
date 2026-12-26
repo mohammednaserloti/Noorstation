@@ -22,38 +22,39 @@ export const ATTENDANCE_TONES: AttendanceToneOption[] = [
     id: 'default',
     labelAr: 'افتراضية',
     descAr: 'نغمة الهاتف الأساسية',
-    channelId: 'noor_simu_att_default_v2',
+    channelId: 'noor_simu_att_default_v3',
+    previewUrl: './sounds/alarm_chime.wav',
   },
   {
     id: 'chime',
     labelAr: 'رنين هادئ',
     descAr: 'نغمة لطيفة وواضحة',
-    channelId: 'noor_simu_att_chime_v2',
-    androidSound: 'alarm_chime',
+    channelId: 'noor_simu_att_chime_v3',
+    androidSound: 'alarm_chime.wav',
     previewUrl: './sounds/alarm_chime.wav',
   },
   {
     id: 'bell',
     labelAr: 'جرس عمل',
     descAr: 'رنتان واضحتان',
-    channelId: 'noor_simu_att_bell_v2',
-    androidSound: 'alarm_bell',
+    channelId: 'noor_simu_att_bell_v3',
+    androidSound: 'alarm_bell.wav',
     previewUrl: './sounds/alarm_bell.wav',
   },
   {
     id: 'alert',
     labelAr: 'تنبيه قوي',
     descAr: 'مناسب لأجواء الموقع',
-    channelId: 'noor_simu_att_alert_v2',
-    androidSound: 'alarm_alert',
+    channelId: 'noor_simu_att_alert_v3',
+    androidSound: 'alarm_alert.wav',
     previewUrl: './sounds/alarm_alert.wav',
   },
   {
     id: 'vibrate',
     labelAr: 'اهتزاز فقط',
     descAr: 'بدون صوت',
-    channelId: 'noor_simu_att_vibrate_v2',
-    androidSound: 'alarm_silent',
+    channelId: 'noor_simu_att_vibrate_v3',
+    androidSound: 'alarm_silent.wav',
     vibrateOnly: true,
   },
 ];
@@ -64,6 +65,11 @@ const LEGACY_CHANNEL_IDS = [
   'noor_simu_att_bell',
   'noor_simu_att_alert',
   'noor_simu_att_vibrate',
+  'noor_simu_att_default_v2',
+  'noor_simu_att_chime_v2',
+  'noor_simu_att_bell_v2',
+  'noor_simu_att_alert_v2',
+  'noor_simu_att_vibrate_v2',
 ];
 
 export interface AttendanceAlarmSlot {
@@ -457,6 +463,29 @@ export function findNextActiveWorkDay(settings: AttendanceSettings, now: Date = 
   return null;
 }
 
+let activeAlarmRepeatTimer: number | null = null;
+
+export function stopAttendanceAlarmAudio(): void {
+  if (activeAlarmRepeatTimer !== null) {
+    window.clearInterval(activeAlarmRepeatTimer);
+    activeAlarmRepeatTimer = null;
+  }
+  if (activePreviewAudio) {
+    try {
+      activePreviewAudio.pause();
+      activePreviewAudio.currentTime = 0;
+    } catch {
+      // Ignore audio reset error
+    }
+    activePreviewAudio = null;
+  }
+  try {
+    if ('vibrate' in navigator) navigator.vibrate(0);
+  } catch {
+    // Ignore vibrate stop error
+  }
+}
+
 export function previewAttendanceTone(toneId: AttendanceToneId): void {
   const option = getToneOption(toneId);
   if (activePreviewAudio) {
@@ -472,7 +501,7 @@ export function previewAttendanceTone(toneId: AttendanceToneId): void {
   if (option.vibrateOnly) {
     try {
       if ('vibrate' in navigator) {
-        navigator.vibrate([220, 120, 220]);
+        navigator.vibrate([260, 120, 260, 120, 260]);
       }
     } catch {
       // Ignore unsupported vibrate
@@ -483,6 +512,7 @@ export function previewAttendanceTone(toneId: AttendanceToneId): void {
   if (option.previewUrl) {
     try {
       const audio = new Audio(option.previewUrl);
+      audio.volume = 1.0;
       activePreviewAudio = audio;
       void audio.play().catch(() => {
         playFallbackBeep();
@@ -495,6 +525,20 @@ export function previewAttendanceTone(toneId: AttendanceToneId): void {
   }
 
   playFallbackBeep();
+}
+
+export function ringAttendanceAlarmForeground(toneId: AttendanceToneId): void {
+  stopAttendanceAlarmAudio();
+  previewAttendanceTone(toneId);
+  let ringsLeft = 4;
+  activeAlarmRepeatTimer = window.setInterval(() => {
+    ringsLeft -= 1;
+    if (ringsLeft <= 0) {
+      stopAttendanceAlarmAudio();
+      return;
+    }
+    previewAttendanceTone(toneId);
+  }, 4500);
 }
 
 function playFallbackBeep(): void {
@@ -673,6 +717,8 @@ export async function syncAttendanceNotifications(
         title: occ.title,
         body: occ.body,
         channelId: tone.channelId,
+        ...(tone.androidSound ? { sound: tone.androidSound } : {}),
+        autoCancel: true,
         schedule: {
           at: occ.at,
           allowWhileIdle: true,
@@ -734,11 +780,15 @@ export async function sendTestAttendanceNotification(
             title,
             body,
             channelId: tone.channelId,
+            ...(tone.androidSound ? { sound: tone.androidSound } : {}),
+            autoCancel: true,
             schedule: { at: new Date(Date.now() + 800), allowWhileIdle: true },
             extra: { type: 'ATTENDANCE_ALARM_TEST' },
           },
         ],
       });
+      // Also play audibly in foreground so the user immediately hears the chosen tone
+      previewAttendanceTone(toneId);
       return { ok: true, permission };
     } catch (err) {
       console.warn('Native test attendance alarm failed:', err);

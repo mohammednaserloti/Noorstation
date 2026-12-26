@@ -84,8 +84,12 @@ import { APP_UPDATE_VERSION, UPDATE_NOTICE_STORAGE_KEY } from './data/updateNote
 import { AttendanceAlarmModal } from './components/AttendanceAlarmModal';
 import {
   type AttendanceSettings,
+  computeAlarmPreview,
   hasAnyEnabledAlarm,
+  isAttendanceWorkDay,
   loadAttendanceSettings,
+  ringAttendanceAlarmForeground,
+  stopAttendanceAlarmAudio,
   syncAttendanceNotifications,
 } from './utils/attendanceAlarms';
 import { TankPumpsWalkthroughCard } from './components/TankPumpsWalkthroughCard';
@@ -310,6 +314,14 @@ export default function App() {
   const [faultLogs, setFaultLogs] = useState<FaultHuntLogEntry[]>([]);
   const [challengeReport, setChallengeReport] = useState<ChallengeReportSummary | null>(null);
   const [showAttendanceModal, setShowAttendanceModal] = useState(false);
+  const [searchModalOpen, setSearchModalOpen] = useState(false);
+  const [ringingAlarm, setRingingAlarm] = useState<{
+    label: string;
+    kind: 'start' | 'grace';
+    timeStr: string;
+    note: string;
+  } | null>(null);
+  const firedAlarmKeysRef = useRef<Set<string>>(new Set());
   const [attendanceSettings, setAttendanceSettings] = useState<AttendanceSettings>(() =>
     loadAttendanceSettings(),
   );
@@ -351,9 +363,84 @@ export default function App() {
 
   useEffect(() => {
     engineRef.current?.setRenderPaused(
-      showAttendanceModal || showUpdateNotice || Boolean(incomingPushMessage),
+      searchModalOpen ||
+        showTroubleshooting ||
+        showSymbolsGuide ||
+        showPlcModal ||
+        showUpsModal ||
+        showPowerPanelModal ||
+        showRuhrModal ||
+        showAttendanceModal ||
+        showUpdateNotice ||
+        Boolean(incomingPushMessage) ||
+        Boolean(ringingAlarm),
     );
-  }, [showAttendanceModal, showUpdateNotice, incomingPushMessage]);
+  }, [
+    searchModalOpen,
+    showTroubleshooting,
+    showSymbolsGuide,
+    showPlcModal,
+    showUpsModal,
+    showPowerPanelModal,
+    showRuhrModal,
+    showAttendanceModal,
+    showUpdateNotice,
+    incomingPushMessage,
+    ringingAlarm,
+  ]);
+
+  // Foreground in-app alarm watcher so alarms ALWAYS ring aloud if the app is open when due
+  useEffect(() => {
+    if (!hasAnyEnabledAlarm(attendanceSettings)) return undefined;
+    const checkNow = () => {
+      const now = new Date();
+      if (!isAttendanceWorkDay(now, attendanceSettings)) return;
+      const curMin = now.getHours() * 60 + now.getMinutes();
+      const dayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+
+      for (const slot of attendanceSettings.alarms) {
+        if (!slot.enabled) continue;
+        const preview = computeAlarmPreview(slot);
+        if (!preview.valid) continue;
+
+        const startKey = `${dayKey}-${slot.id}-start-${preview.startStr}`;
+        if (preview.startMinutes === curMin && !firedAlarmKeysRef.current.has(startKey)) {
+          firedAlarmKeysRef.current.add(startKey);
+          ringAttendanceAlarmForeground(attendanceSettings.toneId);
+          setRingingAlarm({
+            label: slot.label,
+            kind: 'start',
+            timeStr: preview.startStr,
+            note:
+              preview.graceMinutes > 0
+                ? `مدة السماحية ${preview.graceMinutes} دقيقة وتنتهي الساعة ${preview.endStr}`
+                : 'حان وقت تسجيل البصمة الآن!',
+          });
+          return;
+        }
+
+        if (preview.hasReminder && preview.reminderStr) {
+          const remMin = preview.reminderMinutesTotal % 1440;
+          const remKey = `${dayKey}-${slot.id}-grace-${preview.reminderStr}`;
+          if (remMin === curMin && !firedAlarmKeysRef.current.has(remKey)) {
+            firedAlarmKeysRef.current.add(remKey);
+            ringAttendanceAlarmForeground(attendanceSettings.toneId);
+            setRingingAlarm({
+              label: slot.label,
+              kind: 'grace',
+              timeStr: preview.reminderStr,
+              note: `تبقى ${preview.remindBeforeEndMinutes} دقيقة فقط قبل انتهاء مهلة البصمة الساعة ${preview.endStr}!`,
+            });
+            return;
+          }
+        }
+      }
+    };
+
+    checkNow();
+    const timer = window.setInterval(checkNow, 10000);
+    return () => window.clearInterval(timer);
+  }, [attendanceSettings]);
 
   useEffect(() => {
     if (!attendanceToast) return;
@@ -2338,6 +2425,7 @@ export default function App() {
               {/* Merged Search + Operational Problems & Solutions */}
               <SearchAndTroubleshootingBar
                 sim={simState}
+                onOpenChange={setSearchModalOpen}
                 onSelectEquipment={(eqId) => handleFocusAndInspect(eqId)}
                 onOpenTroubleshooting={(problemId) => {
                   if (guidedCalibration) {
@@ -3525,6 +3613,43 @@ export default function App() {
         onSavedToast={(text, tone) => setAttendanceToast({ text, tone })}
         onClose={() => setShowAttendanceModal(false)}
       />
+
+      {ringingAlarm && (
+        <div
+          dir="rtl"
+          className="pointer-events-auto fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-4"
+        >
+          <div className="w-full max-w-sm rounded-2xl border-2 border-amber-400 bg-stone-950 p-5 text-center shadow-2xl space-y-3.5">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-amber-500/20 border border-amber-400 text-amber-300 animate-pulse">
+              <Bell className="h-7 w-7" />
+            </div>
+            <div className="space-y-1">
+              <div className="text-xs font-bold text-amber-300">
+                {ringingAlarm.kind === 'grace' ? 'تنبيه قبل انتهاء السماحية' : 'منبه بصمة الدوام'}
+              </div>
+              <h3 className="text-lg font-black text-white">
+                {ringingAlarm.label}
+              </h3>
+              <div className="font-mono-num text-2xl font-black text-emerald-300">
+                {ringingAlarm.timeStr}
+              </div>
+              <p className="text-xs text-stone-300 leading-relaxed pt-1">
+                {ringingAlarm.note}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                stopAttendanceAlarmAudio();
+                setRingingAlarm(null);
+              }}
+              className="w-full min-h-[46px] rounded-xl bg-amber-500 text-sm font-black text-stone-950 hover:bg-amber-400 cursor-pointer"
+            >
+              إيقاف الصوت
+            </button>
+          </div>
+        </div>
+      )}
 
       {showUpdateNotice && (
         <UpdateNoticeModal

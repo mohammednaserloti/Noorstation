@@ -2673,11 +2673,7 @@ export class StationSceneEngine {
         if (this.appBackgrounded || document.hidden) {
           this.audio.setAppPaused(true);
         }
-        if (this.isSoftwareGl) {
-          this.frameId = window.setTimeout(tick, 180);
-        } else {
-          this.frameId = requestAnimationFrame(tick);
-        }
+        this.frameId = window.setTimeout(tick, 200);
         return;
       }
       const delta = Math.min(0.1, this.clock.getDelta());
