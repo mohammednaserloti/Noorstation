@@ -341,6 +341,7 @@ export default function App() {
     );
     void initLiveUpdater((info) => {
       setReadyOtaUpdate(info);
+      setShowUpdateNotice(true);
     });
     const savedAlarms = loadAttendanceSettings();
     if (hasAnyEnabledAlarm(savedAlarms)) {
