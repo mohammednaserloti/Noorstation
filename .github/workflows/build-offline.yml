@@ -38,8 +38,13 @@ jobs:
           export VITE_AI_API_URL="https://mocnoor.ai.studio"
           npm run build
 
+          if [ -d "dist/assets/aistudio" ]; then
+            find dist/assets/aistudio -type f ! -name 'icon_05b049dc.jpg' ! -name 'Fisher_3582_d0731e6b.jpg' -delete
+          fi
+
           mkdir -p ota_tmp
           (cd dist && zip -rq ../ota_tmp/bundle.zip .)
+          ls -lh ota_tmp/bundle.zip
           unzip -Z1 ota_tmp/bundle.zip | grep -qx 'index.html' || { echo "::error::bundle.zip missing root index.html"; exit 1; }
 
           mkdir -p dist/ota
@@ -204,6 +209,10 @@ jobs:
           export VITE_OTA_FALLBACK_MANIFEST_URL="${FALLBACK_BASE}/update.json"
           export VITE_AI_API_URL="https://mocnoor.ai.studio"
           npm run build
+
+          if [ -d "dist/assets/aistudio" ]; then
+            find dist/assets/aistudio -type f ! -name 'icon_05b049dc.jpg' ! -name 'Fisher_3582_d0731e6b.jpg' -delete
+          fi
 
       - name: Install Capacitor Android & Asset tools (CI only)
         run: npm install --no-save --legacy-peer-deps @capacitor/cli@6.2.0 @capacitor/android@6.2.0 @capacitor/splash-screen@6.0.2 @capacitor/assets@3 sharp

@@ -437,9 +437,11 @@ export const UpdateNoticeModal: React.FC<UpdateNoticeModalProps> = ({
                       {item.title}
                     </div>
                   </div>
-                  <p className="text-[11px] sm:text-xs text-stone-300 leading-relaxed">
-                    {item.detail}
-                  </p>
+                  {item.detail && (
+                    <p className="text-[11px] sm:text-xs text-stone-300 leading-relaxed">
+                      {item.detail}
+                    </p>
+                  )}
                   {item.highlights && item.highlights.length > 0 && (
                     <ul className="space-y-1 pt-0.5 pr-3.5 list-disc text-[11px] text-stone-300/95 leading-relaxed marker:text-amber-400/80">
                       {item.highlights.map((hl) => (
