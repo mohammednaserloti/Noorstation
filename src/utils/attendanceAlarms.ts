@@ -22,40 +22,48 @@ export const ATTENDANCE_TONES: AttendanceToneOption[] = [
     id: 'default',
     labelAr: 'افتراضية',
     descAr: 'نغمة الهاتف الأساسية',
-    channelId: 'noor_simu_att_default',
+    channelId: 'noor_simu_att_default_v2',
   },
   {
     id: 'chime',
     labelAr: 'رنين هادئ',
     descAr: 'نغمة لطيفة وواضحة',
-    channelId: 'noor_simu_att_chime',
-    androidSound: 'alarm_chime.wav',
+    channelId: 'noor_simu_att_chime_v2',
+    androidSound: 'alarm_chime',
     previewUrl: './sounds/alarm_chime.wav',
   },
   {
     id: 'bell',
     labelAr: 'جرس عمل',
     descAr: 'رنتان واضحتان',
-    channelId: 'noor_simu_att_bell',
-    androidSound: 'alarm_bell.wav',
+    channelId: 'noor_simu_att_bell_v2',
+    androidSound: 'alarm_bell',
     previewUrl: './sounds/alarm_bell.wav',
   },
   {
     id: 'alert',
     labelAr: 'تنبيه قوي',
     descAr: 'مناسب لأجواء الموقع',
-    channelId: 'noor_simu_att_alert',
-    androidSound: 'alarm_alert.wav',
+    channelId: 'noor_simu_att_alert_v2',
+    androidSound: 'alarm_alert',
     previewUrl: './sounds/alarm_alert.wav',
   },
   {
     id: 'vibrate',
     labelAr: 'اهتزاز فقط',
     descAr: 'بدون صوت',
-    channelId: 'noor_simu_att_vibrate',
-    androidSound: 'alarm_silent.wav',
+    channelId: 'noor_simu_att_vibrate_v2',
+    androidSound: 'alarm_silent',
     vibrateOnly: true,
   },
+];
+
+const LEGACY_CHANNEL_IDS = [
+  'noor_simu_att_default',
+  'noor_simu_att_chime',
+  'noor_simu_att_bell',
+  'noor_simu_att_alert',
+  'noor_simu_att_vibrate',
 ];
 
 export interface AttendanceAlarmSlot {
@@ -90,6 +98,7 @@ export interface AttendanceSettings {
 }
 
 export type AttendancePermissionState = 'granted' | 'denied' | 'default' | 'unsupported';
+export type ExactAlarmPermissionState = 'granted' | 'denied' | 'unsupported';
 
 export interface AttendanceOccurrence {
   id: number;
@@ -104,6 +113,7 @@ export interface AttendanceOccurrence {
 export interface AttendanceSyncResult {
   scheduledCount: number;
   permission: AttendancePermissionState;
+  exactAlarm: ExactAlarmPermissionState;
   nextOccurrence: AttendanceOccurrence | null;
   isNative: boolean;
 }
@@ -131,6 +141,7 @@ const MAX_SCAN_DAYS = 180;
 const WEB_SW_PATH = './notifications-sw.js';
 
 const readyChannels = new Set<string>();
+let legacyChannelsCleaned = false;
 let activePreviewAudio: HTMLAudioElement | null = null;
 
 export function getToneOption(toneId: AttendanceToneId): AttendanceToneOption {
@@ -514,9 +525,22 @@ function mapNativePerm(display?: string): AttendancePermissionState {
   return 'default';
 }
 
+async function cleanupLegacyChannels(): Promise<void> {
+  if (!Capacitor.isNativePlatform() || legacyChannelsCleaned) return;
+  legacyChannelsCleaned = true;
+  for (const oldId of LEGACY_CHANNEL_IDS) {
+    try {
+      await LocalNotifications.deleteChannel({ id: oldId });
+    } catch {
+      // Ignore if channel does not exist
+    }
+  }
+}
+
 async function ensureToneChannel(toneId: AttendanceToneId): Promise<AttendanceToneOption> {
   const tone = getToneOption(toneId);
   if (!Capacitor.isNativePlatform() || readyChannels.has(tone.channelId)) return tone;
+  await cleanupLegacyChannels();
   try {
     await LocalNotifications.createChannel({
       id: tone.channelId,
@@ -533,6 +557,26 @@ async function ensureToneChannel(toneId: AttendanceToneId): Promise<AttendanceTo
     console.warn('Could not create attendance notification channel:', err);
   }
   return tone;
+}
+
+export async function checkExactAlarmPermission(): Promise<ExactAlarmPermissionState> {
+  if (!Capacitor.isNativePlatform()) return 'unsupported';
+  try {
+    const status = await LocalNotifications.checkExactNotificationSetting();
+    return status.exact_alarm === 'granted' ? 'granted' : 'denied';
+  } catch {
+    return 'unsupported';
+  }
+}
+
+export async function openExactAlarmSettings(): Promise<ExactAlarmPermissionState> {
+  if (!Capacitor.isNativePlatform()) return 'unsupported';
+  try {
+    const status = await LocalNotifications.changeExactNotificationSetting();
+    return status.exact_alarm === 'granted' ? 'granted' : 'denied';
+  } catch {
+    return 'unsupported';
+  }
 }
 
 export async function getAttendancePermission(): Promise<AttendancePermissionState> {
@@ -597,6 +641,7 @@ export async function syncAttendanceNotifications(
     return {
       scheduledCount: upcoming.length,
       permission,
+      exactAlarm: 'unsupported',
       nextOccurrence,
       isNative: false,
     };
@@ -607,6 +652,7 @@ export async function syncAttendanceNotifications(
   if (options?.requestPermission && permission !== 'granted') {
     permission = await requestAttendancePermission(clean.toneId);
   }
+  const exactAlarm = await checkExactAlarmPermission();
 
   await cancelScheduledAttendanceNotifications();
 
@@ -614,6 +660,7 @@ export async function syncAttendanceNotifications(
     return {
       scheduledCount: 0,
       permission,
+      exactAlarm,
       nextOccurrence: clean.masterEnabled ? nextOccurrence : null,
       isNative: true,
     };
@@ -626,7 +673,6 @@ export async function syncAttendanceNotifications(
         title: occ.title,
         body: occ.body,
         channelId: tone.channelId,
-        ...(tone.androidSound ? { sound: tone.androidSound } : {}),
         schedule: {
           at: occ.at,
           allowWhileIdle: true,
@@ -641,6 +687,7 @@ export async function syncAttendanceNotifications(
     return {
       scheduledCount: upcoming.length,
       permission,
+      exactAlarm,
       nextOccurrence,
       isNative: true,
     };
@@ -649,6 +696,7 @@ export async function syncAttendanceNotifications(
     return {
       scheduledCount: 0,
       permission,
+      exactAlarm,
       nextOccurrence,
       isNative: true,
     };
@@ -686,7 +734,6 @@ export async function sendTestAttendanceNotification(
             title,
             body,
             channelId: tone.channelId,
-            ...(tone.androidSound ? { sound: tone.androidSound } : {}),
             schedule: { at: new Date(Date.now() + 800), allowWhileIdle: true },
             extra: { type: 'ATTENDANCE_ALARM_TEST' },
           },

@@ -68,7 +68,14 @@ function createInitialManualValves(): Record<string, number> {
     pump_b_suction_valve: 1.0,
     pump_c_suction_valve: 1.0,
     roher_suction_valve: 1.0,
+    roher_prod_train_bv1: 1.0,
+    roher_prod_train_bv2: 1.0,
+    roher_prod_train_bypass: 0.0,
+    roher_recycle_train_bv1: 1.0,
+    roher_recycle_train_bv2: 1.0,
+    roher_recycle_train_bypass: 0.0,
     ruhr_gas_air_valve: 0.0,
+    s3_direct_to_tanks_valve: 0.0,
     pumps_to_meter_valve: 1.0,
     pumps_to_tanks_valve: 1.0,
     export_line_valve: 1.0,
@@ -2865,19 +2872,32 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
 
   const effectivePumpFlow = hasGasDrive ? activePumpEquiv * 48.0 * effectivePumpGasOpen : 0;
   const roherSucAmt = getValveOpen('roher_suction_valve', 1);
-  const roherFlow =
-    sg.ruhr.motorRunning && roherSucAmt > 0.04 && exportLineOpen > 0.04
-      ? 28.0 * roherSucAmt * clamp(0.2 + exportLineOpen * 0.8, 0, 1)
+  const roherProdBv1 = getValveOpen('roher_prod_train_bv1', 1);
+  const roherProdBv2 = getValveOpen('roher_prod_train_bv2', 1);
+  const roherProdBypass = getValveOpen('roher_prod_train_bypass', 0);
+  const roherAirAvailable = pumpsAirDivertedToRoher && next.airTankBar > 1.2 && next.instrumentAirOk;
+  const roherProdCvOpen =
+    roherAirAvailable && roherProdBv1 > 0.04 && roherProdBv2 > 0.04
+      ? Math.min(roherProdBv1, roherProdBv2) * 0.85
       : 0;
-  sep3.oilOutFlow = sep3.level > 2.2 ? (effectivePumpFlow + roherFlow) * recipOutFactor : 0;
+  const roherProdPathAmt = clamp(Math.max(roherProdCvOpen, roherProdBypass), 0, 1);
+  const roherFlow =
+    sg.ruhr.motorRunning && roherSucAmt > 0.04 && exportLineOpen > 0.04 && roherProdPathAmt > 0.04
+      ? 28.0 * roherSucAmt * roherProdPathAmt * clamp(0.2 + exportLineOpen * 0.8, 0, 1)
+      : 0;
+  const s3DirectTanksOpen = getValveOpen('s3_direct_to_tanks_valve', 0);
+  const s3DirectTanksFlow =
+    sep3.level > 2.2 && s3DirectTanksOpen > 0.04 ? 22.0 * s3DirectTanksOpen : 0;
+  const pumpedExportFlow = sep3.level > 2.2 ? (effectivePumpFlow + roherFlow) * recipOutFactor : 0;
+  sep3.oilOutFlow = pumpedExportFlow + s3DirectTanksFlow;
 
   const recipToMeterFlow =
     anyRecipPathOpen && exportLineOpen > 0.04
-      ? sep3.oilOutFlow * (toMeterOpen / pathSum) * exportLineOpen
+      ? pumpedExportFlow * (toMeterOpen / pathSum) * exportLineOpen
       : 0;
   const recipToTanksFlow =
     anyRecipPathOpen && exportLineOpen > 0.04
-      ? sep3.oilOutFlow * (toTanksOpen / pathSum) * exportLineOpen
+      ? pumpedExportFlow * (toTanksOpen / pathSum) * exportLineOpen
       : 0;
 
   const sep3DrainAmt = getValveOpen('sep_3_drain_valve', sep3.drainOpen ? 1 : 0);
@@ -3463,7 +3483,11 @@ export function getPipeFlowRate(
     }
     const airVal = getV('air_header_valve', sim.airHeaderValveOpen ? 1 : 0);
     const airOk = sim.airTankBar > 1.2 && sim.instrumentAirOk && airVal > 0.04;
-    if (pipeId === 'pipe_air_to_roher_pneumatic') {
+    if (
+      pipeId === 'pipe_air_to_roher_pneumatic' ||
+      pipeId === 'pipe_air_to_roher_prod_cv' ||
+      pipeId === 'pipe_air_to_roher_recycle_cv'
+    ) {
       return airOk && getV('ruhr_gas_air_valve', 0) >= 0.5 ? 1.1 : 0;
     }
     return airOk ? airVal : 0;
@@ -3502,12 +3526,41 @@ export function getPipeFlowRate(
     return 0;
   }
 
-  // Live electric Roher pump oil suction/discharge flow
-  if (pipeId.includes('roher')) {
+  // Live electric Roher pump oil suction/discharge/recycle dual-branch flow
+  if (pipeId.includes('roher') && pipeId !== 'pipe_export_val_to_roher_merge') {
     const roherSuc = getV('roher_suction_valve', 1);
     const expOpen = getV('export_line_valve', 1);
+    const airVal = getV('air_header_valve', sim.airHeaderValveOpen ? 1 : 0);
+    const roherAirOk =
+      sim.airTankBar > 1.2 &&
+      sim.instrumentAirOk &&
+      airVal > 0.04 &&
+      getV('ruhr_gas_air_valve', 0) >= 0.5;
     if (!sim.switchgear.ruhr.motorRunning || roherSuc <= 0.04 || s3.level <= 2.2) return 0;
-    if (pipeId === 'pipe_roher_dis' && expOpen <= 0.04) return 0;
+
+    // 4" Production branch (ATO CV + parallel manual bypass)
+    const prodBlk = Math.min(getV('roher_prod_train_bv1', 1), getV('roher_prod_train_bv2', 1));
+    const prodByp = getV('roher_prod_train_bypass', 0);
+    const prodMainFlow = roherAirOk && prodBlk > 0.04 ? prodBlk * 0.95 : 0;
+    if (pipeId.startsWith('roher_prod_train_p_byp')) return prodByp > 0.04 ? prodByp * 1.1 : 0;
+    if (pipeId.startsWith('roher_prod_train_p')) return expOpen > 0.04 ? prodMainFlow : 0;
+    if (pipeId === 'pipe_roher_split_to_prod' || pipeId === 'pipe_roher_prod_to_main_dis') {
+      return expOpen > 0.04 ? clamp(Math.max(prodMainFlow, prodByp) * 1.1, 0, 1.3) : 0;
+    }
+
+    // 4" Recycle branch (ATC CV returns upstream before suction + parallel manual bypass)
+    const recBlk = Math.min(getV('roher_recycle_train_bv1', 1), getV('roher_recycle_train_bv2', 1));
+    const recByp = getV('roher_recycle_train_bypass', 0);
+    const recMainFlow = recBlk > 0.04 ? recBlk * (roherAirOk ? 0.55 : 1.05) : 0;
+    if (pipeId.startsWith('roher_recycle_train_p_byp')) return recByp > 0.04 ? recByp * 1.1 : 0;
+    if (pipeId.startsWith('roher_recycle_train_p')) return recMainFlow;
+    if (pipeId === 'pipe_roher_split_to_recycle' || pipeId === 'pipe_roher_recycle_return') {
+      return clamp(Math.max(recMainFlow, recByp) * 1.05, 0, 1.3);
+    }
+
+    if (pipeId === 'pipe_roher_dis') {
+      return clamp(Math.max(prodMainFlow, prodByp, recMainFlow, recByp, 0.25) * roherSuc * 1.1, 0, 1.3);
+    }
     return clamp(roherSuc * 1.1, 0.25, 1.3);
   }
 
@@ -3600,7 +3653,16 @@ export function getPipeFlowRate(
         ? getV('pump_c_suction_valve', 1) * 1.05
         : 0;
     }
-    if (pipeId === 'pipe_export_valve_to_tiein' || pipeId.includes('recip_to_meter') || pipeId === 'pipe_pumps_to_export_meter') {
+    if (pipeId === 'pipe_s3_hdr_to_direct_tanks_val' || pipeId === 'pipe_s3_direct_to_tanks') {
+      const s3Direct = getV('s3_direct_to_tanks_valve', 0);
+      return s3.level > 2.2 && s3Direct > 0.04 ? clamp(s3Direct * 1.05, 0.2, 1.4) : 0;
+    }
+    if (
+      pipeId === 'pipe_export_valve_to_tiein' ||
+      pipeId === 'pipe_export_val_to_roher_merge' ||
+      pipeId.includes('recip_to_meter') ||
+      pipeId === 'pipe_pumps_to_export_meter'
+    ) {
       return nextMeterFlow(sim, expOpen, getV('pumps_to_meter_valve', 1));
     }
     if (

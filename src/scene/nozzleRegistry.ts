@@ -67,7 +67,13 @@ function resolveOwnerNameAr(ownerId: string): string {
     pump_b_suction_valve: 'صمام سحب المضخة B',
     pump_c_suction_valve: 'صمام سحب المضخة C',
     roher_suction_valve: 'صمام عزل مضخة روهر',
-    roher_pneumatic_valve: 'صمام الروهر الهوائي',
+    roher_pneumatic_valve: 'صمام خط إنتاج الروهر الهوائي (4 إنج)',
+    roher_recycle_cv: 'صمام خط ريسايكل الروهر الهوائي (4 إنج)',
+    roher_dis_split_tee: 'مفرع دفع مضخة الروهر (إنتاج / ريسايكل)',
+    roher_recycle_suction_tee: 'نقطة عودة ريسايكل الروهر قبل السحب',
+    roher_prod_merge_tee: 'نقطة دمج خط إنتاج الروهر بالتصدير',
+    roher_air_split_tee: 'موزع هواء السيطرة لصمامي الروهر',
+    s3_direct_to_tanks_valve: 'صمام الخط المباشر من S3 إلى الخزانات (8 إنج)',
     ruhr_gas_air_valve: 'صمام تحويل هواء الغازيات ع الروهر',
     export_metering_merge_tee: 'نقطة دمج خطوط التصدير (مشترك)',
     export_metering_pd: 'منظومة قياس التصدير',
@@ -96,11 +102,29 @@ function resolveOwnerNameAr(ownerId: string): string {
     lc_sep2_2502: 'مسيطر مستوى S2 (2502)',
     pc_sep2_4150k: 'مسيطر ضغط S2 (4150K)',
     lc_sep3_12813: 'مسيطر مستوى S3 (12813)',
+    flow_tank_a: 'خزان الجريان A',
+    flow_tank_b: 'خزان الجريان B',
+    tanks_inlet_hdr: 'مجمع تغذية خزانات الجريان',
+    p101a: 'مضخة التعزيز P-101A',
+    p101b: 'مضخة التعزيز P-101B',
+    p102a: 'مضخة التصدير P-102A',
+    p102b: 'مضخة التصدير P-102B',
+    strainer_a: 'مصفاة السحب A',
+    strainer_b: 'مصفاة السحب B',
+    water_seal_drum: 'غرفة الحصى وعازل الماء للفلير',
+    flare_check_valve: 'صمام مانع رجوع للفلير',
+    buzrgan_fao_tiein: 'خط عودة مضخات الخزانات إلى التصدير',
+    metering_station_feed: 'مدخل منظومة عدادات التصدير',
+    low_flare: 'شعلة الفلير الواطئ (Low Flare)',
+    high_flare: 'شعلة الفلير العالي (High Flare)',
   };
   if (map[ownerId]) return map[ownerId];
 
+  const movMatch = /^mov_00(\d)$/.exec(ownerId);
+  if (movMatch) return `الصمام الكهربائي MOV-00${movMatch[1]}`;
+
   // Dynamic valve-train nodes (e.g. sep1_oil_train_bv1, sep_1_gas_train_entry_tee)
-  const trainMatch = /^(test_oil|sep1_oil|sep2_oil|sep_test_gas|sep_1_gas|sep_2_gas|pumps_gas)_train_(entry_tee|exit_tee|bv1|bv2|bypass)$/.exec(ownerId);
+  const trainMatch = /^(test_oil|sep1_oil|sep2_oil|sep_test_gas|sep_1_gas|sep_2_gas|pumps_gas|roher_prod|roher_recycle)_train_(entry_tee|exit_tee|bv1|bv2|bypass)$/.exec(ownerId);
   if (trainMatch) {
     const trMap: Record<string, string> = {
       test_oil: 'مجموعة سيطرة نفط Test',
@@ -110,6 +134,8 @@ function resolveOwnerNameAr(ownerId: string): string {
       sep_1_gas: 'مجموعة سيطرة غاز S1',
       sep_2_gas: 'مجموعة سيطرة غاز S2',
       pumps_gas: 'مجموعة سيطرة غاز المضخات',
+      roher_prod: 'مجموعة صمام خط إنتاج الروهر (4 إنج)',
+      roher_recycle: 'مجموعة صمام خط ريسايكل الروهر (4 إنج)',
     };
     const partMap: Record<string, string> = {
       entry_tee: 'نقطة دخول',
@@ -123,31 +149,316 @@ function resolveOwnerNameAr(ownerId: string): string {
   return ownerId;
 }
 
-function resolveArabicPipeMeta(
+function resolvePipeSizeAr(radius: number, fluidType: FluidType): string {
+  if (fluidType === 'pneumatic_signal') return 'أنبوب إشارة هوائية نحاسي (3–15 psi)';
+  if (radius >= 0.14) return '12 إنج تقريباً';
+  if (radius >= 0.11) return '8 إنج';
+  if (radius >= 0.075) return '6 إنج';
+  if (radius >= 0.062) return '4 إنج';
+  if (radius >= 0.048) return '3 إنج';
+  if (radius >= 0.03) return '2 إنج';
+  return '1 إنج (خط هواء/خدمة)';
+}
+
+function resolvePipeLabelAndPurpose(
   seg: PipeSegment,
-  fromNozzle: NozzlePort,
-  toNozzle: NozzlePort,
-): PipeSelectionInfo {
+  fromAr: string,
+  toAr: string,
+): { labelAr: string; purposeAr: string } {
+  const id = seg.id;
+  const wellMatch = /^pipe_well_(\d+)_(in|to_test|test_hdr|to_s1|s1_hdr)$/.exec(id);
+  if (wellMatch) {
+    const wn = wellMatch[1];
+    const kind = wellMatch[2];
+    if (kind === 'in') {
+      return {
+        labelAr: `خط دخول البئر رقم ${wn}`,
+        purposeAr: `ينقل النفط الخام والغاز المصاحب مباشرةً من البئر رقم ${wn} إلى صمامي التوجيه في المني فولد.`,
+      };
+    }
+    if (kind === 'to_test' || kind === 'test_hdr') {
+      return {
+        labelAr: `خط فحص البئر رقم ${wn}`,
+        purposeAr: `يوجه إنتاج البئر رقم ${wn} نحو خط وعازلة الاختبار (Test) لقياس معدل إنتاجه بدقة.`,
+      };
+    }
+    return {
+      labelAr: `خط إنتاج البئر رقم ${wn} إلى S1`,
+      purposeAr: `يرسل إنتاج البئر رقم ${wn} إلى مجمع الإنتاج الرئيسي المتجه نحو العازلة الأولى (S1).`,
+    };
+  }
+
+  const exact: Record<string, { labelAr: string; purposeAr: string }> = {
+    pipe_manifold_test_hdr_to_val: {
+      labelAr: 'خط مجمع الاختبار نحو الصمام الرئيسي',
+      purposeAr: 'يجمع إنتاج الآبار الموجهة للفحص قبل صمام العزل الرئيسي لعازلة الاختبار.',
+    },
+    pipe_manifold_to_test_inlet: {
+      labelAr: 'خط تغذية عازلة الاختبار (Test)',
+      purposeAr: 'ينقل النفط الخام القادم من المني فولد إلى داخل عازلة الاختبار لفصل النفط والغاز والماء.',
+    },
+    pipe_manifold_to_sep1_valve: {
+      labelAr: 'خط مجمع الإنتاج نحو صمام S1',
+      purposeAr: 'ينقل كامل إنتاج آبار الإنتاج الرئيسية إلى صمام عزل العازلة الأولى.',
+    },
+    pipe_manifold_to_sep1_inlet: {
+      labelAr: 'خط تغذية العازلة الأولى (S1)',
+      purposeAr: 'يدخل النفط الخام القادم من المني فولد إلى المرحلة الأولى من العزل عند ضغط عالٍ (10 kg/cm²).',
+    },
+    pipe_roher_suc_a: {
+      labelAr: 'خط سحب مضخة الروهر من العازلة S3',
+      purposeAr: 'ينقل النفط من مجمع سحب العازلة الثالثة (S3) نحو نقطة التقاء خط الريسايكل قبل صمام سحب الروهر.',
+    },
+    pipe_roher_suc_tee_to_val: {
+      labelAr: 'خط السحب بعد نقطة الريسايكل نحو صمام الروهر',
+      purposeAr: 'يوصل النفط القادم من السحب والريسايكل إلى صمام العزل اليدوي أمام مضخة الروهر.',
+    },
+    pipe_roher_suc_b: {
+      labelAr: 'خط دخول مضخة الروهر',
+      purposeAr: 'يدخل النفط الخام من صمام العزل اليدوي مباشرةً إلى مدخل سحب مضخة الروهر الكهربائية.',
+    },
+    pipe_roher_dis: {
+      labelAr: 'خط دفع مضخة الروهر (4 إنج)',
+      purposeAr: 'ينقل النفط المضغوط الخارج من مضخة الروهر الكهربائية نحو مفرع خطي الإنتاج والريسايكل.',
+    },
+    pipe_roher_split_to_prod: {
+      labelAr: 'فرع خط إنتاج الروهر (4 إنج)',
+      purposeAr: 'يمرر النفط الخارج من الروهر نحو صمام السيطرة الهوائي (ATO) وخط البايباس الموازي المتجه للتصدير.',
+    },
+    pipe_roher_prod_to_main_dis: {
+      labelAr: 'خط إنتاج الروهر إلى مجمع التصدير (4 إنج)',
+      purposeAr: 'يدمج النفط الخارج من صمام إنتاج الروهر مع الخط الرئيسي (8 إنج) المتجه نحو موزع العدادات والخزانات.',
+    },
+    pipe_roher_split_to_recycle: {
+      labelAr: 'فرع خط ريسايكل الروهر (4 إنج)',
+      purposeAr: 'يوجه جزءاً من الضغط الخارج من الروهر إلى صمام الريسايكل الهوائي (ATC) والبايباس اليدوي الموازي لحماية المضخة.',
+    },
+    pipe_roher_recycle_return: {
+      labelAr: 'خط عودة ريسايكل الروهر قبل السحب (4 إنج)',
+      purposeAr: 'يعيد النفط الفائض مباشرةً إلى خط السحب قبل مضخة الروهر لتجنب ارتفاع الضغط والانفجار عند الإغلاق أو الضخ العالي.',
+    },
+    pipe_s3_hdr_to_direct_tanks_val: {
+      labelAr: 'خط تغذية المسار المباشر من S3 للخزانات (8 إنج)',
+      purposeAr: 'يمد الصمام اليدوي للخط المباشر بالنفط القادم من أسفل العازلة الثالثة (S3) بالجاذبية.',
+    },
+    pipe_s3_direct_to_tanks: {
+      labelAr: 'الخط المباشر من العازلة S3 إلى الخزانات (8 إنج)',
+      purposeAr: 'ينقل النفط مباشرةً من العازلة الثالثة إلى خزانات الجريان دون المرور بالمضخات الترددية أو الروهر، ويمر بجسر فوق خط العدادات لمنع التقاطع.',
+    },
+    pipe_pumps_hdr_to_export_val: {
+      labelAr: 'خط دفع المضخات الترددية الرئيسي (8 إنج)',
+      purposeAr: 'يجمع النفط المدفوع من المضخات الترددية A وB وC قبل صمام العزل الرئيسي.',
+    },
+    pipe_export_val_to_roher_merge: {
+      labelAr: 'خط خروج المضخات نحو نقطة دمج الروهر (8 إنج)',
+      purposeAr: 'ينقل النفط المدفوع من المضخات الترددية ليلتقي بخط إنتاج مضخة الروهر.',
+    },
+    pipe_export_val_to_dual_tee: {
+      labelAr: 'الخط المشترك للمضخات والروهر نحو الموزع (8 إنج)',
+      purposeAr: 'يوصل مجموع إنتاج المضخات الترددية والروهر إلى نقطة التوزيع بين العدادات والخزانات.',
+    },
+    pipe_dual_tee_to_meter_val: {
+      labelAr: 'فرع التوزيع نحو صمام العدادات (8 إنج)',
+      purposeAr: 'يوجه النفط من موزع المضخات شمالاً نحو صمام خط منظومة العدادات.',
+    },
+    pipe_dual_tee_to_tanks_val: {
+      labelAr: 'فرع التوزيع نحو صمام الخزانات (8 إنج)',
+      purposeAr: 'يوجه النفط من موزع المضخات شرقاً نحو صمام خط ملء خزانات الجريان.',
+    },
+    pipe_pumps_to_export_meter: {
+      labelAr: 'خط المضخات إلى نقطة الدمج المشترك (8 إنج)',
+      purposeAr: 'يحمل النفط المتجه إلى العدادات ليدمجه عند موزع المضخات مع الخط العائد من مضخات الخزانات.',
+    },
+    pipe_tanks_export_to_metering: {
+      labelAr: 'خط عودة مضخات الخزانات إلى موزع المضخات (8 إنج)',
+      purposeAr: 'ينقل النفط المصدَّر من مضخات الخزانات (P-102A/B) عودةً للالتقاء بخط العدادات عند موزع المضخات.',
+    },
+    pipe_merge_tee_to_meter: {
+      labelAr: 'الخط الموحّد إلى منظومة العدادات (8 إنج)',
+      purposeAr: 'يجمع تصدير المضخات والروهر مع عودة مضخات الخزانات ويمررها عبر خط واحد نحو عدادات التصدير.',
+    },
+    pipe_metering_feed_to_pd: {
+      labelAr: 'خط دخول عداد التصدير الرئيسي',
+      purposeAr: 'يدخل النفط الموحّد إلى عداد الإزاحة الإيجابية لحساب كمية الإنتاج المصدَّر بوحدة m³.',
+    },
+    pipe_export_meter_to_tiein: {
+      labelAr: 'خط التصدير النهائي خارج المحطة',
+      purposeAr: 'ينقل النفط بعد قياسه في منظومة العدادات إلى خط أنابيب التصدير الرئيسي.',
+    },
+    pipe_pumps_to_flow_tanks: {
+      labelAr: 'خط دفع المضخات إلى خزانات الجريان (8 إنج)',
+      purposeAr: 'ينقل النفط المدفوع من المضخات الترددية والروهر لملء خزانات الجريان A وB بموازاة الخط المباشر دون تقاطع معه.',
+    },
+    pipe_air_to_roher_pneumatic: {
+      labelAr: 'خط هواء السيطرة إلى موزع صمامي الروهر',
+      purposeAr: 'يوصل هواء الآلات (20 psi) من تقاطع صمام التحويل HV-AIR-RUHR إلى وصلة التوزيع الخاصة بصمامي الروهر.',
+    },
+    pipe_air_to_roher_prod_cv: {
+      labelAr: 'خط هواء صمام إنتاج الروهر (ATO)',
+      purposeAr: 'يغذي مشغّل صمام خط إنتاج الروهر الهوائي ليفتح عند توفر الهواء ويغلق تلقائياً عند انقطاعه.',
+    },
+    pipe_air_to_roher_recycle_cv: {
+      labelAr: 'خط هواء صمام ريسايكل الروهر (ATC)',
+      purposeAr: 'يغذي مشغّل صمام خط الريسايكل الهوائي؛ وعند فقدان الهواء يفتح كلياً (Fail Open) لحماية المضخة.',
+    },
+    pipe_sig_lc_sep3_to_ruhr_air_v: {
+      labelAr: 'إشارة مستوى العازلة S3 إلى صمام التحويل',
+      purposeAr: 'تنقل إشارة 3–15 psi من مسيطر مستوى S3 (Masoneilan 12813) نحو صمام التحويل HV-AIR-RUHR.',
+    },
+    pipe_sig_ruhr_air_v_to_cv: {
+      labelAr: 'إشارة صمام التحويل إلى غاز المضخات الترددية',
+      purposeAr: 'تتحكم بصمام غاز المضخات الترددية (ATO)؛ وتنقطع تلقائياً عند تحويل الهواء نحو صمامي الروهر.',
+    },
+    pipe_sep3_gas_to_low_flare: {
+      labelAr: 'خط غاز العازلة الثالثة إلى الفلير الواطئ',
+      purposeAr: 'ينقل الغاز المحرر عند الضغط الجوي من العازلة S3 إلى مجمع الفلير الواطئ لحرقه بأمان.',
+    },
+    pipe_sep3_psv_to_low_flare: {
+      labelAr: 'خط صمام أمان العازلة S3 إلى الفلير الواطئ',
+      purposeAr: 'يفرغ الضغط الزائد من العازلة الثالثة مباشرةً نحو شعلة الفلير الواطئ عند فتح الـ PSV.',
+    },
+    pipe_pumps_gas_cv_to_hdr: {
+      labelAr: 'خط غاز تشغيل المضخات الترددية',
+      purposeAr: 'ينقل الغاز المنقّى من السكربر بعد صمام السيطرة إلى مجمع تغذية المضخات الترددية A وB وC.',
+    },
+    pipe_sump_to_texsteam: {
+      labelAr: 'خط سحب مضخة تصريف المُعدة',
+      purposeAr: 'ينقل المياه المجمعة في حوض التصريف (المُعدة) نحو مضخة Texsteam للتخلص منها.',
+    },
+  };
+
+  if (exact[id]) return exact[id];
+
+  // Reciprocating pump pipes
+  const pMatch = /^pipe_(pump_[abc])_(suc_a|suc_b|dis|gas_in|gas_out)$/.exec(id);
+  if (pMatch) {
+    const pLetter = pMatch[1].slice(-1).toUpperCase();
+    const kind = pMatch[2];
+    const descMap: Record<string, { labelAr: string; purposeAr: string }> = {
+      suc_a: {
+        labelAr: `خط سحب المضخة الترددية ${pLetter} قبل الصمام`,
+        purposeAr: `ينقل النفط من مجمع سحب العازلة S3 نحو صمام العزل اليدوي للمضخة الترددية ${pLetter}.`,
+      },
+      suc_b: {
+        labelAr: `خط دخول النفط للمضخة الترددية ${pLetter}`,
+        purposeAr: `يوصل النفط الخام من صمام العزل اليدوي إلى غرفة السحب في المضخة الترددية ${pLetter}.`,
+      },
+      dis: {
+        labelAr: `خط دفع المضخة الترددية ${pLetter}`,
+        purposeAr: `يحمل النفط المضغوط من مخرج المضخة الترددية ${pLetter} إلى مجمع الدفع الرئيسي (8 إنج).`,
+      },
+      gas_in: {
+        labelAr: `خط غاز تشغيل المضخة الترددية ${pLetter}`,
+        purposeAr: `يزود أسطوانة القيادة في المضخة ${pLetter} بالغاز الطبيعي لتشغيل المكبس أوتوماتيكياً.`,
+      },
+      gas_out: {
+        labelAr: `خط غاز عادم المضخة الترددية ${pLetter}`,
+        purposeAr: `يصرّف غاز العادم بعد تشغيل المضخة ${pLetter} بأمان نحو خط الفلير الواطئ.`,
+      },
+    };
+    return descMap[kind];
+  }
+
+  // Valve-train inner pipes
+  if (id.includes('roher_prod_train_p_byp')) {
+    return {
+      labelAr: 'مسار بايباس خط إنتاج الروهر (4 إنج)',
+      purposeAr: 'يمرر نفط إنتاج الروهر يدوياً بالتوازي مع الصمام الهوائي أثناء الصيانة أو التشغيل اليدوي.',
+    };
+  }
+  if (id.startsWith('roher_prod_train_p')) {
+    return {
+      labelAr: 'مسار صمام إنتاج الروهر الهوائي (4 إنج)',
+      purposeAr: 'يوصل النفط عبر صمامَي العزل وصمام السيطرة الهوائي (ATO) المتجه نحو خط التصدير.',
+    };
+  }
+  if (id.includes('roher_recycle_train_p_byp')) {
+    return {
+      labelAr: 'مسار بايباس خط ريسايكل الروهر (4 إنج)',
+      purposeAr: 'يتيح فتح مسار الريسايكل يدوياً بالتوازي مع الصمام الهوائي لإرجاع النفط قبل سحب الروهر.',
+    };
+  }
+  if (id.startsWith('roher_recycle_train_p')) {
+    return {
+      labelAr: 'مسار صمام ريسايكل الروهر الهوائي (4 إنج)',
+      purposeAr: 'يرجع النفط الفائض عبر صمام السيطرة الهوائي (ATC) قبل سحب الروهر لحمايتها من الضغط العالي.',
+    };
+  }
+  if (id.includes('_byp')) {
+    return {
+      labelAr: `خط المسار الجانبي (Bypass) — ${fromAr}`,
+      purposeAr: `يمرر الجريان يدوياً بالتوازي مع صمام السيطرة أو العداد عند الصيانة؛ يُضبط بحذر لتجنب تغير مستوى العازلات.`,
+    };
+  }
+  if (id.includes('comp_diesel')) {
+    return {
+      labelAr: 'خط دفع ضاغطة الديزل الاحتياطية',
+      purposeAr: 'يزود خزان هواء السيطرة بالهواء المضغوط عند تعطل الضاغطتين الكهربائيتين أو انقطاع الكهرباء.',
+    };
+  }
+  if (id.includes('comp_a') || id.includes('comp_b')) {
+    const ch = id.includes('comp_a') ? 'A' : 'B';
+    return {
+      labelAr: `خط دفع الضاغطة الكهربائية ${ch}`,
+      purposeAr: `ينقل الهواء المضغوط من الضاغطة الكهربائية ${ch} نحو خزان الهواء (5–7 بار) لتغذية أجهزة السيطرة.`,
+    };
+  }
+  if (id.includes('water_seal') || id.includes('flare')) {
+    return {
+      labelAr: seg.fluidType === 'flare' ? 'خط غاز الحرق نحو الشعلة' : 'خط غاز نحو منظومة الفلير',
+      purposeAr: `يوجه الغاز الفائض أو المفرَّغ من ${fromAr} نحو ${toAr} لحرقه بأمان مع منع ارتداد اللهب.`,
+    };
+  }
+  if (id.includes('mov_00') || id.includes('strainer') || id.includes('p101') || id.includes('p102')) {
+    return {
+      labelAr: `خط منطقة مضخات الخزانات (${fromAr})`,
+      purposeAr: `ينقل النفط الخام بين ${fromAr} و${toAr} ضمن منظومة سحب وتعزيز وتصدير خزانات الجريان.`,
+    };
+  }
+
   const fluidTitleMap: Record<FluidType, string> = {
     oil: 'أنبوب نفط خام',
-    gas: 'أنبوب غاز',
+    gas: 'أنبوب غاز طبيعي',
     water: 'أنبوب تصريف مياه',
     air: 'أنبوب هواء الآلات',
     flare: 'أنبوب غاز الحرق (الفلير)',
     chemical: 'أنبوب مواد كيميائية',
     pneumatic_signal: 'أنبوب إشارة هوائية (3–15 psi)',
   };
+  const fluidPurposeMap: Record<FluidType, string> = {
+    oil: `ينقل النفط الخام من ${fromAr} إلى ${toAr} ضمن دورة الإنتاج والمعالجة في المحطة.`,
+    gas: `ينقل الغاز الطبيعي المصاحب أو غاز التشغيل من ${fromAr} إلى ${toAr}.`,
+    water: `يصرّف المياه والرواسب المفصولة من ${fromAr} إلى ${toAr}.`,
+    air: `يوصل هواء الآلات والسيطرة المضغوط من ${fromAr} إلى ${toAr}.`,
+    flare: `يوجه الغاز الزائد أو غاز الأمان من ${fromAr} إلى ${toAr} لحرقه بأمان.`,
+    chemical: `يحمل المواد الكيميائية المعالجة من ${fromAr} إلى ${toAr}.`,
+    pneumatic_signal: `ينقل إشارة الضغط الهوائي (3–15 psi) من ${fromAr} إلى ${toAr} للتحكم بنسبة فتحة الصمام.`,
+  };
 
+  return {
+    labelAr: seg.labelAr || `${fluidTitleMap[seg.fluidType]}`,
+    purposeAr: fluidPurposeMap[seg.fluidType],
+  };
+}
+
+function resolveArabicPipeMeta(
+  seg: PipeSegment,
+  fromNozzle: NozzlePort,
+  toNozzle: NozzlePort,
+): PipeSelectionInfo {
   const fromAr = seg.fromAr || resolveOwnerNameAr(fromNozzle.ownerId);
   const toAr = seg.toAr || resolveOwnerNameAr(toNozzle.ownerId);
-  const labelAr = seg.labelAr || fluidTitleMap[seg.fluidType];
+  const { labelAr, purposeAr } = resolvePipeLabelAndPurpose(seg, fromAr, toAr);
+  const sizeAr = resolvePipeSizeAr(seg.radius, seg.fluidType);
 
   return {
     id: seg.id,
-    labelAr,
+    labelAr: seg.labelAr || labelAr,
     fromAr,
     toAr,
     fluidType: seg.fluidType,
+    sizeAr,
+    purposeAr,
   };
 }
 

@@ -148,40 +148,61 @@ const STATIC_CATALOG: Record<string, EquipmentInfo> = {
   },
   export_metering_merge_tee: {
     id: 'export_metering_merge_tee',
-    nameAr: 'نقطة دمج خطوط التصدير (مشترك)',
-    nameEn: 'Shared Export Merge Tee',
+    nameAr: 'نقطة دمج خطوط التصدير (عند موزع المضخات)',
+    nameEn: 'Shared Export Merge Tee (Pump Hub)',
     tagCode: 'TEE-EXP-SHRD',
     category: 'manifold',
     cutawayType: 'gate_valve',
-    statusLabel: 'تجمع تصدير المضخات الترددية والخزانات',
+    statusLabel: 'تجمع خط العدادات وعودة مضخات الخزانات',
     statusTone: 'active',
     functionAr:
-      'نقطة التقاء (Tee) تجمع مسار التصدير المباشر القادم من المضخات الترددية مع خط الإنتاج العائد من مضخات الخزانات قبل دخولهما منظومة العدادات.',
+      'نقطة التقاء (Tee) موضوعة مباشرةً عند موزع خروج المضخات لتجمع خط العدادات مع الخط العائد من مضخات الخزانات (8 إنج) قبل ذهابهما معاً إلى منظومة العدادات.',
     howItWorksAr:
-      'يدخل كلا الخطين إلى هذه الوصلة الملحومة ثم يخرجان في خط تصدير واحد مشترك يمر عبر عداد التصدير (Metering System) لضمان احتساب الإنتاج الكلي للمحطة.',
+      'يدخل كلا الخطين (8 إنج) إلى هذه الوصلة عند موزع المضخات ثم يخرجان في خط تصدير واحد مشترك يتجه إلى عداد التصدير (PMS-EXP) لضمان احتساب الإنتاج الكلي للمحطة.',
     specs: [
-      { label: 'المدخل 1', value: 'المضخات الترددية (Path 1)' },
-      { label: 'المدخل 2', value: 'خط عودة مضخات الخزانات' },
+      { label: 'المدخل 1', value: 'خروج المضخات والروهر (إلى العدادات · 8 إنج)' },
+      { label: 'المدخل 2', value: 'عودة مضخات الخزانات (8 إنج)' },
       { label: 'المخرج', value: 'منظومة العدادات المشتركة (PMS-EXP)' },
     ],
   },
   roher_pneumatic_valve: {
     id: 'roher_pneumatic_valve',
-    nameAr: 'صمام الروهر الهوائي',
-    nameEn: 'Roher Pneumatic Actuator Valve',
-    tagCode: 'PCV-ROHER-AIR',
+    nameAr: 'صمام خط إنتاج الروهر الهوائي (4 إنج)',
+    nameEn: 'Roher 4" Production Pneumatic Control Valve (ATO)',
+    tagCode: 'PCV-ROHER-PROD · 4"',
     category: 'control_valve',
     cutawayType: 'control_valve',
-    statusLabel: 'يتلقى هواء السيطرة من صمام التحويل',
+    statusLabel: 'هواء السيطرة من وصلة التوزيع بعد HV-AIR-RUHR',
     statusTone: 'standby',
     functionAr:
-      'صمام هوائي مخصص لخط مضخة الروهر، يستلم تغذية هواء السيطرة عند تحويل صمام الهواء الأصفر المزدوج باتجاه الروهر.',
+      'صمام هوائي (4 إنج · ATO) على خط إنتاج مضخة الروهر المتجه نحو خط التصدير الرئيسي، يعمل بالتوازي مع صمام بايباس يدوي للصيانة أو التشغيل اليدوي.',
     howItWorksAr:
-      'يمتد خط الهواء الأزرق مباشرةً من T-junction بعد صمام التحويل إلى مشغّل الصمام الهوائي فوق منصة مضخة الروهر. تحويل الهواء إليه يقطع الهواء عن صمام غاز المضخات الترددية.',
+      'يصل هواء السيطرة من تقاطع صمام التحويل (HV-AIR-RUHR) إلى وصلة توزيع نحاسية تغذي هذا الصمام وصمام الريسايكل معاً. تحويل الهواء نحو الروهر يقطع الهواء عن صمام غاز المضخات الترددية.',
     specs: [
-      { label: 'المشغل', value: 'Diaphragm Pneumatic Actuator' },
-      { label: 'المصدر', value: 'صمام تحويل الهواء (HV-AIR-RUHR)' },
-      { label: 'التأثير المتبادل', value: 'قطع هواء صمام غاز المضخات عند التحويل' },
+      { label: 'القياس والمسار', value: '4 إنج · خط الإنتاج إلى التصدير' },
+      { label: 'وضعية الأمان', value: 'ATO (Fail Closed)' },
+      { label: 'المصدر الهوائي', value: 'صمام التحويل (HV-AIR-RUHR) عبر وصلة التوزيع' },
+      { label: 'الصمامات الملحقة', value: 'صماما عزل (BV1/BV2) + صمام بايباس يدوي موازٍ' },
+    ],
+  },
+  roher_recycle_cv: {
+    id: 'roher_recycle_cv',
+    nameAr: 'صمام خط ريسايكل الروهر الهوائي (4 إنج)',
+    nameEn: 'Roher 4" Recycle Pneumatic Control Valve (ATC)',
+    tagCode: 'PCV-ROHER-REC · 4"',
+    category: 'control_valve',
+    cutawayType: 'control_valve',
+    statusLabel: 'حماية من الضغط العالي · يعود قبل سحب الروهر',
+    statusTone: 'active',
+    functionAr:
+      'صمام هوائي (4 إنج · ATC) على خط إعادة التدوير (Recycle) الموازي لخط الإنتاج، يعيد الفائض إلى خط سحب مضخة الروهر قبل دخولها لمنع ارتفاع الضغط والانفجار.',
+    howItWorksAr:
+      'يستلم نفس إشارة هواء السيطرة من صمام التحويل (HV-AIR-RUHR) عبر وصلة التوزيع. عند فقدان الهواء أو ارتفاع الضغط يفتح كلياً (Fail Open) لإرجاع النفط نحو السحب، وبمحاذاته صمام بايباس يدوي موازٍ.',
+    specs: [
+      { label: 'القياس والمسار', value: '4 إنج · عودة إلى السحب قبل مضخة الروهر' },
+      { label: 'وضعية الأمان', value: 'ATC (Fail Open للحماية من الانفجار)' },
+      { label: 'المصدر الهوائي', value: 'صمام التحويل (HV-AIR-RUHR) عبر وصلة التوزيع' },
+      { label: 'الصمامات الملحقة', value: 'صماما عزل (BV1/BV2) + صمام بايباس يدوي موازٍ' },
     ],
   },
   export_metering_pd: {
@@ -929,8 +950,8 @@ export function getEquipmentInfo(
         nameAr: 'بناية الدقيقة (طابقين · جملون مثلث · غرفة PLC)',
         nameEn: 'Instrumentation & PLC Building',
         tag: 'PLC-BLDG',
-        func: 'مبنى من طابقين مغطى بجملون مثلث؛ الطابق الأرضي يضم غرف الأجهزة والخدمة، والطابق الثاني محاط بالشبابيك من كل الجوانب وفي وسطه شاشة PLC بحجم حاسوب بجانبها بنل PLC وUPS.',
-        how: 'اضغط على البناية للدخول إلى غرفة PLC في الطابق الثاني أو فتح شاشة MISSAN OIL COMPANY (MOC) مباشرة.',
+        func: 'مبنى من طابقين؛ الطابق الثاني يضم ميز خشبي عليه حاسبتان بشاشات الـ PLC، ومقابله خزانة كونترول PLC رصاصية ببابين (PEG / T&T sistemi)، وبجانبها بطارية UPS سوداء APC SRV10KI (10 kVA / 10 kW).',
+        how: 'اضغط على البناية للدخول إلى الطابق الثاني ومشاهدة شاشات PLC وخزانة الكونترول والـ UPS أو التفاعل معها مباشرةً.',
       },
       admin_building: {
         nameAr: 'بناية الإنتاج (طابقين)',
@@ -1465,10 +1486,16 @@ export function getManualValveMeta(
       locationAr: 'نقطة التفرع المزدوج شمال سقيفة المضخات الترددية',
     },
     pumps_to_tanks_valve: {
-      titleAr: 'صمام مسار الخزانات (Flow Tanks)',
+      titleAr: 'صمام مسار الخزانات من المضخات (8 إنج)',
       tagCode: 'MV-TO-TANKS',
-      whatItDoesAr: 'يحوّل نفط المضخات الترددية شرقاً وجنوباً لملء خزانات الجريان A وB بدلاً من التصدير المباشر أو بالتوازي معه.',
-      locationAr: 'نقطة التفرع المزدوج شرق سقيفة المضخات الترددية',
+      whatItDoesAr: 'يحوّل النفط المدفوع من المضخات والروهر (8 إنج) شرقاً وجنوباً لملء خزانات الجريان A وB.',
+      locationAr: 'نقطة التفرع المزدوج شرق سقيفة المضخات',
+    },
+    s3_direct_to_tanks_valve: {
+      titleAr: 'صمام الخط المباشر من S3 إلى الخزانات (8 إنج)',
+      tagCode: 'MV-S3-TANKS',
+      whatItDoesAr: 'يفتح أو يغلق مسار الجريان المباشر بالجاذبية من مجمع سحب العازلة الثالثة S3 إلى خزانات الجريان A وB دون المرور بالمضخات.',
+      locationAr: 'على امتداد مجمع سحب العازلة S3 شرق مضخة الروهر',
     },
   };
 
@@ -1486,6 +1513,8 @@ export function getManualValveMeta(
     ['sep_1_gas_train_', 'صمام سيطرة غاز S1', 'خط الغاز العلوي للعازلة S1'],
     ['sep_2_gas_train_', 'صمام سيطرة غاز S2', 'خط الغاز العلوي للعازلة S2'],
     ['pumps_gas_train_', 'صمام سيطرة غاز المضخات', 'خط غاز التشغيل من السكربر للمضخات'],
+    ['roher_prod_train_', 'صمام خط إنتاج الروهر (4 إنج)', 'خط إنتاج مضخة الروهر نحو التصدير'],
+    ['roher_recycle_train_', 'صمام خط ريسايكل الروهر (4 إنج)', 'خط إعادة تدوير مضخة الروهر نحو السحب لحمايتها من الضغط العالي'],
   ];
   for (const [prefix, cvLabel, loc] of trainLabels) {
     if (rawId === `${prefix}bv1`) {
@@ -1590,10 +1619,13 @@ const SEARCHABLE_EQUIPMENT_IDS: string[] = [
   'export_line_valve',
   'pumps_to_meter_valve',
   'pumps_to_tanks_valve',
+  's3_direct_to_tanks_valve',
   'pump_a_suction_valve',
   'pump_b_suction_valve',
   'pump_c_suction_valve',
   'roher_suction_valve',
+  'roher_pneumatic_valve',
+  'roher_recycle_cv',
   'ruhr_gas_air_valve',
   'manifold_to_test_valve',
   'manifold_to_sep1_valve',

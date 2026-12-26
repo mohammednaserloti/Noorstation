@@ -2554,15 +2554,45 @@ export function buildTankPumpsAndSatelliteZones(
   tagInteractiveObject(instRoot, 'inst_building');
   g.add(instRoot);
 
-  // 2nd-floor PLC Room Interior (windows on all 4 sides + central PC-sized PLC monitor + PLC panel + UPS)
+  // 2nd-floor PLC Room Interior — modeled from real station photos:
+  // Right: Wooden desk with 2 PLC PC monitors + green chair (+ corner desk & wall fire extinguisher)
+  // Left (opposite desk): Tall double-door light grey PLC panel (PEG / T&T sistemi) with 2 louvered vents
+  // Directly beside PLC panel on wooden pallet (next to brass stair railing): Black APC SRV10KI UPS (10kVA/10kW)
   const plcInteriorGroup = new THREE.Group();
   plcInteriorGroup.name = 'plc_room_interior';
   plcInteriorGroup.visible = false;
 
   const plcFloorY = 3.72;
+  const floorBaseY = plcFloorY + 0.09;
+
+  // Terrazzo speckled mosaic floor texture matching the real photo
+  const tzCanvas = document.createElement('canvas');
+  tzCanvas.width = 512;
+  tzCanvas.height = 512;
+  const tzCtx = tzCanvas.getContext('2d')!;
+  tzCtx.fillStyle = '#ddd7ce';
+  tzCtx.fillRect(0, 0, 512, 512);
+  const tzColors = ['#a87d5b', '#6d625a', '#c9a67d', '#475569', '#d6c5b3', '#8c5a44', '#b8b2a8'];
+  for (let i = 0; i < 420; i++) {
+    const cx = ((i * 97) % 500) + 6;
+    const cy = ((i * 193) % 500) + 6;
+    const rx = 5 + (i % 11);
+    const ry = 4 + ((i * 3) % 9);
+    tzCtx.fillStyle = tzColors[i % tzColors.length];
+    tzCtx.beginPath();
+    tzCtx.ellipse(cx, cy, rx, ry, (i % 7) * 0.4, 0, Math.PI * 2);
+    tzCtx.fill();
+  }
+  const tzTex = new THREE.CanvasTexture(tzCanvas);
+  tzTex.colorSpace = THREE.SRGBColorSpace;
+  tzTex.wrapS = THREE.RepeatWrapping;
+  tzTex.wrapT = THREE.RepeatWrapping;
+  tzTex.repeat.set(6, 4);
+  tzTex.anisotropy = maxAniso;
+
   const plcFloor = new THREE.Mesh(
     new THREE.BoxGeometry(13.2, 0.18, 9.2),
-    new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.72 }),
+    new THREE.MeshStandardMaterial({ map: tzTex, roughness: 0.55, metalness: 0.05 }),
   );
   plcFloor.position.set(instX, plcFloorY, instZ);
   plcInteriorGroup.add(plcFloor);
@@ -2577,51 +2607,76 @@ export function buildTankPumpsAndSatelliteZones(
     plcInteriorGroup.add(partWall);
   }
 
-  // Low knee walls + panoramic window strips on all 4 sides of the 2nd floor
-  const wallMatIn = new THREE.MeshStandardMaterial({ color: 0xe7e5e4, roughness: 0.82 });
+  // Bright white walls + metal-framed panoramic windows on all 4 sides
+  const wallMatIn = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.82 });
+  const winFrameMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.42, metalness: 0.55 });
   const winPaneInMat = new THREE.MeshStandardMaterial({
-    color: 0x93c5fd,
-    roughness: 0.12,
-    metalness: 0.15,
+    color: 0x0f172a,
+    emissive: new THREE.Color(0x1e293b),
+    emissiveIntensity: 0.25,
+    roughness: 0.15,
+    metalness: 0.4,
     transparent: true,
-    opacity: 0.24,
+    opacity: 0.52,
     side: THREE.DoubleSide,
   });
   for (const side of [-1, 1]) {
     const lowW = new THREE.Mesh(new THREE.BoxGeometry(13.2, 1.05, 0.16), wallMatIn);
     lowW.position.set(instX, plcFloorY + 0.6, instZ + side * 4.55);
     plcInteriorGroup.add(lowW);
-
-    const glassW = new THREE.Mesh(new THREE.PlaneGeometry(13.0, 1.65), winPaneInMat);
-    glassW.position.set(instX, plcFloorY + 1.95, instZ + side * 4.55);
+    const topW = new THREE.Mesh(new THREE.BoxGeometry(13.2, 0.55, 0.16), wallMatIn);
+    topW.position.set(instX, plcFloorY + 2.95, instZ + side * 4.55);
+    plcInteriorGroup.add(topW);
+    const glassW = new THREE.Mesh(new THREE.PlaneGeometry(12.8, 1.6), winPaneInMat);
+    glassW.position.set(instX, plcFloorY + 1.9, instZ + side * 4.54);
     plcInteriorGroup.add(glassW);
+    for (const mx of [-4.8, -2.4, 0, 2.4, 4.8]) {
+      const mull = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.65, 0.1), winFrameMat);
+      mull.position.set(instX + mx, plcFloorY + 1.9, instZ + side * 4.52);
+      plcInteriorGroup.add(mull);
+    }
 
     const sideLow = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.05, 9.2), wallMatIn);
     sideLow.position.set(instX + side * 6.55, plcFloorY + 0.6, instZ);
     plcInteriorGroup.add(sideLow);
-
-    const sideGlass = new THREE.Mesh(new THREE.PlaneGeometry(9.0, 1.65), winPaneInMat);
+    const sideTop = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.55, 9.2), wallMatIn);
+    sideTop.position.set(instX + side * 6.55, plcFloorY + 2.95, instZ);
+    plcInteriorGroup.add(sideTop);
+    const sideGlass = new THREE.Mesh(new THREE.PlaneGeometry(8.8, 1.6), winPaneInMat);
     sideGlass.rotation.y = Math.PI / 2;
-    sideGlass.position.set(instX + side * 6.55, plcFloorY + 1.95, instZ);
+    sideGlass.position.set(instX + side * 6.54, plcFloorY + 1.9, instZ);
     plcInteriorGroup.add(sideGlass);
+    for (const mz of [-2.8, -0.9, 0.9, 2.8]) {
+      const smull = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.65, 0.08), winFrameMat);
+      smull.position.set(instX + side * 6.52, plcFloorY + 1.9, instZ + mz);
+      plcInteriorGroup.add(smull);
+    }
   }
-  const ceilIn = new THREE.Mesh(new THREE.BoxGeometry(13.2, 0.14, 9.2), materials.buildingWall);
+  const ceilIn = new THREE.Mesh(new THREE.BoxGeometry(13.2, 0.14, 9.2), wallMatIn);
   ceilIn.position.set(instX, plcFloorY + 3.2, instZ);
   plcInteriorGroup.add(ceilIn);
 
-  const plcLight = new THREE.PointLight(0xf8fafc, isSoftwareGl ? 0 : 14, 18, 1.4);
-  plcLight.position.set(instX, plcFloorY + 2.7, instZ);
+  const plcLight = new THREE.PointLight(0xf8fafc, isSoftwareGl ? 0 : 18, 20, 1.3);
+  plcLight.position.set(instX, plcFloorY + 2.8, instZ + 0.4);
   plcInteriorGroup.add(plcLight);
 
-  // Small PC-sized PLC Monitor Screen RIGHT IN THE CENTER of the 2nd floor
-  const desk = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.78, 0.95), materials.concreteDark);
-  desk.position.set(instX, plcFloorY + 0.48, instZ);
-  plcInteriorGroup.add(desk);
+  // Wall-mounted red fire extinguisher near back-right corner window (per photo 1)
+  const extGroup = new THREE.Group();
+  const extBody = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.09, 0.09, 0.56, 12),
+    new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.35, metalness: 0.3 }),
+  );
+  extBody.position.set(instX + 4.35, floorBaseY + 1.65, instZ - 4.35);
+  extGroup.add(extBody);
+  const extNozzle = new THREE.Mesh(
+    new THREE.BoxGeometry(0.08, 0.12, 0.08),
+    materials.steelDark,
+  );
+  extNozzle.position.set(instX + 4.35, floorBaseY + 1.98, instZ - 4.35);
+  extGroup.add(extNozzle);
+  plcInteriorGroup.add(extGroup);
 
-  const stand = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.28, 0.12), materials.steelDark);
-  stand.position.set(instX, plcFloorY + 0.98, instZ - 0.1);
-  plcInteriorGroup.add(stand);
-
+  // Live PLC SCADA texture shared by both PC monitors on the right wooden desk
   const plcCanvas = document.createElement('canvas');
   plcCanvas.width = 1024;
   plcCanvas.height = 640;
@@ -2635,66 +2690,204 @@ export function buildTankPumpsAndSatelliteZones(
     map: plcTex,
     emissive: new THREE.Color(0xffffff),
     emissiveMap: plcTex,
-    emissiveIntensity: 0.52,
+    emissiveIntensity: 0.58,
     roughness: 0.22,
   });
 
-  const monitorFrame = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.72, 0.06), materials.steelDark);
-  monitorFrame.position.set(instX, plcFloorY + 1.38, instZ - 0.1);
-  plcInteriorGroup.add(monitorFrame);
+  // === RIGHT SIDE: Wooden Operator Desk with TWO side-by-side PC Monitors (PLC SCADA screens) ===
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x7c4d2b, roughness: 0.65, metalness: 0.05 });
+  const deskX = instX + 2.35;
+  const deskZ = instZ + 0.15;
+  const deskTop = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.08, 2.55), woodMat);
+  deskTop.position.set(deskX, floorBaseY + 0.78, deskZ);
+  plcInteriorGroup.add(deskTop);
+  for (const lz of [-1.15, 1.15]) {
+    const legPanel = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.76, 0.08), woodMat);
+    legPanel.position.set(deskX, floorBaseY + 0.38, deskZ + lz);
+    plcInteriorGroup.add(legPanel);
+  }
+  const drawerUnit = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.45, 0.55), woodMat);
+  drawerUnit.position.set(deskX, floorBaseY + 0.54, deskZ + 0.85);
+  plcInteriorGroup.add(drawerUnit);
 
-  const monitorMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.04, 0.64), plcMonitorMat);
-  monitorMesh.position.set(instX, plcFloorY + 1.38, instZ - 0.06);
-  monitorMesh.userData.plcMonitor = true;
-  tagInteractiveObject(monitorMesh, 'plc_monitor_screen');
-  plcInteriorGroup.add(monitorMesh);
+  // Two side-by-side PLC monitors facing the operator & PLC panel (-X)
+  let monitorMesh!: THREE.Mesh;
+  for (const [idx, mz] of [-0.56, 0.52].entries()) {
+    const standBase = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.04, 0.28), materials.steelDark);
+    standBase.position.set(deskX + 0.18, floorBaseY + 0.84, deskZ + mz);
+    plcInteriorGroup.add(standBase);
+    const standNeck = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.22, 0.08), materials.steelDark);
+    standNeck.position.set(deskX + 0.22, floorBaseY + 0.96, deskZ + mz);
+    plcInteriorGroup.add(standNeck);
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.56, 0.88), materials.steelDark);
+    frame.position.set(deskX + 0.18, floorBaseY + 1.24, deskZ + mz);
+    plcInteriorGroup.add(frame);
 
-  // PLC Control Cabinet / Panel right beside the desk (West side)
-  const plcCab = new THREE.Mesh(
-    new THREE.BoxGeometry(1.25, 2.15, 0.75),
-    new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.5, metalness: 0.35 }),
+    const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.82, 0.5), plcMonitorMat);
+    screen.rotation.y = -Math.PI / 2;
+    screen.position.set(deskX + 0.145, floorBaseY + 1.24, deskZ + mz);
+    screen.userData.plcMonitor = true;
+    tagInteractiveObject(screen, 'plc_monitor_screen');
+    plcInteriorGroup.add(screen);
+    if (idx === 0) monitorMesh = screen;
+
+    const kbd = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.025, 0.46), materials.steelDark);
+    kbd.position.set(deskX - 0.18, floorBaseY + 0.835, deskZ + mz);
+    plcInteriorGroup.add(kbd);
+  }
+
+  // Green plastic chair behind the desk (matching photo 1!)
+  const chairGreenMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.45 });
+  const chairX = deskX - 0.85;
+  const chairZ = deskZ - 0.95;
+  const cSeat = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.06, 0.52), chairGreenMat);
+  cSeat.position.set(chairX, floorBaseY + 0.46, chairZ);
+  plcInteriorGroup.add(cSeat);
+  const cBack = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.48, 0.52), chairGreenMat);
+  cBack.position.set(chairX - 0.24, floorBaseY + 0.72, chairZ);
+  plcInteriorGroup.add(cBack);
+  for (const lx of [-0.21, 0.21]) {
+    for (const lz of [-0.21, 0.21]) {
+      const cLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.022, 0.46, 8), chairGreenMat);
+      cLeg.position.set(chairX + lx, floorBaseY + 0.23, chairZ + lz);
+      plcInteriorGroup.add(cLeg);
+    }
+  }
+
+  // Secondary wooden corner desk (matching photo 1 background)
+  const backDesk = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.07, 0.9), woodMat);
+  backDesk.position.set(instX + 2.5, floorBaseY + 0.78, instZ - 3.15);
+  plcInteriorGroup.add(backDesk);
+  for (const bx of [-0.66, 0.66]) {
+    const bLeg = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.76, 0.82), woodMat);
+    bLeg.position.set(instX + 2.5 + bx, floorBaseY + 0.38, instZ - 3.15);
+    plcInteriorGroup.add(bLeg);
+  }
+
+  // === LEFT / OPPOSITE DESK: Tall Double-Door Light Grey PLC Control Panel (PEG / T&T sistemi) ===
+  const plcCabX = instX - 2.35;
+  const plcCabZ = instZ - 0.2;
+  const plcCabMat = new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.48, metalness: 0.25 });
+  const ventBeigeMat = new THREE.MeshStandardMaterial({ color: 0xc2b9a7, roughness: 0.62 });
+
+  const plcCabPlinth = new THREE.Mesh(
+    new THREE.BoxGeometry(1.02, 0.14, 2.75),
+    new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.55, metalness: 0.35 }),
   );
-  plcCab.position.set(instX - 2.1, plcFloorY + 1.15, instZ - 0.35);
+  plcCabPlinth.position.set(plcCabX, floorBaseY + 0.07, plcCabZ);
+  plcInteriorGroup.add(plcCabPlinth);
+
+  const plcCab = new THREE.Mesh(new THREE.BoxGeometry(0.98, 2.32, 2.7), plcCabMat);
+  plcCab.position.set(plcCabX, floorBaseY + 1.3, plcCabZ);
   plcInteriorGroup.add(plcCab);
-  const plcCabLed = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.85, 0.18),
-    new THREE.MeshBasicMaterial({ color: 0x22c55e }),
-  );
-  plcCabLed.position.set(instX - 2.1, plcFloorY + 1.85, instZ + 0.04);
-  plcInteriorGroup.add(plcCabLed);
-  const plcCabSign = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.95, 0.26),
-    new THREE.MeshBasicMaterial({
-      map: createNameplateTexture('PLC PANEL', 'خزانة الكونترول', '#0f172a', '#38bdf8', maxAniso),
-    }),
-  );
-  plcCabSign.position.set(instX - 2.1, plcFloorY + 1.5, instZ + 0.04);
-  plcInteriorGroup.add(plcCabSign);
 
-  // Single UPS Unit beside the desk (East side) — clickable for step-by-step UPS simulation
+  // Double-door details on BOTH front (+X) and back (-X) faces (matching front & back)
+  const plcCabSignTex = createNameplateTexture('PEG', 'T&T sistemi · PLC', '#e5e7eb', '#1f2937', maxAniso);
+  const plcCabSignMat = new THREE.MeshBasicMaterial({ map: plcCabSignTex });
+  const plcCabLedMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
+  for (const side of [1, -1] as const) {
+    const faceX = plcCabX + side * 0.5;
+    const handleX = plcCabX + side * 0.51;
+    const ledX = plcCabX + side * 0.505;
+    const rotY = side * (Math.PI / 2);
+
+    const doorSeam = new THREE.Mesh(
+      new THREE.BoxGeometry(0.02, 2.28, 0.02),
+      materials.steelDark,
+    );
+    doorSeam.position.set(faceX, floorBaseY + 1.3, plcCabZ);
+    plcInteriorGroup.add(doorSeam);
+
+    // Two vertical black door handles + two square beige louvered ventilation grilles near bottom
+    for (const dz of [-0.68, 0.68]) {
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.24, 0.045), materials.steelDark);
+      handle.position.set(handleX, floorBaseY + 1.32, plcCabZ + side * (dz < 0 ? -0.1 : 1.18));
+      plcInteriorGroup.add(handle);
+
+      const vent = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.4, 0.4), ventBeigeMat);
+      vent.position.set(faceX, floorBaseY + 0.62, plcCabZ + side * dz);
+      plcInteriorGroup.add(vent);
+    }
+
+    const plcCabSign = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.22), plcCabSignMat);
+    plcCabSign.rotation.y = rotY;
+    plcCabSign.position.set(faceX, floorBaseY + 0.62, plcCabZ + side * -1.1);
+    plcInteriorGroup.add(plcCabSign);
+
+    const plcCabLed = new THREE.Mesh(new THREE.PlaneGeometry(0.45, 0.1), plcCabLedMat);
+    plcCabLed.rotation.y = rotY;
+    plcCabLed.position.set(ledX, floorBaseY + 2.22, plcCabZ + side * -0.65);
+    plcInteriorGroup.add(plcCabLed);
+  }
+
+  // === BESIDE PLC PANEL (ON WOODEN PALLET): Black APC Easy UPS SRV10KI (10 kVA / 10 kW) ===
   const upsGroup = new THREE.Group();
   upsGroup.name = 'plc_ups';
-  const upsCab = new THREE.Mesh(
-    new THREE.BoxGeometry(1.12, 1.9, 0.84),
-    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.4 }),
-  );
-  upsCab.position.set(instX + 2.25, plcFloorY + 1.0, instZ - 0.35);
+  const upsX = plcCabX;
+  const upsZ = plcCabZ - 2.02;
+
+  // Small wooden pallet under the black UPS (matching photos 1, 2, 4!)
+  const palletMat = new THREE.MeshStandardMaterial({ color: 0xc2a173, roughness: 0.82 });
+  const palletTop = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.06, 0.72), palletMat);
+  palletTop.position.set(upsX, floorBaseY + 0.13, upsZ);
+  upsGroup.add(palletTop);
+  for (const pbx of [-0.46, 0, 0.46]) {
+    const pBlock = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.1, 0.68), palletMat);
+    pBlock.position.set(upsX + pbx, floorBaseY + 0.05, upsZ);
+    upsGroup.add(pBlock);
+  }
+
+  // Tall sleek matte-black APC SRV10KI UPS tower
+  const upsBlackMat = new THREE.MeshStandardMaterial({ color: 0x181c22, roughness: 0.42, metalness: 0.35 });
+  const upsCab = new THREE.Mesh(new THREE.BoxGeometry(0.96, 1.48, 0.52), upsBlackMat);
+  upsCab.position.set(upsX, floorBaseY + 0.9, upsZ);
   upsGroup.add(upsCab);
-  const upsLcdMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
-  const upsLcd = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.56, 0.25),
-    upsLcdMat,
-  );
-  upsLcd.position.set(instX + 2.25, plcFloorY + 1.56, instZ + 0.08);
-  upsGroup.add(upsLcd);
-  const upsSign = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.96, 0.28),
+
+  // Upper & lower slotted dark ventilation grilles on the front face (+X)
+  const upsGrilleMat = new THREE.MeshStandardMaterial({ color: 0x0b0d10, roughness: 0.7 });
+  for (const gy of [0.58, 1.12]) {
+    const grille = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.44), upsGrilleMat);
+    grille.rotation.y = Math.PI / 2;
+    grille.position.set(upsX + 0.485, floorBaseY + gy, upsZ);
+    upsGroup.add(grille);
+  }
+
+  // Red APC logo badge between front grilles
+  const apcBadge = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.16, 0.065),
     new THREE.MeshBasicMaterial({
-      map: createNameplateTexture('UPS', 'اضغط لمحاكاة الـ UPS', '#0f172a', '#fde047', maxAniso),
+      map: createNameplateTexture('APC', 'SRV10KI', '#111827', '#ef4444', maxAniso),
     }),
   );
-  upsSign.position.set(instX + 2.25, plcFloorY + 1.18, instZ + 0.08);
-  upsGroup.add(upsSign);
+  apcBadge.rotation.y = Math.PI / 2;
+  apcBadge.position.set(upsX + 0.487, floorBaseY + 0.85, upsZ);
+  upsGroup.add(apcBadge);
+
+  // Top dark LCD control screen bezel (live status color via upsLcdMat)
+  const upsLcdMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
+  const upsLcd = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.16), upsLcdMat);
+  upsLcd.rotation.y = Math.PI / 2;
+  upsLcd.position.set(upsX + 0.488, floorBaseY + 1.48, upsZ);
+  upsGroup.add(upsLcd);
+
+  // Yellow top caution label + side white/orange APC SRV10KI nameplate (matching photos 2 & 3)
+  const upsTopSticker = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.14, 0.36),
+    new THREE.MeshBasicMaterial({ color: 0xfacc15 }),
+  );
+  upsTopSticker.rotation.x = -Math.PI / 2;
+  upsTopSticker.position.set(upsX + 0.36, floorBaseY + 1.645, upsZ);
+  upsGroup.add(upsTopSticker);
+
+  const upsSideLabel = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.5, 0.38),
+    new THREE.MeshBasicMaterial({
+      map: createNameplateTexture('APC SRV10KI', '10kVA / 10kW · 230V', '#f8fafc', '#111827', maxAniso),
+    }),
+  );
+  upsSideLabel.rotation.y = Math.PI;
+  upsSideLabel.position.set(upsX - 0.1, floorBaseY + 1.32, upsZ - 0.265);
+  upsGroup.add(upsSideLabel);
 
   tagInteractiveObject(upsGroup, 'plc_ups');
   upsGroup.traverse((obj) => {

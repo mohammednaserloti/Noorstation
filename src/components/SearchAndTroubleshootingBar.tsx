@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Capacitor } from '@capacitor/core';
 import {
   AlertCircle,
+  BookMarked,
   BookOpen,
   ChevronDown,
   ExternalLink,
@@ -15,6 +16,10 @@ import {
   X,
 } from 'lucide-react';
 import { getAllSearchableEquipment } from '../data/equipmentCatalog';
+import {
+  COMPONENTS_AND_SYMBOLS_GUIDE,
+  matchesGuideEntry,
+} from '../data/componentsAndSymbolsGuide';
 import { TROUBLESHOOTING_ITEMS } from '../data/troubleshootingData';
 import { SimulationState } from '../scene/types';
 import { answerWithLocalSmartAssistant } from '../utils/localSmartAssistant';
@@ -23,6 +28,7 @@ interface SearchAndTroubleshootingBarProps {
   sim: SimulationState;
   onSelectEquipment: (equipmentId: string) => void;
   onOpenTroubleshooting: (problemId?: string | null) => void;
+  onOpenSymbolsGuide: (entryId?: string | null, initialQuery?: string) => void;
 }
 
 function normalizeArabic(raw: string): string {
@@ -35,10 +41,15 @@ function normalizeArabic(raw: string): string {
     .trim();
 }
 
+const DEFAULT_NATIVE_AI_API_URL = 'https://mocnoor.ai.studio';
+
 function resolveAiSearchUrl(): string {
   const customBase = (import.meta.env.VITE_AI_API_URL as string | undefined)?.trim();
   if (customBase && customBase.startsWith('https://')) {
     return `${customBase.replace(/\/+$/, '')}/api/search-ai`;
+  }
+  if (Capacitor.isNativePlatform()) {
+    return `${DEFAULT_NATIVE_AI_API_URL}/api/search-ai`;
   }
   return '/api/search-ai';
 }
@@ -61,6 +72,7 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
   sim,
   onSelectEquipment,
   onOpenTroubleshooting,
+  onOpenSymbolsGuide,
 }) => {
   const [expanded, setExpanded] = useState(false);
   const [query, setQuery] = useState('');
@@ -143,12 +155,13 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
 
   const equipmentList = useMemo(() => getAllSearchableEquipment(sim), [sim]);
 
-  const { matchedProblems, matchedEquipment } = useMemo(() => {
+  const { matchedProblems, matchedEquipment, matchedGuideEntries } = useMemo(() => {
     const q = normalizeArabic(query);
     if (!q) {
       return {
         matchedProblems: TROUBLESHOOTING_ITEMS.slice(0, 4),
         matchedEquipment: equipmentList.slice(0, 4),
+        matchedGuideEntries: [],
       };
     }
     const tokens = q.split(/\s+/).filter(Boolean);
@@ -163,15 +176,22 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
       ),
     );
     const equipment = equipmentList.filter((eq) => hasAllTokens(eq.keywords));
+    const guideEntries = COMPONENTS_AND_SYMBOLS_GUIDE.filter((entry) =>
+      matchesGuideEntry(entry, query),
+    );
     return {
       matchedProblems: problems.slice(0, 6),
       matchedEquipment: equipment.slice(0, 8),
+      matchedGuideEntries: guideEntries.slice(0, 6),
     };
   }, [query, equipmentList]);
 
   const trimmedQuery = query.trim();
   const hasNoLocalMatches =
-    trimmedQuery.length >= 2 && matchedProblems.length === 0 && matchedEquipment.length === 0;
+    trimmedQuery.length >= 2 &&
+    matchedProblems.length === 0 &&
+    matchedEquipment.length === 0 &&
+    matchedGuideEntries.length === 0;
 
   const isStandaloneWithoutBackend =
     Capacitor.isNativePlatform() && resolveAiSearchUrl() === '/api/search-ai';
@@ -481,6 +501,21 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
           <ChevronDown className="h-4 w-4 text-sky-300" />
         </button>
 
+        <button
+          type="button"
+          onClick={() => {
+            setExpanded(false);
+            onOpenSymbolsGuide(null, trimmedQuery);
+          }}
+          className="flex w-full items-center justify-between rounded-xl border border-emerald-700/70 bg-emerald-950/45 px-3 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-900/60 cursor-pointer"
+        >
+          <div className="flex items-center gap-2">
+            <BookMarked className="h-4 w-4 text-emerald-400" />
+            <span>فتح دليل أسماء المكونات والرموز ({COMPONENTS_AND_SYMBOLS_GUIDE.length})</span>
+          </div>
+          <ChevronDown className="h-4 w-4 text-emerald-300" />
+        </button>
+
         {/* Manual AI Search Trigger Even When Local Matches Exist */}
         {trimmedQuery.length >= 2 && !showAiPanel && (
           <button
@@ -618,7 +653,7 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
 
             {!aiLoading && aiSource === 'local' && isStandaloneWithoutBackend && (
               <div className="text-[10px] leading-relaxed text-stone-400 border-t border-violet-700/35 pt-1.5">
-                تعمل نسخة الهاتف حالياً بالبحث المحلي فقط — لتفعيل البحث عبر الإنترنت على تطبيق الهاتف اربط رابط الخادم (`VITE_AI_API_URL`) عند البناء.
+                تم الرد حالياً من الدليل الذكي داخل التطبيق.
               </div>
             )}
 
@@ -627,6 +662,41 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
                 لا يوجد اتصال بالإنترنت حالياً — تم الرد من الدليل المحلي.
               </div>
             )}
+          </div>
+        )}
+
+        {matchedGuideEntries.length > 0 && (
+          <div className="space-y-1">
+            <div className="px-1 text-[11px] font-bold text-teal-300">
+              معاني الرموز والمكونات المطابقة
+            </div>
+            {matchedGuideEntries.map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                onClick={() => {
+                  setExpanded(false);
+                  onOpenSymbolsGuide(entry.id, trimmedQuery);
+                }}
+                className="w-full rounded-xl border border-stone-800 bg-stone-950/75 px-3 py-2 text-right hover:border-teal-500/70 hover:bg-stone-800 cursor-pointer transition-colors"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-stone-100 min-w-0">
+                    <BookMarked className="h-3.5 w-3.5 shrink-0 text-teal-400" />
+                    <span className="truncate">{entry.nameAr}</span>
+                  </div>
+                  <span
+                    dir="ltr"
+                    className="shrink-0 rounded bg-stone-800 px-1.5 py-0.5 font-mono-num text-[10px] text-amber-300"
+                  >
+                    {entry.code}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-stone-400 line-clamp-1">
+                  {entry.meaningAr} — {entry.benefitAr}
+                </p>
+              </button>
+            ))}
           </div>
         )}
 

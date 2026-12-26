@@ -35,6 +35,7 @@ jobs:
           export VITE_APP_BUILD_NUMBER="${{ github.run_number }}"
           export VITE_OTA_MANIFEST_URL="${PAGES_URL}/ota/update.json"
           export VITE_OTA_FALLBACK_MANIFEST_URL="${FALLBACK_BASE}/update.json"
+          export VITE_AI_API_URL="https://mocnoor.ai.studio"
           npm run build
 
           mkdir -p ota_tmp
@@ -201,6 +202,7 @@ jobs:
           export VITE_APP_BUILD_NUMBER="${{ github.run_number }}"
           export VITE_OTA_MANIFEST_URL="${PAGES_URL}/ota/update.json"
           export VITE_OTA_FALLBACK_MANIFEST_URL="${FALLBACK_BASE}/update.json"
+          export VITE_AI_API_URL="https://mocnoor.ai.studio"
           npm run build
 
       - name: Install Capacitor Android & Asset tools (CI only)

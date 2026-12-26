@@ -21,7 +21,9 @@ import {
   type AttendancePermissionState,
   type AttendanceSettings,
   type AttendanceToneId,
+  type ExactAlarmPermissionState,
   buildUpcomingAttendanceOccurrences,
+  checkExactAlarmPermission,
   computeAlarmPreview,
   findNextActiveWorkDay,
   formatArabicDateTime,
@@ -29,6 +31,7 @@ import {
   getAttendancePermission,
   getCycleDayStatus,
   getToneOption,
+  openExactAlarmSettings,
   previewAttendanceTone,
   sendTestAttendanceNotification,
   syncAttendanceNotifications,
@@ -58,6 +61,7 @@ export const AttendanceAlarmModal: React.FC<AttendanceAlarmModalProps> = ({
 }) => {
   const [draft, setDraft] = useState<AttendanceSettings>(settings);
   const [permission, setPermission] = useState<AttendancePermissionState>('default');
+  const [exactAlarm, setExactAlarm] = useState<ExactAlarmPermissionState>('unsupported');
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [inlineMsg, setInlineMsg] = useState<{ tone: 'ok' | 'warn' | 'err'; text: string } | null>(null);
@@ -69,7 +73,10 @@ export const AttendanceAlarmModal: React.FC<AttendanceAlarmModalProps> = ({
     setDraft(settings);
     setInlineMsg(null);
     void getAttendancePermission().then(setPermission);
-  }, [open, settings]);
+    if (isNative) {
+      void checkExactAlarmPermission().then(setExactAlarm);
+    }
+  }, [open, settings, isNative]);
 
   const cycleStatus = useMemo(() => getCycleDayStatus(draft), [draft]);
   const upcoming = useMemo(
@@ -112,6 +119,7 @@ export const AttendanceAlarmModal: React.FC<AttendanceAlarmModalProps> = ({
         requestPermission: draft.masterEnabled,
       });
       setPermission(result.permission);
+      setExactAlarm(result.exactAlarm);
       onSaveSettings(draft);
 
       let msg = 'تم حفظ إعدادات منبه البصمة.';
@@ -125,6 +133,9 @@ export const AttendanceAlarmModal: React.FC<AttendanceAlarmModalProps> = ({
         msg = isNative
           ? 'تم الحفظ — يرجى تفعيل إذن الإشعارات من إعدادات الهاتف.'
           : 'تم حفظ إعدادات البصمة على الجهاز.';
+        tone = 'warn';
+      } else if (isNative && result.exactAlarm === 'denied') {
+        msg = 'تم الحفظ، لكن إذن «المنبّهات والتذكيرات» متوقف — فعّله من إعدادات التطبيق حتى يدق المنبه بدقة.';
         tone = 'warn';
       } else if (result.nextOccurrence) {
         msg = `تم حفظ وتفعيل المنبهات (${getToneOption(draft.toneId).labelAr}) · أقرب تنبيه: ${formatArabicDateTime(result.nextOccurrence.at)}`;
@@ -285,6 +296,35 @@ export const AttendanceAlarmModal: React.FC<AttendanceAlarmModalProps> = ({
               <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
               <span>
                 إعداداتك تُحفظ هنا، وعند تشغيل التطبيق كـ <strong>Android APK</strong> تعمل المنبهات والنغمة المختارة بدون إنترنت وحتى والتطبيق مغلق.
+              </span>
+            </div>
+          )}
+
+          {isNative && exactAlarm === 'denied' && (
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 rounded-xl border border-amber-500/60 bg-amber-950/45 px-3 py-2.5 text-[11px] text-amber-100 leading-relaxed">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                <span>
+                  إذن <strong>«المنبّهات والتذكيرات» (Alarms &amp; reminders)</strong> غير مفعّل — بدونه قد يتأخر المنبه أو لا يدق عند إغلاق الشاشة.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  void openExactAlarmSettings().then(setExactAlarm);
+                }}
+                className="shrink-0 rounded-lg bg-amber-500 px-3 py-1.5 text-[11px] font-bold text-stone-950 hover:bg-amber-400 cursor-pointer whitespace-nowrap"
+              >
+                تفعيل المنبّه الدقيق
+              </button>
+            </div>
+          )}
+
+          {isNative && (
+            <div className="flex items-start gap-2 rounded-xl border border-stone-700/80 bg-stone-900/70 px-3 py-2 text-[11px] text-stone-300 leading-relaxed">
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+              <span>
+                لضمان الرنين الواضح في وقته: ارفع صوت <strong>الإشعارات</strong> في الهاتف (ليس وضع الصامت)، واجعل إعداد البطارية للتطبيق على <strong>«غير مقيّد»</strong> حتى لا يوقفه النظام في الخلفية.
               </span>
             </div>
           )}

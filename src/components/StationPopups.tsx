@@ -129,7 +129,7 @@ export const PipePathPopup: React.FC<PipePathPopupProps> = ({
               {fluidMeta.label}
             </span>
           </div>
-          <h2 className="mt-0.5 text-xs font-bold text-stone-50 leading-snug truncate">
+          <h2 className="mt-0.5 text-xs font-bold text-stone-50 leading-snug line-clamp-2">
             {pipe.labelAr}
           </h2>
         </div>
@@ -139,7 +139,7 @@ export const PipePathPopup: React.FC<PipePathPopupProps> = ({
             type="button"
             onClick={() => setExpanded((v) => !v)}
             aria-expanded={expanded}
-            title={expanded ? 'تصغير' : 'توسيع'}
+            title={expanded ? 'إخفاء التفاصيل' : 'عرض التفاصيل'}
             className="flex h-7 w-7 items-center justify-center rounded-lg border border-amber-500/50 bg-amber-500/15 text-amber-300 hover:bg-amber-500/30 cursor-pointer"
           >
             {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
@@ -163,7 +163,7 @@ export const PipePathPopup: React.FC<PipePathPopupProps> = ({
       </div>
 
       {expanded && (
-        <div className="mt-2 max-h-[48vh] overflow-y-auto space-y-2 rounded-xl border border-stone-800 bg-stone-950/80 p-2.5 text-xs">
+        <div className="mt-2 max-h-[52vh] overflow-y-auto space-y-2 rounded-xl border border-stone-800 bg-stone-950/85 p-2.5 text-xs">
           <div className="flex items-start gap-2">
             <span className="shrink-0 rounded-md bg-stone-800 px-2 py-0.5 text-[10px] font-bold text-amber-300">
               من
@@ -179,6 +179,26 @@ export const PipePathPopup: React.FC<PipePathPopupProps> = ({
             </span>
             <span className="text-stone-100 font-semibold leading-relaxed">{pipe.toAr}</span>
           </div>
+
+          <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-stone-800/80">
+            <div className="rounded-lg bg-stone-900/90 px-2 py-1.5">
+              <div className="text-[10px] text-stone-400">نوع المائع</div>
+              <div className="mt-0.5 text-[11px] font-bold text-stone-100">{fluidMeta.label}</div>
+            </div>
+            <div className="rounded-lg bg-stone-900/90 px-2 py-1.5">
+              <div className="text-[10px] text-stone-400">القياس التقريبي</div>
+              <div className="mt-0.5 text-[11px] font-bold text-amber-300">
+                {pipe.sizeAr || 'خط محطة'}
+              </div>
+            </div>
+          </div>
+
+          {pipe.purposeAr && (
+            <div className="rounded-lg border border-amber-500/25 bg-amber-950/20 px-2.5 py-2 text-[11px] leading-relaxed text-stone-200">
+              <div className="mb-0.5 text-[10px] font-bold text-amber-300">التفاصيل والوظيفة</div>
+              {pipe.purposeAr}
+            </div>
+          )}
         </div>
       )}
     </aside>

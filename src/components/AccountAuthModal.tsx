@@ -234,7 +234,7 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
   };
 
   return (
-    <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-stone-950/75 backdrop-blur-sm p-4">
+    <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-stone-950/88 p-4">
       <div
         dir="rtl"
         className="w-full max-w-md rounded-2xl border border-stone-700/90 bg-stone-900/98 p-5 text-stone-100 shadow-2xl space-y-4 max-h-[88dvh] overflow-y-auto overscroll-contain touch-pan-y"
@@ -431,8 +431,8 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
               <div className="text-[11px] text-stone-400">
                 {emailVerified
                   ? hasCloudSave && formattedLastSave
-                    ? `آخر حفظ سحابي: ${formattedLastSave}`
-                    : 'لا توجد نسخة محفوظة في السحابة بعد.'
+                    ? `الحفظ السحابي التلقائي مفعّل · آخر حفظ: ${formattedLastSave}`
+                    : 'الحفظ السحابي التلقائي مفعّل — ستُحفظ حالة المحطة تلقائياً.'
                   : 'فعّل بريدك الإلكتروني أولاً لحماية بياناتك والسماح بالحفظ السحابي. إن لم تجد الرسالة، ابحث في Spam/Junk أو الترويجية عن firebaseapp.com، أو يمكنك الدخول بحساب Google مباشرة لتفعيل فوري.'}
               </div>
             </div>

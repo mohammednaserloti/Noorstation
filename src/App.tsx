@@ -26,6 +26,7 @@ import {
   Gamepad2,
   Hand,
   Home,
+  Info,
   LogIn,
   Monitor,
   Moon,
@@ -33,6 +34,7 @@ import {
   Play,
   PointerOff,
   RotateCcw,
+  SlidersHorizontal,
   Sun,
   Trophy,
   User as UserIcon,
@@ -77,6 +79,7 @@ import { initLiveUpdater, type OtaUpdateInfo } from './utils/otaUpdater';
 import { initUpdateNotificationSystem } from './utils/updateNotifications';
 import { type IncomingPushMessage } from './utils/oneSignalPush';
 import { UpdateNoticeModal } from './components/UpdateNoticeModal';
+import { ComponentsGuideModal } from './components/ComponentsGuideModal';
 import { APP_UPDATE_VERSION, UPDATE_NOTICE_STORAGE_KEY } from './data/updateNotes';
 import { AttendanceAlarmModal } from './components/AttendanceAlarmModal';
 import {
@@ -178,6 +181,9 @@ export default function App() {
   const [showFaultPicker, setShowFaultPicker] = useState(false);
   const [showTroubleshooting, setShowTroubleshooting] = useState(false);
   const [troubleshootingInitialId, setTroubleshootingInitialId] = useState<string | null>(null);
+  const [showSymbolsGuide, setShowSymbolsGuide] = useState(false);
+  const [symbolsGuideInitialId, setSymbolsGuideInitialId] = useState<string | null>(null);
+  const [symbolsGuideInitialQuery, setSymbolsGuideInitialQuery] = useState('');
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [taskNotice, setTaskNotice] = useState<string | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
@@ -200,6 +206,7 @@ export default function App() {
   const [showInstDialog, setShowInstDialog] = useState(false);
   const [showPlcModal, setShowPlcModal] = useState(false);
   const [showUpsModal, setShowUpsModal] = useState(false);
+  const [upsModalTab, setUpsModalTab] = useState<'info' | 'control'>('info');
   const [showPowerPanelModal, setShowPowerPanelModal] = useState(false);
   const [plcActionWarning, setPlcActionWarning] = useState<string | null>(null);
   const [showElecControlWindow, setShowElecControlWindow] = useState(false);
@@ -252,6 +259,17 @@ export default function App() {
   const [showAccountModal, setShowAccountModal] = useState(false);
   const [lastCloudSaveMs, setLastCloudSaveMs] = useState<number | null>(null);
   const [hasCloudSave, setHasCloudSave] = useState(false);
+  const autoRestoredUidRef = useRef<string | null>(null);
+  const cloudAutoReadyUidRef = useRef<string | null>(null);
+  const lastAutoSavedSigRef = useRef<string>('');
+  const latestCloudPayloadRef = useRef<{
+    simState: SimulationState;
+    cameraMode: CameraMode;
+    atmoPreset: AtmospherePresetId;
+    dockOpen: boolean;
+    selectionEnabled: boolean;
+    challengeStage: 'closed' | 'menu' | 'quiz' | 'fault_hunt' | 'report';
+  } | null>(null);
   const [cloudBusy, setCloudBusy] = useState<'none' | 'save' | 'load' | 'delete'>('none');
 
   // Challenge Mode state (isolated from original simulation via snapshot)
@@ -351,6 +369,9 @@ export default function App() {
       if (!u || !u.emailVerified) {
         setHasCloudSave(false);
         setLastCloudSaveMs(null);
+        autoRestoredUidRef.current = null;
+        cloudAutoReadyUidRef.current = null;
+        lastAutoSavedSigRef.current = '';
       }
     });
     return unsub;
@@ -366,13 +387,27 @@ export default function App() {
         if (snap) {
           setHasCloudSave(true);
           setLastCloudSaveMs(snap.updatedAtMs);
+          if (autoRestoredUidRef.current !== authUid) {
+            autoRestoredUidRef.current = authUid;
+            const restored = applySimulationSnapshot(snap.stateData);
+            engineRef.current?.replaceSimulationState(restored, false);
+            setCameraMode(snap.cameraMode);
+            engineRef.current?.setCameraMode(snap.cameraMode);
+            setAtmoPreset(snap.atmoPreset);
+            setDockOpen(snap.dockOpen);
+            setSelectionEnabled(snap.selectionEnabled);
+            engineRef.current?.setSelectionEnabled(snap.selectionEnabled);
+          }
         } else {
           setHasCloudSave(false);
           setLastCloudSaveMs(null);
+          autoRestoredUidRef.current = authUid;
         }
+        cloudAutoReadyUidRef.current = authUid;
       })
       .catch(() => {
-        // Handled cleanly inside firebase.ts error logger; leave UI usable offline
+        // Leave UI usable offline; retry auto-save safely after user interacts
+        if (!cancelled) cloudAutoReadyUidRef.current = authUid;
       });
     void loadChallengeStatsFromCloud(authUser)
       .then((cloud) => {
@@ -418,6 +453,90 @@ export default function App() {
       });
     return () => {
       cancelled = true;
+    };
+  }, [authReady, authUid, authEmailVerified, authUser]);
+
+  // Keep latest simulation & UI snapshot available for quiet automatic cloud backup
+  useEffect(() => {
+    latestCloudPayloadRef.current = {
+      simState,
+      cameraMode,
+      atmoPreset,
+      dockOpen,
+      selectionEnabled,
+      challengeStage,
+    };
+  }, [simState, cameraMode, atmoPreset, dockOpen, selectionEnabled, challengeStage]);
+
+  // Automatic cloud save (silent, change-detected, zero frame-loop writes)
+  useEffect(() => {
+    if (!authReady || !authUser || !authUid || !authEmailVerified) return;
+
+    const buildControlSig = (p: NonNullable<typeof latestCloudPayloadRef.current>) => {
+      try {
+        return JSON.stringify({
+          cam: p.cameraMode,
+          atmo: p.atmoPreset,
+          dock: p.dockOpen,
+          sel: p.selectionEnabled,
+          ta: p.simState.testActive,
+          mt: p.simState.manifoldToTestOpen,
+          ms: p.simState.manifoldToSep1Open,
+          mv: p.simState.manualValves,
+          ia: p.simState.instrumentAirOk,
+          ah: p.simState.airHeaderValveOpen,
+          pw: p.simState.powerOk,
+          ac: p.simState.activeElecComp,
+          dr: p.simState.dieselRunning,
+          gr: p.simState.generatorsRunning,
+          hf: p.simState.highFlareLit,
+          lf: p.simState.lowFlareLit,
+          pr: p.simState.pumpsRunning,
+          pb: p.simState.powerStationBreakerClosed,
+          ups: p.simState.plcUps,
+          sw: p.simState.switchgear,
+          sp: p.simState.speed,
+        });
+      } catch {
+        return '';
+      }
+    };
+
+    const runAutoSave = () => {
+      if (cloudAutoReadyUidRef.current !== authUid) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      const payload = latestCloudPayloadRef.current;
+      if (!payload || payload.challengeStage !== 'closed') return;
+      const sig = buildControlSig(payload);
+      if (!sig || sig === lastAutoSavedSigRef.current) return;
+      lastAutoSavedSigRef.current = sig;
+      void saveStationSnapshotToCloud(authUser, payload.simState, {
+        cameraMode: payload.cameraMode,
+        atmoPreset: payload.atmoPreset,
+        dockOpen: payload.dockOpen,
+        selectionEnabled: payload.selectionEnabled,
+        label: 'الحفظ التلقائي للمحطة',
+      })
+        .then((res) => {
+          setHasCloudSave(true);
+          setLastCloudSaveMs(res.updatedAtMs);
+        })
+        .catch(() => {
+          // Allow retry on next cycle when online
+          lastAutoSavedSigRef.current = '';
+        });
+    };
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') runAutoSave();
+    }, 30000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') runAutoSave();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [authReady, authUid, authEmailVerified, authUser]);
 
@@ -971,6 +1090,7 @@ export default function App() {
     guidedCalibration,
     showFaultPicker,
     showTroubleshooting,
+    showSymbolsGuide,
   ]);
 
   useEffect(() => {
@@ -994,6 +1114,7 @@ export default function App() {
     setShowElecControlWindow(false);
     setShowFaultPicker(false);
     setShowTroubleshooting(false);
+    setShowSymbolsGuide(false);
     setShowElecDialog(false);
     setShowInstDialog(false);
     setSelectedEquipmentId(null);
@@ -1661,51 +1782,35 @@ export default function App() {
       {!entered && (
         <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center bg-gradient-to-b from-stone-950/35 via-stone-950/10 to-stone-950/65 p-4 sm:p-6">
           <div className="pointer-events-auto relative z-10 w-full max-w-md rounded-2xl border border-stone-700/80 bg-stone-950/92 p-6 sm:p-7 text-center shadow-2xl space-y-5">
-            {/* Signed-in User Photo & Name (Start Screen Only) */}
-            {authUser ? (
-              <button
-                type="button"
-                onClick={() => setShowAccountModal(true)}
-                className="mx-auto flex max-w-full items-center gap-2.5 rounded-xl border border-stone-700/80 bg-stone-900/85 px-3 py-2 text-right transition-colors hover:border-amber-400/60 hover:bg-stone-800/90 cursor-pointer"
-                title="إدارة الحساب والحفظ السحابي"
-              >
-                {authUser.photoURL && !avatarLoadError ? (
+            {/* Circular Account Avatar Button Only (tap to open all account & cloud options) */}
+            <button
+              type="button"
+              onClick={() => setShowAccountModal(true)}
+              aria-label={authUser ? 'إدارة الحساب والحفظ السحابي' : 'تسجيل الدخول والحساب'}
+              title={authUser ? authUser.displayName || authUser.email || 'الحساب' : 'تسجيل الدخول'}
+              className="absolute top-3.5 left-3.5 flex h-11 w-11 items-center justify-center rounded-full border-2 border-amber-400/75 bg-stone-900 shadow-lg transition-transform hover:scale-105 active:scale-95 cursor-pointer overflow-hidden"
+            >
+              {authUser ? (
+                authUser.photoURL && !avatarLoadError ? (
                   <img
                     src={authUser.photoURL}
                     alt={authUser.displayName || 'صورة المستخدم'}
                     referrerPolicy="no-referrer"
                     onError={() => setAvatarLoadError(true)}
-                    className="h-9 w-9 shrink-0 rounded-full object-cover border border-amber-400/60"
+                    className="h-full w-full object-cover"
                   />
                 ) : (
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-amber-400/60 bg-amber-500/20 text-sm font-bold text-amber-200">
+                  <span className="text-sm font-bold text-amber-200">
                     {(authUser.displayName || authUser.email || 'U')
                       .trim()
                       .slice(0, 1)
                       .toUpperCase()}
-                  </div>
-                )}
-                <div className="min-w-0 text-right">
-                  <div className="truncate text-sm font-bold text-stone-100 leading-tight">
-                    {authUser.displayName || authUser.email?.split('@')[0] || 'مستخدم مسجّل'}
-                  </div>
-                  <div className="truncate text-[11px] text-stone-400">
-                    {authEmailVerified ? 'حساب موثّق · الحفظ السحابي جاهز' : 'بانتظار تفعيل البريد'}
-                  </div>
-                </div>
-              </button>
-            ) : (
-              <div className="flex justify-center">
-                <button
-                  type="button"
-                  onClick={() => setShowAccountModal(true)}
-                  className="flex min-h-[38px] items-center gap-2 rounded-xl border border-stone-700/80 bg-stone-900/75 px-3.5 py-1.5 text-xs font-semibold text-stone-200 transition-colors hover:border-amber-400/60 hover:bg-stone-800/85 hover:text-stone-50 cursor-pointer"
-                >
-                  <UserIcon className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-                  <span>تسجيل الدخول لحفظ النتائج سحابياً</span>
-                </button>
-              </div>
-            )}
+                  </span>
+                )
+              ) : (
+                <UserIcon className="h-5 w-5 text-amber-300" />
+              )}
+            </button>
 
             {/* Brand Header */}
             <div className="flex flex-col items-center gap-3">
@@ -2241,6 +2346,19 @@ export default function App() {
                   }
                   setTroubleshootingInitialId(problemId ?? null);
                   setShowTroubleshooting(true);
+                  setShowSymbolsGuide(false);
+                  setShowFaultPicker(false);
+                }}
+                onOpenSymbolsGuide={(entryId, initialQuery) => {
+                  if (guidedCalibration) {
+                    setPausedCalibration(guidedCalibration);
+                    setGuidedCalibration(null);
+                    engineRef.current?.setCalibrationAnchorId(null);
+                  }
+                  setSymbolsGuideInitialId(entryId ?? null);
+                  setSymbolsGuideInitialQuery(initialQuery ?? '');
+                  setShowSymbolsGuide(true);
+                  setShowTroubleshooting(false);
                   setShowFaultPicker(false);
                 }}
               />
@@ -2263,6 +2381,7 @@ export default function App() {
           {challengeStage !== 'fault_hunt' &&
             !showFaultPicker &&
             !showTroubleshooting &&
+            !showSymbolsGuide &&
             activeFaultGuides.length > 0 && (
               <div className="pointer-events-none fixed top-14 inset-x-0 z-20 flex justify-center px-3">
                 <ActiveFaultGuideBar
@@ -2584,6 +2703,20 @@ export default function App() {
                 setTroubleshootingInitialId(null);
               }}
               onShowLocation={handleShowTroubleshootingLocation}
+            />
+          )}
+
+          {/* Components & Symbols Guide Modal (PLC, Pumps, Compressors, Valves, Symbols) */}
+          {showSymbolsGuide && (
+            <ComponentsGuideModal
+              initialQuery={symbolsGuideInitialQuery}
+              initialExpandedId={symbolsGuideInitialId}
+              onClose={() => {
+                setShowSymbolsGuide(false);
+                setSymbolsGuideInitialId(null);
+                setSymbolsGuideInitialQuery('');
+              }}
+              onSelectEquipment={(eqId) => handleFocusAndInspect(eqId)}
             />
           )}
 
@@ -2914,7 +3047,7 @@ export default function App() {
         }}
       />
 
-      {/* Step-by-Step UPS / Battery Simulation Modal (opened by clicking UPS inside بناية الدقيقة) */}
+      {/* UPS / Battery Modal — Split into Details/Info & Control tabs */}
       {entered && showUpsModal && (
         <div
           dir="rtl"
@@ -2922,7 +3055,7 @@ export default function App() {
           onClick={() => setShowUpsModal(false)}
         >
           <div
-            className="flex max-h-[90vh] w-full max-w-[680px] flex-col overflow-hidden rounded-2xl border border-emerald-500/70 bg-stone-950 shadow-2xl"
+            className="flex max-h-[92vh] w-full max-w-[700px] flex-col overflow-hidden rounded-2xl border border-emerald-500/70 bg-stone-950 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-stone-800 px-4 py-3">
@@ -2930,10 +3063,10 @@ export default function App() {
                 <BatteryCharging className="h-5 w-5 text-emerald-400 shrink-0" />
                 <div>
                   <h2 className="text-sm font-extrabold text-stone-50">
-                    محاكاة بطاريات و UPS منظومة PLC (خطوة بخطوة)
+                    بطاريات و UPS منظومة PLC (APC SRV10KI)
                   </h2>
                   <p className="text-[11px] text-stone-400">
-                    غرفة PLC · بناية الدقيقة · حسب الملف المرفق
+                    غرفة PLC · بناية الدقيقة · الطابق الثاني
                   </p>
                 </div>
               </div>
@@ -2946,17 +3079,154 @@ export default function App() {
                 <X className="h-4 w-4" />
               </button>
             </div>
+
+            {/* Two-tab switcher: Details/Info & Control */}
+            <div className="grid grid-cols-2 gap-1.5 border-b border-stone-800 bg-stone-900/70 px-4 py-2">
+              <button
+                type="button"
+                onClick={() => setUpsModalTab('info')}
+                className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-extrabold cursor-pointer transition-colors ${
+                  upsModalTab === 'info'
+                    ? 'border-cyan-400 bg-cyan-950/80 text-cyan-200'
+                    : 'border-stone-700 bg-stone-900 text-stone-300 hover:bg-stone-800'
+                }`}
+              >
+                <Info className="h-4 w-4 shrink-0" />
+                <span>التفاصيل والمعلومات</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setUpsModalTab('control')}
+                className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-extrabold cursor-pointer transition-colors ${
+                  upsModalTab === 'control'
+                    ? 'border-emerald-400 bg-emerald-950/80 text-emerald-200'
+                    : 'border-stone-700 bg-stone-900 text-stone-300 hover:bg-stone-800'
+                }`}
+              >
+                <SlidersHorizontal className="h-4 w-4 shrink-0" />
+                <span>التحكم</span>
+              </button>
+            </div>
+
             <div className="overflow-y-auto p-4">
-              <PlcUpsAndPowerPanel
-                sim={simState}
-                onUpdateSim={(updater) => engineRef.current?.updateSimulation(updater)}
-                viewMode="ups_steps"
-                showGuide={false}
-                onEnterPowerStation={() => {
-                  setShowUpsModal(false);
-                  engineRef.current?.enterPowerStation();
-                }}
-              />
+              {upsModalTab === 'info' ? (
+                <div className="space-y-3 text-xs leading-relaxed text-stone-200">
+                  {/* Purpose & Overview */}
+                  <div className="rounded-xl border border-cyan-500/40 bg-cyan-950/30 p-3 space-y-1.5">
+                    <h3 className="text-xs font-extrabold text-cyan-300">
+                      فائدة بطاريات والـ UPS في المحطة
+                    </h3>
+                    <p className="text-[11.5px] text-stone-200">
+                      يعمل جهاز <span className="font-mono-num font-bold text-white">APC Easy UPS SRV10KI</span> كخط حماية أساسي لمنظومة <span className="font-mono-num font-bold">PLC</span> وشاشات المراقبة في الطابق الثاني من بناية الدقيقة. فائدته الأساسية هي ضمان استمرار تغذية لوحة الـ PLC بجهد ثابت ونقي، وعدم انطفائها أو فقدان البيانات والتحكم بالمحطة عند انقطاع مصدر الكهرباء الرئيسي.
+                    </p>
+                  </div>
+
+                  {/* Real Nameplate Specs */}
+                  <div className="rounded-xl border border-stone-700 bg-stone-900/75 p-3 space-y-2">
+                    <h3 className="text-xs font-extrabold text-amber-300">
+                      المواصفات الفنية للجهاز (من اللوحة الحقيقية)
+                    </h3>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]">
+                      <div className="rounded-lg border border-stone-800 bg-stone-950/80 p-2">
+                        <div className="text-stone-400">الموديل</div>
+                        <div className="font-mono-num font-bold text-white">APC SRV10KI</div>
+                      </div>
+                      <div className="rounded-lg border border-stone-800 bg-stone-950/80 p-2">
+                        <div className="text-stone-400">القدرة الكلية</div>
+                        <div className="font-mono-num font-bold text-emerald-300">10 kVA / 10 kW</div>
+                      </div>
+                      <div className="rounded-lg border border-stone-800 bg-stone-950/80 p-2">
+                        <div className="text-stone-400">المدخل (Input)</div>
+                        <div className="font-mono-num font-bold text-sky-300">220–240V · 49.4A</div>
+                      </div>
+                      <div className="rounded-lg border border-stone-800 bg-stone-950/80 p-2">
+                        <div className="text-stone-400">المخرج (Output)</div>
+                        <div className="font-mono-num font-bold text-sky-300">220/230/240V · 45.5A</div>
+                      </div>
+                      <div className="rounded-lg border border-stone-800 bg-stone-950/80 p-2">
+                        <div className="text-stone-400">زمن الاحتياط</div>
+                        <div className="font-bold text-amber-200">≈ 10 دقائق (نصف الحمل)</div>
+                      </div>
+                      <div className="rounded-lg border border-stone-800 bg-stone-950/80 p-2">
+                        <div className="text-stone-400">حرارة التشغيل</div>
+                        <div className="font-mono-num font-bold text-stone-200">Ta: 0 – 40 °C</div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Modes Explanation: Online / ByPass / Battery */}
+                  <div className="space-y-2">
+                    <h3 className="text-xs font-extrabold text-stone-100">
+                      معنى أوضاع التشغيل (Online · ByPass · Battery)
+                    </h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <div className="rounded-xl border border-emerald-500/60 bg-emerald-950/30 p-2.5 space-y-1">
+                        <div className="font-mono-num text-xs font-black text-emerald-300">1. Online</div>
+                        <p className="text-[11px] text-stone-200">
+                          الوضع الطبيعي للتشغيل بوجود كهرباء. يقوم الـ UPS بتغذية لوحة الـ PLC وشحن البطاريات بآن واحد بدون ما يسحب من خزين البطاريات.
+                        </p>
+                      </div>
+                      <div className="rounded-xl border border-amber-500/60 bg-amber-950/30 p-2.5 space-y-1">
+                        <div className="font-mono-num text-xs font-black text-amber-300">2. ByPass</div>
+                        <p className="text-[11px] text-stone-200">
+                          وضع التمرير المباشر (للصيانة فقط). يمرر مصدر الكهرباء مباشرة إلى اللوحة بدون المرور على البطاريات أو دائرة الحماية الداخلية.
+                        </p>
+                      </div>
+                      <div className="rounded-xl border border-red-500/60 bg-red-950/30 p-2.5 space-y-1">
+                        <div className="font-mono-num text-xs font-black text-red-300">3. Battery</div>
+                        <p className="text-[11px] text-stone-200">
+                          وضع الطوارئ عند انقطاع الكهرباء. يتحول الجهاز إليه تلقائياً ويبدأ بتفريغ البطاريات لتبقى منظومة الـ PLC شغّالة بدون انقطاع.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Startup Steps from Note */}
+                  <div className="rounded-xl border border-emerald-500/40 bg-stone-900/80 p-3 space-y-1.5">
+                    <h3 className="text-xs font-extrabold text-emerald-300">
+                      خطوات التشغيل بالترتيب (حسب ملاحظات المحطة)
+                    </h3>
+                    <ol className="list-decimal list-inside space-y-1 text-[11.5px] text-stone-200">
+                      <li>
+                        من داخل جملون <span className="font-mono-num">Power Station</span> شغّل بالترتيب: <b className="text-red-300">أولاً</b> قاطع مغذي السيطرة الرئيسي (<span className="font-mono-num">160A</span>) ← <b className="text-red-300">ثانياً</b> محطة القدرة (<span className="font-mono-num">POWER STATION</span>) ← <b className="text-red-300">ثالثاً</b> قاطع <span className="font-mono-num">220V</span> إلى <span className="font-mono-num">PLC</span> الدقيقة (<span className="font-mono-num">63A</span>).
+                      </li>
+                      <li>شغّل مفتاح القاطع الموجود <b>خلف الـ UPS</b>.</li>
+                      <li>راح يشتغل الـ UPS مباشرة على وضع <span className="font-mono-num font-bold text-amber-300">ByPass</span>.</li>
+                      <li>اضغط مرة ثانية للتحويل إلى وضع <span className="font-mono-num font-bold text-emerald-300">Online</span> حتى يغذي اللوحة ويشحن البطاريات.</li>
+                    </ol>
+                  </div>
+
+                  {/* Safe Shutdown Steps from Note */}
+                  <div className="rounded-xl border border-red-500/45 bg-red-950/30 p-3 space-y-1">
+                    <h3 className="text-xs font-extrabold text-red-300">
+                      طريقة الإطفاء الصحيحة والآمنة
+                    </h3>
+                    <p className="text-[11.5px] text-red-100">
+                      تطفي مصدر الـ <span className="font-mono-num font-bold">220V</span> أولاً، وبعدين تضغط مطوّلاً على زر الـ <span className="font-mono-num font-bold">Power</span> لبضعة ثوانٍ حتى يطفى الـ UPS بأمان.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setUpsModalTab('control')}
+                    className="w-full rounded-xl bg-emerald-600 py-2.5 text-xs font-extrabold text-white hover:bg-emerald-500 cursor-pointer flex items-center justify-center gap-1.5"
+                  >
+                    <SlidersHorizontal className="h-4 w-4" />
+                    <span>الانتقال إلى قسم التحكم والمحاكاة</span>
+                  </button>
+                </div>
+              ) : (
+                <PlcUpsAndPowerPanel
+                  sim={simState}
+                  onUpdateSim={(updater) => engineRef.current?.updateSimulation(updater)}
+                  viewMode="ups_steps"
+                  showGuide={false}
+                  onEnterPowerStation={() => {
+                    setShowUpsModal(false);
+                    engineRef.current?.enterPowerStation();
+                  }}
+                />
+              )}
             </div>
           </div>
         </div>

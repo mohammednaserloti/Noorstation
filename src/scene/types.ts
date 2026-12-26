@@ -67,6 +67,8 @@ export interface PipeSelectionInfo {
   fromAr: string;
   toAr: string;
   fluidType: FluidType;
+  sizeAr?: string;
+  purposeAr?: string;
 }
 
 export interface LooseEndInfo {

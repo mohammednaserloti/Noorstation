@@ -32,6 +32,7 @@ import {
   buildClockFallbackAtmosphere,
   LiveAtmosphereState,
 } from '../services/liveWeather';
+import { CelestialSkyHandle, createCelestialSky } from './celestialSky';
 import {
   ActiveFaultScenario,
   CameraMode,
@@ -289,6 +290,7 @@ export class StationSceneEngine {
   private fogSeeds: { x: number; y: number; z: number; sx: number; sy: number; sz: number; speed: number }[] = [];
   private rainLines?: THREE.LineSegments;
   private dustPoints?: THREE.Points;
+  private celestialSky: CelestialSkyHandle | null = null;
   private nextLightningAt = 0;
   private lightningFlashUntil = 0;
   private readonly scratchDummy = new THREE.Object3D();
@@ -462,6 +464,7 @@ export class StationSceneEngine {
     }
 
     this.initWeatherObjects();
+    this.celestialSky = createCelestialSky(this.scene, this.isSoftwareGl);
 
     this.flowVisualizer = new StationFlowVisualizer(
       this.stationRoot,
@@ -760,9 +763,9 @@ export class StationSceneEngine {
       TWO: THREE.TOUCH.DOLLY_PAN,
     };
 
-    // Inst building centered at (40.0, 150.0): frame both PC monitor (40.0) & UPS/Battery bank (42.05..43.05)
-    this.transitionPos = new THREE.Vector3(41.15, 5.18, 153.25);
-    this.transitionTarget = new THREE.Vector3(41.1, 4.92, 149.75);
+    // Inst building centered at (40.0, 150.0): frame dual-monitor desk (right), grey PLC panel (left) & black APC UPS
+    this.transitionPos = new THREE.Vector3(40.15, 5.45, 153.55);
+    this.transitionTarget = new THREE.Vector3(40.0, 4.95, 149.45);
     this.callbacks.onInsidePlcChange?.(true);
     this.updateFloatingOverlays();
   }
@@ -1397,6 +1400,10 @@ export class StationSceneEngine {
     if (this.dustPoints) {
       this.dustPoints.visible = isDust && !this.insideElecBuilding && !this.insidePlcBuilding;
     }
+
+    const indoors =
+      this.insideElecBuilding || this.insidePlcBuilding || this.insidePowerStation;
+    this.celestialSky?.update(this.atmosphereState, this.camera.position, indoors, 0);
 
     // Wind vector controls windsock & H2S toxic plume drift
     this.flowVisualizer.setWind(atmo.windDeg, atmo.windSpeedMs);
@@ -2790,7 +2797,9 @@ export class StationSceneEngine {
       }
 
       // Live atmosphere animations (clouds, fog banks, rain, dust, storm lightning)
-      const indoors = this.insideElecBuilding || this.insidePlcBuilding;
+      const indoors =
+        this.insideElecBuilding || this.insidePlcBuilding || this.insidePowerStation;
+      this.celestialSky?.update(this.atmosphereState, this.camera.position, indoors, elapsed);
       const isWet = this.atmosphereState.weather === 'rain' || this.atmosphereState.weather === 'storm';
       if (this.cloudDeck) {
         this.cloudDeck.visible = !indoors && this.atmosphereState.cloudCoverPct >= 18;
@@ -2984,6 +2993,8 @@ export class StationSceneEngine {
     this.materials.dispose();
     this.audio.dispose();
     this.faultSignTexture.dispose();
+    this.celestialSky?.dispose();
+    this.celestialSky = null;
 
     this.scene.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {

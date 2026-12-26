@@ -7,10 +7,12 @@ import {
   Focus,
   Gauge,
   HelpCircle,
+  Info,
   Network,
   Play,
   Power,
   RotateCcw,
+  SlidersHorizontal,
   Volume2,
   VolumeX,
   X,
@@ -229,6 +231,7 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
   onUpdateSim,
   onClose,
 }) => {
+  const [modalSection, setModalSection] = useState<'info' | 'control'>('control');
   const [activeTab, setActiveTab] = useState<PlcTabId>('process');
   const [selectedInfo, setSelectedInfo] = useState<PanelElementInfo | null>(null);
   const [activeHelp, setActiveHelp] = useState<PlcCommandHelp | null>(null);
@@ -1221,6 +1224,150 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
           </div>
         </div>
 
+        {/* Top Two-Section Switcher: Details/Info & Control */}
+        <div className="grid grid-cols-2 gap-1.5 border-b border-slate-800 bg-slate-900/90 px-3 py-2">
+          <button
+            type="button"
+            onClick={() => setModalSection('info')}
+            className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-extrabold cursor-pointer transition-colors ${
+              modalSection === 'info'
+                ? 'border-cyan-400 bg-cyan-950/85 text-cyan-200'
+                : 'border-slate-700 bg-slate-950/80 text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            <Info className="h-4 w-4 shrink-0" />
+            <span>التفاصيل والمعلومات</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setModalSection('control')}
+            className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-extrabold cursor-pointer transition-colors ${
+              modalSection === 'control'
+                ? 'border-emerald-400 bg-emerald-950/85 text-emerald-200'
+                : 'border-slate-700 bg-slate-950/80 text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            <SlidersHorizontal className="h-4 w-4 shrink-0" />
+            <span>التحكم</span>
+          </button>
+        </div>
+
+        {modalSection === 'info' ? (
+          <div className="flex-1 overflow-y-auto p-4 space-y-3 text-xs leading-relaxed text-slate-200">
+            {/* 1. What is PLC */}
+            <div className="rounded-xl border border-cyan-500/45 bg-cyan-950/30 p-3.5 space-y-1.5">
+              <h3 className="text-sm font-extrabold text-cyan-300">
+                ما هي شاشة ومنظومة الـ PLC (SCADA · PEG T1)؟
+              </h3>
+              <p className="text-[11.5px] text-slate-200">
+                هي وحدة التحكم المنطقي المبرمج وشاشة المراقبة المركزية الموجودة في الطابق الثاني من بناية الدقيقة. مهمتها قراءة جميع إشارات الحساسات من الميدان (المناسيب، الضغوط، درجات الحرارة، الاهتزاز، ومعدل التدفق)، ثم عرضها للمشغّل وإرسال أوامر التشغيل والإيقاف والفتح والإغلاق للمضخات والصمامات الكهربائية مع تطبيق حمايات الأمان التلقائية (<span className="font-mono-num">Interlocks &amp; Trips</span>).
+              </p>
+            </div>
+
+            {/* 2. How the Process Works */}
+            <div className="rounded-xl border border-slate-700 bg-slate-900/80 p-3.5 space-y-2">
+              <h3 className="text-xs font-extrabold text-amber-300">
+                طريقة العمل ومسار النفط داخل المنظومة
+              </h3>
+              <ol className="list-decimal list-inside space-y-1 text-[11.5px] text-slate-200">
+                <li>
+                  <b>خزانات الجريان (<span className="font-mono-num">Tank A / B</span>):</b> يُراقَب مستوى النفط فيها باستمرار لتأمين سحب آمن للمضخات.
+                </li>
+                <li>
+                  <b>صمامات السحب والمصافي (<span className="font-mono-num">MOV-001 / MOV-003 &amp; Strainers</span>):</b> يدخل النفط عبر الصمامات الكهربائية والمصافي لمنع وصول الشوائب؛ ويراقب فرق الضغط (<span className="font-mono-num">PDT 001A/B</span>) للكشف عن انسداد المصفى.
+                </li>
+                <li>
+                  <b>مضخات التعزيز (<span className="font-mono-num">P-101A / B · 132kW</span>):</b> ترفع ضغط السحب القادم من الخزانات وتغذّي المضخات الرئيسية عبر <span className="font-mono-num">MOV-002 / MOV-004</span>.
+                </li>
+                <li>
+                  <b>المضخات الرئيسية (<span className="font-mono-num">P-102A / B · 615kW VSD</span>):</b> تضخ النفط الخام بضغط عالٍ للتصدير مع إمكانية ضبط سرعتها عبر محوّل التردد (<span className="font-mono-num">SIC-010A/B</span>).
+                </li>
+                <li>
+                  <b>خط الإرجاع والتصدير:</b> يتيح <span className="font-mono-num">MOV-005</span> إرجاع النفط للخزانات عند الحاجة، بينما يُقاس التصدير نحو البزركان عبر <span className="font-mono-num">FT-018A / B</span>.
+                </li>
+              </ol>
+            </div>
+
+            {/* 3. Operating Modes & Color Legend */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="rounded-xl border border-slate-700 bg-slate-900/80 p-3 space-y-1.5">
+                <h3 className="text-xs font-extrabold text-emerald-300">
+                  أنماط التشغيل والتحكم
+                </h3>
+                <ul className="space-y-1 text-[11px] text-slate-200">
+                  <li><b className="font-mono-num text-emerald-300">AUTO:</b> تنسيق التشغيل وحسابات التصدير تلقائياً مع بقاء جميع الحمايات فعالة.</li>
+                  <li><b className="font-mono-num text-amber-300">MAN (Manual):</b> تحكم فردي بكل صمام ومضخة من الشاشة مع بقاء شروط الإنترلوك.</li>
+                  <li><b className="font-mono-num text-red-300">OFF:</b> إيقاف كلي ومنع أي أوامر تشغيل أو فتح من اللوحة.</li>
+                  <li><b className="font-mono-num text-sky-300">REMOTE / LOCAL:</b> لا تقبل المضخة أو الصمام أوامر الشاشة إلا إذا كان على وضع <span className="font-mono-num">REMOTE</span>.</li>
+                </ul>
+              </div>
+
+              <div className="rounded-xl border border-slate-700 bg-slate-900/80 p-3 space-y-1.5">
+                <h3 className="text-xs font-extrabold text-sky-300">
+                  دلالة ألوان الصمامات والمضخات في الشاشة
+                </h3>
+                <div className="space-y-1.5 text-[11px]">
+                  <div className="flex items-center gap-2">
+                    <span className="h-3 w-3 rounded-sm bg-emerald-600 shrink-0" />
+                    <span><b>أخضر (<span className="font-mono-num">OPEN / RUN</span>):</b> الصمام مفتوح أو المضخة تعمل.</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="h-3 w-3 rounded-sm bg-red-600 shrink-0" />
+                    <span><b>أحمر (<span className="font-mono-num">CLOSED / STOP</span>):</b> الصمام مغلق أو المضخة متوقفة.</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="h-3 w-3 rounded-sm bg-yellow-400 shrink-0" />
+                    <span><b>أصفر (<span className="font-mono-num">MISMATCH / LOCAL</span>):</b> تحكم محلي، فقدان إشارة، أو حركة انتقالية.</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="h-3 w-3 rounded-sm bg-purple-600 shrink-0" />
+                    <span><b>بنفسجي (<span className="font-mono-num">FAULT / TRIP</span>):</b> عطل أو فصل حماية يتطلب فحصاً ثم <span className="font-mono-num">Reset</span>.</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* 4. Sensors, IO Cards & Interlocks */}
+            <div className="rounded-xl border border-slate-700 bg-slate-900/80 p-3.5 space-y-2">
+              <h3 className="text-xs font-extrabold text-amber-300">
+                رموز الحساسات وكروت الإدخال والإخراج (AI / DI / DO)
+              </h3>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                <div className="rounded-lg border border-slate-800 bg-slate-950/80 p-2"><b className="font-mono-num text-cyan-300">LT</b> — قياس المستوى</div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/80 p-2"><b className="font-mono-num text-cyan-300">PT</b> — قياس الضغط</div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/80 p-2"><b className="font-mono-num text-cyan-300">PDT</b> — فرق ضغط المصافي</div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/80 p-2"><b className="font-mono-num text-cyan-300">TT</b> — حرارة البيرنك والملفات</div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/80 p-2"><b className="font-mono-num text-cyan-300">VT</b> — قياس الاهتزاز</div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/80 p-2"><b className="font-mono-num text-cyan-300">FT</b> — معدل التدفق</div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/80 p-2"><b className="font-mono-num text-cyan-300">AI</b> — إشارات تماثلية 4–20mA</div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/80 p-2"><b className="font-mono-num text-cyan-300">DI/DO</b> — إشارات رقمية وأوامر</div>
+              </div>
+              <p className="text-[11px] text-slate-300">
+                <b>تداخلات الحماية (Interlocks):</b> لا تعمل مضخة التعزيز إلا بعد فتح صمامَي السحب والدفع الخاصين بها، ولا تعمل المضخة الرئيسية <span className="font-mono-num">P-102</span> إلا بوجود مضخة تعزيز شغّالة وفتح صماماتها مع سلامة القراءات الحرارية والاهتزازية.
+              </p>
+            </div>
+
+            {/* 5. Power & UPS Dependency */}
+            <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/25 p-3.5 space-y-1.5">
+              <h3 className="text-xs font-extrabold text-emerald-300">
+                ارتباط الشاشة بالتغذية الكهربائية والبطاريات (Power Station &amp; UPS)
+              </h3>
+              <p className="text-[11.5px] text-slate-200">
+                تتغذى لوحة الـ <span className="font-mono-num">PLC</span> بجهد <span className="font-mono-num">220V</span> من جملون <span className="font-mono-num">Power Station</span> عبر بطاريات <span className="font-mono-num font-bold">APC SRV10KI UPS</span> لمنع انطفائها عند انقطاع الكهرباء، بينما تعتمد المضخات الرئيسية على <span className="font-mono-num">SWB-01 (11kV VSD)</span> ومضخات التعزيز والصمامات الكهربائية على <span className="font-mono-num">PMCC-01 (400V)</span>.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setModalSection('control')}
+              className="w-full rounded-xl bg-emerald-600 py-2.5 text-xs font-extrabold text-white hover:bg-emerald-500 cursor-pointer flex items-center justify-center gap-1.5"
+            >
+              <SlidersHorizontal className="h-4 w-4" />
+              <span>الانتقال إلى شاشة التحكم والمراقبة المباشرة</span>
+            </button>
+          </div>
+        ) : (
+        <>
         {/* Subtle long-press hint */}
         <div className="flex items-center justify-center gap-1.5 border-b border-slate-800/80 bg-slate-900/70 px-3 py-1 text-[10px] font-semibold text-amber-300/90">
           <HelpCircle className="h-3 w-3 shrink-0" />
@@ -1687,6 +1834,8 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
             </button>
           ))}
         </div>
+        </>
+        )}
       </div>
 
       {/* Long-press Command Help Overlay */}
