@@ -15,6 +15,7 @@ export class StationAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private airNoiseBuffer: AudioBuffer | null = null;
 
   // Persistent ambient buses
   private compGain: GainNode | null = null;
@@ -23,13 +24,14 @@ export class StationAudioEngine {
   private flareFilter: BiquadFilterNode | null = null;
   private flowGain: GainNode | null = null;
   private elecGain: GainNode | null = null;
+  private ventGain: GainNode | null = null;
+  private ventLp: BiquadFilterNode | null = null;
   private pumpLfoGain: GainNode | null = null;
   private pumpLfoOsc: OscillatorNode | null = null;
 
   private initializedNodes = false;
   private lastAlarmTime = -10;
   private lastRuhrBuzzTime = -10;
-  private lastVentTime = -10;
   private pumpCyclePhase = 0;
   private lastAudioElapsed = 0;
   private muted = false;
@@ -48,6 +50,7 @@ export class StationAudioEngine {
       this.flareGain?.gain.setValueAtTime(0, now);
       this.flowGain?.gain.setValueAtTime(0, now);
       this.elecGain?.gain.setValueAtTime(0, now);
+      this.ventGain?.gain.setValueAtTime(0, now);
       if (this.ctx.state === 'running') {
         void this.ctx.suspend().catch(() => {});
       }
@@ -100,6 +103,26 @@ export class StationAudioEngine {
     return buffer;
   }
 
+  /** Clean high-frequency airy white/soft-pink noise for pneumatic air release hiss */
+  private createAirNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    const length = ctx.sampleRate * 2;
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
+    for (let i = 0; i < length; i++) {
+      const white = Math.random() * 2 - 1;
+      // Light Paul Kellet pink-white blend: smooth silky hiss without harsh fizz or low rumble
+      b0 = 0.997 * b0 + white * 0.029;
+      b1 = 0.985 * b1 + white * 0.032;
+      b2 = 0.950 * b2 + white * 0.048;
+      const pink = (b0 + b1 + b2 + white * 0.55) * 0.48;
+      data[i] = Math.max(-1, Math.min(1, pink));
+    }
+    return buffer;
+  }
+
   private setupAmbientGraph(ctx: AudioContext): void {
     this.initializedNodes = true;
     this.masterGain = ctx.createGain();
@@ -107,6 +130,7 @@ export class StationAudioEngine {
     this.masterGain.connect(ctx.destination);
 
     this.noiseBuffer = this.createNoiseBuffer(ctx);
+    this.airNoiseBuffer = this.createAirNoiseBuffer(ctx);
 
     // 1. Compressors & Diesel Generator hum
     this.compGain = ctx.createGain();
@@ -205,6 +229,48 @@ export class StationAudioEngine {
     this.elecGain.connect(this.masterGain);
     elecOsc.start();
     elecOscSub.start();
+
+    // 6. Continuous seamless pneumatic control valve air-exhaust hiss bus
+    this.ventGain = ctx.createGain();
+    this.ventGain.gain.value = 0;
+
+    const ventSrc = ctx.createBufferSource();
+    ventSrc.buffer = this.airNoiseBuffer;
+    ventSrc.loop = true;
+
+    const ventHp = ctx.createBiquadFilter();
+    ventHp.type = 'highpass';
+    ventHp.frequency.value = 1050;
+    ventHp.Q.value = 0.6;
+
+    this.ventLp = ctx.createBiquadFilter();
+    this.ventLp.type = 'lowpass';
+    this.ventLp.frequency.value = 4600;
+    this.ventLp.Q.value = 0.55;
+
+    const ventBodySrc = ctx.createBufferSource();
+    ventBodySrc.buffer = this.airNoiseBuffer;
+    ventBodySrc.loop = true;
+
+    const ventBp = ctx.createBiquadFilter();
+    ventBp.type = 'bandpass';
+    ventBp.frequency.value = 1850;
+    ventBp.Q.value = 0.45;
+
+    const ventBodyMix = ctx.createGain();
+    ventBodyMix.gain.value = 0.42;
+
+    ventSrc.connect(ventHp);
+    ventHp.connect(this.ventLp);
+    this.ventLp.connect(this.ventGain);
+
+    ventBodySrc.connect(ventBp);
+    ventBp.connect(ventBodyMix);
+    ventBodyMix.connect(this.ventGain);
+
+    this.ventGain.connect(this.masterGain);
+    ventSrc.start();
+    ventBodySrc.start(0, 0.73);
   }
 
   public setMuted(muted: boolean): void {
@@ -522,32 +588,26 @@ export class StationAudioEngine {
     osc.stop(now + 0.29);
   }
 
-  public playCvVentSound(intensity = 0.6): void {
-    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted || this.appPaused) return;
+  /**
+   * Smoothly drives the continuous looping pneumatic air-release hiss.
+   * Call every frame with 0..1 intensity (0 smoothly fades out to silence).
+   */
+  public setCvVentLevel(intensity: number): void {
+    if (!this.ctx || !this.ventGain || !this.ventLp || !this.initializedNodes) return;
     const now = this.ctx.currentTime;
-    if (now - this.lastVentTime < 0.24) return;
-    this.lastVentTime = now;
+    if (this.muted || this.appPaused || intensity <= 0.005) {
+      this.ventGain.gain.setTargetAtTime(0, now, 0.16);
+      return;
+    }
+    const clamped = Math.max(0, Math.min(1, intensity));
+    const targetGain = 0.045 + clamped * 0.145;
+    const targetCutoff = 3200 + clamped * 2200;
+    this.ventLp.frequency.setTargetAtTime(targetCutoff, now, 0.09);
+    this.ventGain.gain.setTargetAtTime(targetGain, now, 0.07);
+  }
 
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-
-    const bp = this.ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(2100, now);
-    bp.frequency.exponentialRampToValueAtTime(820, now + 0.28);
-    bp.Q.value = 1.4;
-
-    const g = this.ctx.createGain();
-    const peak = Math.min(0.32, 0.12 + intensity * 0.18);
-    g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(peak, now + 0.025);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
-
-    src.connect(bp);
-    bp.connect(g);
-    g.connect(this.masterGain);
-    src.start(now);
-    src.stop(now + 0.32);
+  public playCvVentSound(intensity = 0.6): void {
+    this.setCvVentLevel(intensity);
   }
 
   private playPumpStrokeSound(kind: 'suction' | 'compress', level: number): void {
@@ -636,6 +696,7 @@ export class StationAudioEngine {
       this.flareGain?.gain.setTargetAtTime(0, now, 0.08);
       this.flowGain?.gain.setTargetAtTime(0, now, 0.08);
       this.elecGain?.gain.setTargetAtTime(0, now, 0.08);
+      this.ventGain?.gain.setTargetAtTime(0, now, 0.08);
       return;
     }
 

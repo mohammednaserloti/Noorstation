@@ -70,9 +70,15 @@ export function isFloatOrGaugeId(id: string | null): boolean {
   return Boolean(id && (id.endsWith('_float') || id.endsWith('_gauge_glass')));
 }
 
+export function isRoherPneumaticCvId(
+  id: string | null,
+): id is 'roher_pneumatic_valve' | 'roher_recycle_cv' {
+  return id === 'roher_pneumatic_valve' || id === 'roher_recycle_cv';
+}
+
 export function isManualValveId(id: string | null): boolean {
   if (!id) return false;
-  if (isControlValveId(id)) return false;
+  if (isControlValveId(id) || isRoherPneumaticCvId(id)) return false;
   return (
     id.endsWith('_valve') ||
     id.endsWith('_bv1') ||
@@ -317,7 +323,7 @@ export const ManualValvePopup: React.FC<ManualValvePopupProps> = ({
           </div>
           {meta.openingPct >= 50 && (
             <div className="rounded-lg border border-amber-500/70 bg-amber-950/70 px-2 py-1 text-[10px] font-bold text-amber-200 leading-snug">
-              تنبيه خلل: تم قطع هواء صمام غاز المضخات الترددية (ATO) وإغلاقه لصالح صمام الروهر الهوائي.
+              تم توجيه إشارة مسيطر S3 (12813) إلى صمامَي الروهر الهوائيَين (الإنتاج ATO والريسايكل ATC بعكس بعضهما) مع إغلاق صمام غاز المضخات الترددية.
             </div>
           )}
         </div>
@@ -407,6 +413,141 @@ export const ManualValvePopup: React.FC<ManualValvePopupProps> = ({
               <span>الموقع في المحطة</span>
             </div>
             <p className="text-stone-200 leading-relaxed">{meta.locationAr}</p>
+          </div>
+        </div>
+      )}
+    </aside>
+  );
+};
+
+/* ============================================================================
+ * 2b. Ruhr Opposing Pneumatic Control Valves Popup (ATO Production & ATC Recycle)
+ * ==========================================================================*/
+interface RoherPneumaticValvePopupProps {
+  valveId: 'roher_pneumatic_valve' | 'roher_recycle_cv';
+  sim: SimulationState;
+  compactTopOffset?: boolean;
+  onClose: () => void;
+  onZoomTo: (id: string) => void;
+}
+
+export const RoherPneumaticValvePopup: React.FC<RoherPneumaticValvePopupProps> = ({
+  valveId,
+  sim,
+  onClose,
+  onZoomTo,
+}) => {
+  const [expanded, setExpanded] = useState(false);
+  const info = getEquipmentInfo(valveId, {
+    flareLit: sim.highFlareLit || sim.lowFlareLit,
+    sim,
+  });
+  const isProd = valveId === 'roher_pneumatic_valve';
+  const sigPsi = sim.roherSignalPsi ?? 0;
+  const prodPct = Math.round((sim.roherProdCvOpening ?? 0) * 100);
+  const recPct = Math.round((sim.roherRecycleCvOpening ?? 1) * 100);
+  const routedToRuhr = (sim.manualValves.ruhr_gas_air_valve ?? 0) >= 0.5;
+  const thisPct = isProd ? prodPct : recPct;
+
+  return (
+    <aside
+      aria-label="صمام الروهر الهوائي"
+      className={`pointer-events-auto relative flex flex-col rounded-2xl border border-amber-500/80 bg-stone-900/96 p-2.5 shadow-2xl ${
+        expanded ? 'w-[min(360px,calc(100vw-20px))]' : 'w-[258px]'
+      }`}
+    >
+      <div className="flex items-start justify-between gap-1.5 border-b border-stone-800 pb-1.5">
+        <div className="min-w-0">
+          <h2 className="text-xs font-bold text-stone-50 leading-snug truncate">
+            {info.nameAr}
+          </h2>
+          <div className="flex items-center gap-1.5 text-[10px] font-mono-num text-amber-400">
+            <span>{info.tagCode}</span>
+            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-sans font-bold text-amber-200">
+              هوائي {isProd ? 'ATO' : 'ATC'}
+            </span>
+          </div>
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            aria-expanded={expanded}
+            title={expanded ? 'تصغير' : 'توسيع'}
+            className="flex h-7 w-7 items-center justify-center rounded-lg border border-amber-500/50 bg-amber-500/15 text-amber-300 hover:bg-amber-500/30 cursor-pointer"
+          >
+            {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => onZoomTo(valveId)}
+            className="flex h-7 w-7 items-center justify-center rounded-lg border border-stone-700 bg-stone-800 text-amber-300 hover:bg-stone-700 cursor-pointer"
+            title="تقريب الكاميرا"
+            aria-label="تقريب الكاميرا"
+          >
+            <Focus className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-stone-400 hover:bg-stone-800 hover:text-stone-100 cursor-pointer"
+            aria-label="إغلاق"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Live pneumatic readout (NO manual slider — driven by S3 controller 12813) */}
+      <div className="mt-2 grid grid-cols-2 gap-1.5 font-mono-num text-[11px]">
+        <div className="flex items-center justify-between rounded-lg bg-stone-950/75 px-2 py-1">
+          <span className="text-stone-400">الفتحة</span>
+          <span className="font-bold text-emerald-300">{thisPct}%</span>
+        </div>
+        <div className="flex items-center justify-between rounded-lg bg-stone-950/75 px-2 py-1">
+          <span className="text-stone-400">إشارة S3</span>
+          <span className="font-bold text-amber-300">{sigPsi.toFixed(1)} psi</span>
+        </div>
+      </div>
+
+      <div className="mt-1.5 rounded-xl border border-stone-800 bg-stone-950/75 p-2 space-y-1 text-[10.5px]">
+        <div className="flex items-center justify-between">
+          <span className="text-stone-300">حالة الإشارة (مسيطر S3 · 12813)</span>
+          <span className={`font-bold ${routedToRuhr ? 'text-emerald-300' : 'text-amber-300'}`}>
+            {routedToRuhr ? 'متصلة بالروهر' : 'مقطوعة (وضع الأمان)'}
+          </span>
+        </div>
+        <div className="flex items-center justify-between">
+          <span className="text-stone-400">الإنتاج (ATO · مغلق اعتيادياً)</span>
+          <span className="font-mono-num font-bold text-sky-300">{prodPct}%</span>
+        </div>
+        <div className="flex items-center justify-between">
+          <span className="text-stone-400">الريسايكل (ATC · مفتوح اعتيادياً)</span>
+          <span className="font-mono-num font-bold text-cyan-300">{recPct}%</span>
+        </div>
+      </div>
+
+      {expanded && (
+        <div className="mt-2 max-h-[40vh] overflow-y-auto space-y-2 rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 text-xs">
+          <p className="text-stone-200 leading-relaxed">{info.functionAr}</p>
+          <p className="text-stone-300 leading-relaxed border-t border-stone-800 pt-2">
+            {info.howItWorksAr}
+          </p>
+          <div className="grid grid-cols-2 gap-1.5 border-t border-stone-800 pt-2 text-[11px]">
+            <button
+              type="button"
+              onClick={() => onZoomTo('ruhr_gas_air_valve')}
+              className="min-h-[34px] rounded-lg border border-cyan-600/60 bg-cyan-950/70 px-2 py-1 font-bold text-cyan-200 hover:bg-cyan-900 cursor-pointer"
+            >
+              صمام تحويل الإشارة
+            </button>
+            <button
+              type="button"
+              onClick={() => onZoomTo('lc_sep3_12813')}
+              className="min-h-[34px] rounded-lg border border-amber-600/60 bg-amber-950/70 px-2 py-1 font-bold text-amber-200 hover:bg-amber-900 cursor-pointer"
+            >
+              مسيطر S3 (12813)
+            </button>
           </div>
         </div>
       )}
@@ -977,14 +1118,17 @@ export const ControllerPopup: React.FC<ControllerPopupProps> = ({
   const ctrl = sim.cvControllers[meta.cvId];
   const sep = sim.separators[meta.sepKey];
 
+  const s3ToRuhr = meta.isPumpsGas && (sim.manualValves.ruhr_gas_air_valve ?? 0) >= 0.5;
   const liveOpeningPct = meta.isPumpsGas
-    ? Math.round(sim.pumpsGasCvOpening * 100)
+    ? Math.round((s3ToRuhr ? (sim.roherProdCvOpening ?? 0) : sim.pumpsGasCvOpening) * 100)
     : meta.isGas
       ? Math.round(sep.gasCvOpening * 100)
       : Math.round(sep.oilCvOpening * 100);
 
   const liveSignalPsi = meta.isPumpsGas
-    ? sim.pumpsGasSignalPsi
+    ? s3ToRuhr
+      ? (sim.roherSignalPsi ?? 0)
+      : sim.pumpsGasSignalPsi
     : meta.isGas
       ? sep.gasSignalPsi
       : sep.levelSignalPsi;

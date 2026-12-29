@@ -4131,14 +4131,14 @@ export function buildCompleteStation(
             new THREE.Vector3(25.3, sigY, cvNozzle.worldPos.z),
           ],
         });
-        // Elevated cyan instrument air line feeding the Ruhr air split tee -> BOTH Ruhr pneumatic valves
+        // Elevated S3 (12813) pneumatic control signal line feeding the Ruhr split tee -> BOTH opposing Ruhr pneumatic valves
         graph.addPipe({
           id: 'pipe_air_to_roher_pneumatic',
-          label: 'Instrument Air Line -> Ruhr Air Split Tee',
+          label: 'S3 12813 Pneumatic Signal -> Ruhr Split Tee',
           fromNozzleId: 'ruhr_air_divert_tee_to_roher',
           toNozzleId: 'roher_air_split_tee_in',
-          radius: 0.028,
-          fluidType: 'air',
+          radius: 0.018,
+          fluidType: 'pneumatic_signal',
           waypoints: [
             new THREE.Vector3(airTeePos.x, 1.42, airTeePos.z),
             new THREE.Vector3(airTeePos.x, 1.42, 10.7),
@@ -4146,22 +4146,22 @@ export function buildCompleteStation(
         });
         graph.addPipe({
           id: 'pipe_air_to_roher_prod_cv',
-          label: 'Instrument Air -> Roher 4" Production CV',
+          label: 'S3 12813 Signal -> Roher 4" Production CV (ATO)',
           fromNozzleId: 'roher_air_split_tee_to_prod',
           toNozzleId: 'roher_pneumatic_valve_sig',
-          radius: 0.022,
-          fluidType: 'air',
+          radius: 0.015,
+          fluidType: 'pneumatic_signal',
           waypoints: [
             new THREE.Vector3(39.0, 1.42, 9.2),
           ],
         });
         graph.addPipe({
           id: 'pipe_air_to_roher_recycle_cv',
-          label: 'Instrument Air -> Roher 4" Recycle CV',
+          label: 'S3 12813 Signal -> Roher 4" Recycle CV (ATC)',
           fromNozzleId: 'roher_air_split_tee_to_recycle',
           toNozzleId: 'roher_recycle_cv_sig',
-          radius: 0.022,
-          fluidType: 'air',
+          radius: 0.015,
+          fluidType: 'pneumatic_signal',
           waypoints: [
             new THREE.Vector3(39.0, 1.42, 12.2),
           ],

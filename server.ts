@@ -9,12 +9,16 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
+const AI_MODEL = 'gemini-3.5-flash-lite';
+const AI_ENDPOINT = '/api/search-ai';
+const AI_HEALTH_ENDPOINT = '/api/health';
+const AI_SERVER_TIMEOUT_MS = 20000;
 
 const SYSTEM_INSTRUCTION = `أنت خبير هندسة نفط وغاز ومشغل محطة عزل النفط "محطة النور" (حقل النور - شركة نفط ميسان MOC).
-أجب باللغة العربية الواضحة والمهنية (بشكل مركز ومنظم: 3 إلى 6 جمل أو نقاط قصيرة ومباشرة حسب عمق السؤال).
-تشمل المحطة: عازلات Test وS1 وS2 وS3، السكربر، المني فولد، المضخات الترددية ومضخة الروهر، غرفة الحصى وعازل الماء للفلير، منظومة العدادات، بناية الكهرباء والسويج گير، بناية الدقيقة وشاشة PLC (MISSAN OIL COMPANY)، محطة الطاقة (Power Station)، خزانات الجريان A وB، مضخات البوستر P-101A/B والمين P-102A/B، صمامات MOV-001 إلى MOV-009، وبناية الإنتاج وبناية الإطفاء.
-استخدم بحث Google عند الحاجة للمعلومات الفنية الحديثة أو المعايير القياسية (مثل API / IEC / ISA) أو مواصفات المعدات أو الأسئلة العامة خارج دليل المحطة.
-إن كان السؤال عن عطل أو تشغيل معدة فاذكر السبب المحتمل وخطوات الفحص والعلاج العملية.`;
+شرط أساسي لا تخالفه أبدًا: جاوب **باللهجة العراقية فقط** (لا تستعمل العربية الفصحى ولا أي لهجة ثانية). استخدم كلام عراقي طبيعي ومهني ومفهوم لأهل الحقول (مثل: هسه، هذا، علمود، لازم، ينفتح، ينسد، تصعد، تنزل، تشتغل، تطفي، الصمام، العازلة، الخزان، المضخة).
+خلّي إجابتك مركّزة ومرتبة (3 إلى 6 جمل أو نقاط قصيرة ومباشرة حسب عمق السؤال).
+المعدات بالمحطة: عازلات Test وS1 وS2 وS3، السكربر، المني فولد، المضخات الترددية ومضخة الروهر، غرفة الحصى وعازل الماء للفلير، منظومة العدادات، بناية الكهرباء والسويج گير، بناية الدقيقة وشاشة PLC (MISSAN OIL COMPANY)، محطة الطاقة (Power Station)، خزانات الجريان A وB، مضخات البوستر P-101A/B والمين P-102A/B، صمامات MOV-001 إلى MOV-009، وبناية الإنتاج وبناية الإطفاء.
+إذا السؤال عن عطل أو صمام أو خزان، اشرح السبب المتوقع وخطوات الفحص والعلاج وتأثير التغيير على بقية عناصر المحطة باللهجة العراقية.`;
 
 interface GroundedSource {
   url: string;
@@ -90,99 +94,280 @@ async function startServer(): Promise<void> {
     return null;
   };
 
-  app.options('/api/search-ai', (_req, res) => {
+  async function invokeGeminiText(params: {
+    endpoint: string;
+    input: string;
+    systemInstruction?: string;
+  }): Promise<{
+    answer: string;
+    sources: GroundedSource[];
+    durationMs: number;
+    keyPresent: boolean;
+  }> {
+    const apiKey = process.env.GEMINI_API_KEY;
+    const keyPresent = Boolean(apiKey && apiKey.trim().length > 0);
+    console.log(`[AI Stage] keyPresent=${keyPresent} model=${AI_MODEL} endpoint=${params.endpoint}`);
+
+    if (!keyPresent || !apiKey) {
+      const missingErr = new Error('GEMINI_API_KEY is not set in server environment.') as Error & {
+        status?: number;
+      };
+      missingErr.status = 503;
+      throw missingErr;
+    }
+
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        timeout: AI_SERVER_TIMEOUT_MS,
+        retryOptions: { attempts: 1 },
+        headers: { 'User-Agent': 'aistudio-build' },
+      },
+    });
+
+    const controller = new AbortController();
+    const startMs = Date.now();
+    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+
+    console.log(`[AI Stage] BEFORE Gemini call | endpoint=${params.endpoint} model=${AI_MODEL}`);
+    try {
+      const callPromise = ai.interactions.create(
+        {
+          model: AI_MODEL,
+          ...(params.systemInstruction ? { system_instruction: params.systemInstruction } : {}),
+          input: params.input,
+          // Google Search grounding temporarily disabled for testing
+          generation_config: { thinking_level: 'low' },
+          store: false,
+        },
+        {
+          maxRetries: 0,
+          timeout: AI_SERVER_TIMEOUT_MS,
+          signal: controller.signal,
+        },
+      );
+
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timeoutHandle = setTimeout(() => {
+          controller.abort();
+          const tErr = new Error(
+            `Gemini request exceeded ${AI_SERVER_TIMEOUT_MS / 1000}s server timeout`,
+          ) as Error & { status?: number };
+          tErr.status = 504;
+          reject(tErr);
+        }, AI_SERVER_TIMEOUT_MS);
+      });
+
+      const interaction = await Promise.race([callPromise, timeoutPromise]);
+      const durationMs = Date.now() - startMs;
+      console.log(
+        `[AI Stage] AFTER Gemini call | endpoint=${params.endpoint} model=${AI_MODEL} durationMs=${durationMs}`,
+      );
+
+      const answer = (interaction.output_text || '').trim();
+      if (!answer) {
+        const emptyErr = new Error('interaction.output_text was empty.') as Error & {
+          status?: number;
+        };
+        emptyErr.status = 502;
+        throw emptyErr;
+      }
+
+      const sources = extractGroundedSources(interaction.steps);
+      return { answer, sources, durationMs, keyPresent };
+    } catch (err) {
+      const durationMs = Date.now() - startMs;
+      const errStatus =
+        typeof err === 'object' && err !== null && 'status' in err && typeof err.status === 'number'
+          ? err.status
+          : undefined;
+      const errMsg = err instanceof Error ? err.message : String(err ?? 'Unknown error');
+      console.error(
+        `[AI Stage] FAILED Gemini call | endpoint=${params.endpoint} model=${AI_MODEL} durationMs=${durationMs} status=${errStatus ?? 'none'} message=${errMsg}`,
+      );
+      const wrapped = (err instanceof Error ? err : new Error(errMsg)) as Error & {
+        status?: number;
+        durationMs?: number;
+        keyPresent?: boolean;
+      };
+      if (errStatus !== undefined) wrapped.status = errStatus;
+      wrapped.durationMs = durationMs;
+      wrapped.keyPresent = keyPresent;
+      throw wrapped;
+    } finally {
+      if (timeoutHandle) clearTimeout(timeoutHandle);
+    }
+  }
+
+  app.get(AI_HEALTH_ENDPOINT, async (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    const keyPresent = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim().length > 0);
+    console.log(`[AI Stage] Request received | endpoint=${AI_HEALTH_ENDPOINT} keyPresent=${keyPresent} model=${AI_MODEL}`);
+    const t0 = Date.now();
+    try {
+      const result = await invokeGeminiText({
+        endpoint: AI_HEALTH_ENDPOINT,
+        input: 'أجب بكلمة واحدة قصيرة فقط: جاهز',
+      });
+      res.status(200).json({
+        ok: true,
+        status: 200,
+        model: AI_MODEL,
+        endpoint: AI_HEALTH_ENDPOINT,
+        keyPresent: result.keyPresent,
+        groundingEnabled: false,
+        durationMs: result.durationMs,
+        answer: result.answer,
+      });
+    } catch (err: unknown) {
+      const rawStatus =
+        typeof err === 'object' && err !== null && 'status' in err && typeof err.status === 'number'
+          ? err.status
+          : 500;
+      const httpStatus = rawStatus >= 400 && rawStatus < 600 ? rawStatus : 500;
+      const rawMsg = err instanceof Error ? err.message : String(err ?? 'Unknown error');
+      const durationMs =
+        typeof err === 'object' && err !== null && 'durationMs' in err && typeof err.durationMs === 'number'
+          ? err.durationMs
+          : Date.now() - t0;
+      res.status(httpStatus).json({
+        ok: false,
+        status: httpStatus,
+        model: AI_MODEL,
+        endpoint: AI_HEALTH_ENDPOINT,
+        keyPresent,
+        groundingEnabled: false,
+        durationMs,
+        message: rawMsg,
+        error: rawMsg,
+      });
+    }
+  });
+
+  app.options(AI_ENDPOINT, (_req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
     res.status(204).end();
   });
 
-  app.post('/api/search-ai', async (req, res) => {
+  app.post(AI_ENDPOINT, async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
+    const keyPresent = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim().length > 0);
     const rawQuery = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
+    console.log(
+      `[AI Stage] Request received | endpoint=${AI_ENDPOINT} queryLength=${rawQuery.length} keyPresent=${keyPresent} model=${AI_MODEL}`,
+    );
+
     if (rawQuery.length < 2 || rawQuery.length > 300) {
-      res.status(400).json({ error: 'يرجى إدخال عبارة بحث واضحة (من حرفين إلى 300 حرف).' });
+      res.status(400).json({
+        status: 400,
+        model: AI_MODEL,
+        endpoint: AI_ENDPOINT,
+        message: 'يرجى إدخال عبارة بحث واضحة (من حرفين إلى 300 حرف).',
+        error: 'يرجى إدخال عبارة بحث واضحة (من حرفين إلى 300 حرف).',
+      });
       return;
     }
 
     const cacheKey = normalizeCacheKey(rawQuery);
     const cached = aiCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
-      res.json({ answer: cached.answer, sources: cached.sources, grounded: cached.sources.length > 0, cached: true });
+      console.log(`[AI Stage] Cache hit | endpoint=${AI_ENDPOINT} model=${AI_MODEL}`);
+      res.json({
+        answer: cached.answer,
+        sources: cached.sources,
+        grounded: cached.sources.length > 0,
+        cached: true,
+        model: AI_MODEL,
+        endpoint: AI_ENDPOINT,
+        durationMs: 0,
+      });
       return;
     }
 
     const now = Date.now();
     if (now < aiCooldownUntilMs) {
       const waitSec = Math.ceil((aiCooldownUntilMs - now) / 1000);
+      const msg = `تم تجاوز الحد المؤقت لطلبات الذكاء الاصطناعي (HTTP 429). انتظر ${waitSec} ثانية.`;
       res.status(429).json({
-        error: `تم تجاوز الحد المؤقت لطلبات الذكاء الاصطناعي. يرجى المحاولة بعد ${waitSec} ثانية (أو ترقية مفتاح API من Settings > Secrets).`,
+        status: 429,
+        model: AI_MODEL,
+        endpoint: AI_ENDPOINT,
+        message: msg,
+        error: msg,
+        detail: `Cooldown active for ${waitSec}s after upstream HTTP 429`,
         retryAfterSec: waitSec,
       });
       return;
     }
 
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      res.status(503).json({
-        error: 'خدمة البحث الذكي غير مهيأة حالياً لعدم توفر مفتاح GEMINI_API_KEY في الإعدادات.',
-      });
-      return;
-    }
-
+    const t0 = Date.now();
     try {
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: {
-          headers: { 'User-Agent': 'aistudio-build' },
-        },
-      });
-
-      const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
-        system_instruction: SYSTEM_INSTRUCTION,
+      const result = await invokeGeminiText({
+        endpoint: AI_ENDPOINT,
         input: rawQuery,
-        tools: [{ type: 'google_search' }],
-        generation_config: { thinking_level: 'low' },
-        store: false,
+        systemInstruction: SYSTEM_INSTRUCTION,
       });
-
-      const answer = (interaction.output_text || '').trim();
-      if (!answer) {
-        res.status(502).json({ error: 'لم يصل رد واضح من خدمة الذكاء الاصطناعي، حاول مرة أخرى.' });
-        return;
-      }
-
-      const sources = extractGroundedSources(interaction.steps);
 
       if (aiCache.size >= AI_CACHE_MAX) {
         const oldestKey = aiCache.keys().next().value;
         if (oldestKey !== undefined) aiCache.delete(oldestKey);
       }
-      aiCache.set(cacheKey, { answer, sources, expiresAt: Date.now() + AI_CACHE_TTL_MS });
+      aiCache.set(cacheKey, {
+        answer: result.answer,
+        sources: result.sources,
+        expiresAt: Date.now() + AI_CACHE_TTL_MS,
+      });
 
-      res.json({ answer, sources, grounded: sources.length > 0 });
+      res.json({
+        answer: result.answer,
+        sources: result.sources,
+        grounded: result.sources.length > 0,
+        model: AI_MODEL,
+        endpoint: AI_ENDPOINT,
+        durationMs: result.durationMs,
+      });
     } catch (err: unknown) {
-      const status =
+      const rawStatus =
         typeof err === 'object' && err !== null && 'status' in err && typeof err.status === 'number'
           ? err.status
           : 500;
-      const rawMsg = err instanceof Error ? err.message : 'Unknown error';
-      console.error('[AI Search Error]', status, rawMsg);
+      const httpStatus = rawStatus >= 400 && rawStatus < 600 ? rawStatus : 500;
+      const rawMsg = err instanceof Error ? err.message : String(err ?? 'Unknown error');
+      const durationMs =
+        typeof err === 'object' && err !== null && 'durationMs' in err && typeof err.durationMs === 'number'
+          ? err.durationMs
+          : Date.now() - t0;
 
-      let userMessage = 'تعذر الاتصال بخدمة الذكاء الاصطناعي حالياً. حاول مرة أخرى بعد لحظات.';
+      let userMessage = `فشل طلب الذكاء الاصطناعي (HTTP ${httpStatus}).`;
       let retryAfterSec: number | undefined;
-      if (status === 401 || status === 403) {
-        userMessage = 'مفتاح GEMINI_API_KEY غير صالح أو غير مصرح له. يرجى التحقق من Settings > Secrets.';
-      } else if (status === 429) {
+      if (httpStatus === 503) {
+        userMessage = rawMsg.includes('GEMINI_API_KEY is not set')
+          ? 'مفتاح GEMINI_API_KEY مو موجود بالسيرفر هسه (HTTP 503).'
+          : `موديل ${AI_MODEL} عليه ضغط مؤقت هسه (HTTP 503)، جرّب مرة ثانية بعد شوي.`;
+      } else if (httpStatus === 504) {
+        userMessage = `انتهت مهلة السيرفر (20 ثانية) وإحنا ننتظر رد ${AI_MODEL} (HTTP 504).`;
+      } else if (httpStatus === 401 || httpStatus === 403) {
+        userMessage = `مفتاح GEMINI_API_KEY بيه مشكلة أو مو مصرح (HTTP ${httpStatus}). چيّك Settings > Secrets.`;
+      } else if (httpStatus === 404) {
+        userMessage = `الموديل أو الرابط مو موجود (HTTP 404 · ${AI_MODEL}).`;
+      } else if (httpStatus === 429) {
         retryAfterSec = extractRetrySeconds(rawMsg) ?? 30;
         aiCooldownUntilMs = Date.now() + retryAfterSec * 1000;
-        userMessage = `تم تجاوز حد الطلبات المؤقت (5 طلبات/دقيقة في الباقة المجانية). انتظر ${retryAfterSec} ثانية ثم أعد المحاولة، أو استخدم مفتاح API مدفوع من Settings > Secrets.`;
+        userMessage = `الطلبات وصلت الحد المؤقت (HTTP 429). انتظر ${retryAfterSec} ثانية وجرّب مرة ثانية، أو بدّل لمفتاح مدفوع من Settings > Secrets.`;
       }
 
-      res
-        .status(status >= 400 && status < 600 ? status : 500)
-        .json(retryAfterSec ? { error: userMessage, retryAfterSec } : { error: userMessage });
+      res.status(httpStatus).json({
+        status: httpStatus,
+        model: AI_MODEL,
+        endpoint: AI_ENDPOINT,
+        durationMs,
+        message: userMessage,
+        error: userMessage,
+        detail: rawMsg,
+        ...(retryAfterSec ? { retryAfterSec } : {}),
+      });
     }
   });
 

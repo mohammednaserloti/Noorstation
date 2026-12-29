@@ -97,6 +97,8 @@ function getStaticSearchIndex(): StaticSearchIndex {
 }
 
 const DEFAULT_NATIVE_AI_API_URL = 'https://mocnoor.ai.studio';
+const AI_SEARCH_MODEL = 'gemini-3.5-flash-lite';
+const AI_SEARCH_TIMEOUT_MS = 30000;
 
 function resolveAiSearchUrl(): string {
   const customBase = (import.meta.env.VITE_AI_API_URL as string | undefined)?.trim();
@@ -301,7 +303,13 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
         return;
       }
 
-      const timeoutId = window.setTimeout(() => controller.abort(), 22000);
+      console.log('[AI Search]', { endpoint: url, model: AI_SEARCH_MODEL });
+
+      let didTimeout = false;
+      const timeoutId = window.setTimeout(() => {
+        didTimeout = true;
+        controller.abort();
+      }, AI_SEARCH_TIMEOUT_MS);
       try {
         const resp = await fetch(url, {
           method: 'POST',
@@ -311,21 +319,48 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
         });
 
         const contentType = resp.headers.get('content-type') || '';
-        const data = contentType.includes('application/json')
-          ? ((await resp.json().catch(() => ({}))) as {
-              answer?: string;
-              sources?: GroundedSource[];
-              grounded?: boolean;
-              error?: string;
-            })
-          : {};
+        const rawBody = await resp.text().catch(() => '');
+        let data: {
+          answer?: string;
+          sources?: GroundedSource[];
+          grounded?: boolean;
+          error?: string;
+          detail?: string;
+          status?: number;
+          model?: string;
+          endpoint?: string;
+        } = {};
+        if (contentType.includes('application/json') && rawBody) {
+          try {
+            data = JSON.parse(rawBody) as typeof data;
+          } catch {
+            data = {};
+          }
+        }
+
+        const effectiveModel = data.model || AI_SEARCH_MODEL;
+        console.log('[AI Search Response]', {
+          endpoint: url,
+          status: resp.status,
+          model: effectiveModel,
+        });
 
         if (!resp.ok) {
-          if (resp.status === 404 && !contentType.includes('application/json')) {
-            if (!controller.signal.aborted) applyLocalAssistant(clean);
-            return;
-          }
           if (!controller.signal.aborted) {
+            const parts = [`HTTP ${resp.status}`];
+            if (data.error) parts.push(data.error);
+            if (data.detail && data.detail !== data.error) parts.push(data.detail);
+            if (!data.error && !data.detail) {
+              const snippet = rawBody.trim().slice(0, 600);
+              parts.push(snippet || resp.statusText || 'Unknown HTTP error');
+            }
+            const fullError = parts.join('\n');
+            console.error('[AI Search Error]', {
+              endpoint: url,
+              model: effectiveModel,
+              status: resp.status,
+              error: fullError,
+            });
             const local = answerWithLocalSmartAssistant(clean, simRef.current);
             setAiAnswer(local.answer);
             setAiSources([]);
@@ -333,7 +368,7 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
             setAiSource('local');
             setAiMatchedProblemId(local.matchedProblemId ?? null);
             setAiMatchedEquipmentId(local.matchedEquipmentId ?? null);
-            setAiError(data.error || 'تعذر الاتصال بخدمة الذكاء الاصطناعي حالياً.');
+            setAiError(fullError);
             setAiLoading(false);
           }
           return;
@@ -342,7 +377,10 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
         const answerText = (data.answer || '').trim();
         if (!answerText) {
           if (!controller.signal.aborted) {
-            setAiError('لم يصل رد واضح من خدمة الذكاء الاصطناعي، أعد المحاولة.');
+            const emptyMsg = data.detail
+              ? `HTTP ${resp.status}\n${data.detail}`
+              : `HTTP ${resp.status}\nلم يصل نص جواب من الخادم (${url}).\n${rawBody.trim().slice(0, 400)}`;
+            setAiError(emptyMsg.trim());
             setAiLoading(false);
           }
           return;
@@ -366,8 +404,20 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
           setAiLoading(false);
         }
       } catch (err: unknown) {
-        if (controller.signal.aborted && activeAbortRef.current !== controller) return;
-        const isAbort = err instanceof Error && err.name === 'AbortError';
+        if (controller.signal.aborted && !didTimeout && activeAbortRef.current !== controller) {
+          return;
+        }
+        const errName = err instanceof Error ? err.name : 'Error';
+        const errMsg = err instanceof Error ? err.message : String(err ?? 'Unknown error');
+        const fullError = didTimeout
+          ? `Timeout (30s) — ${url}\n${errName}: ${errMsg}`
+          : `Network Error — ${url}\n${errName}: ${errMsg}`;
+        console.error('[AI Search Error]', {
+          endpoint: url,
+          model: AI_SEARCH_MODEL,
+          timeout: didTimeout,
+          error: fullError,
+        });
         const local = answerWithLocalSmartAssistant(clean, simRef.current);
         setAiAnswer(local.answer);
         setAiSources([]);
@@ -375,11 +425,7 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
         setAiSource('local');
         setAiMatchedProblemId(local.matchedProblemId ?? null);
         setAiMatchedEquipmentId(local.matchedEquipmentId ?? null);
-        setAiError(
-          isAbort
-            ? 'انتهت مهلة الاتصال بالخادم — تم عرض الإجابة المحلية الفورية.'
-            : 'تعذر الوصول إلى الخادم — تم عرض الإجابة المحلية الفورية.',
-        );
+        setAiError(fullError);
         setAiLoading(false);
       } finally {
         window.clearTimeout(timeoutId);
@@ -388,17 +434,42 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
     [applyLocalAssistant, isOnline],
   );
 
-  // Single debounced fallback to local assistant when there are no local matches
+  // Keep instant local preview first, then automatically upgrade via Gemini + Google Search when online
   useEffect(() => {
     if (!expanded || !hasNoLocalMatches) return undefined;
     if (aiForQuery === trimmedQuery) return undefined;
 
+    const canCallRemote =
+      isOnline && !isStandaloneWithoutBackend && trimmedQuery.length >= 3;
+
     const timer = window.setTimeout(() => {
-      applyLocalAssistant(trimmedQuery);
-    }, 450);
+      if (canCallRemote) {
+        const local = answerWithLocalSmartAssistant(trimmedQuery, simRef.current);
+        setAiForQuery(trimmedQuery);
+        setAiAnswer(local.answer);
+        setAiSources([]);
+        setAiGrounded(false);
+        setAiSource('local');
+        setAiMatchedProblemId(local.matchedProblemId ?? null);
+        setAiMatchedEquipmentId(local.matchedEquipmentId ?? null);
+        setAiError(null);
+        void runAiSearch(trimmedQuery, false);
+      } else {
+        applyLocalAssistant(trimmedQuery);
+      }
+    }, 550);
 
     return () => window.clearTimeout(timer);
-  }, [expanded, hasNoLocalMatches, trimmedQuery, aiForQuery, applyLocalAssistant]);
+  }, [
+    expanded,
+    hasNoLocalMatches,
+    trimmedQuery,
+    aiForQuery,
+    isOnline,
+    isStandaloneWithoutBackend,
+    applyLocalAssistant,
+    runAiSearch,
+  ]);
 
   const showAiPanel =
     trimmedQuery.length >= 2 &&
@@ -576,13 +647,13 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
                   {aiLoading && (
                     <div className="flex items-center gap-2 text-xs text-stone-300">
                       <Loader2 className="h-4 w-4 animate-spin text-violet-300 shrink-0" />
-                      <span>جاري البحث الموسّع في الإنترنت والذكاء عن «{trimmedQuery}»…</span>
+                      <span>جاري البحث بالذكاء والإنترنت عن «{trimmedQuery}»…</span>
                     </div>
                   )}
 
-                  {!aiLoading && aiAnswer && (
+                  {aiAnswer && (
                     <div className="space-y-2">
-                      <p className="text-xs leading-relaxed text-stone-100 whitespace-pre-line">
+                      <p className={`text-xs leading-relaxed whitespace-pre-line ${aiLoading ? 'text-stone-300' : 'text-stone-100'}`}>
                         {aiAnswer}
                       </p>
                       {aiSources.length > 0 && (
@@ -642,7 +713,9 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
                   {!aiLoading && aiError && (
                     <div className="flex items-start gap-2 text-xs text-amber-200 rounded-lg border border-amber-600/40 bg-amber-950/35 p-2">
                       <AlertCircle className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
-                      <span className="leading-relaxed">{aiError}</span>
+                      <span dir="auto" className="leading-relaxed whitespace-pre-wrap break-words min-w-0 flex-1 select-text">
+                        {aiError}
+                      </span>
                     </div>
                   )}
 

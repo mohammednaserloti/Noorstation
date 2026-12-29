@@ -2883,15 +2883,19 @@ export class StationSceneEngine {
         let maxVentSpeed = 0;
         for (const id of atoCvs) {
           const m = this.simState.cvMotion[id] ?? 0;
-          if (m < -0.015) maxVentSpeed = Math.max(maxVentSpeed, Math.abs(m));
+          if (m < -0.01) maxVentSpeed = Math.max(maxVentSpeed, Math.abs(m));
         }
         for (const id of atcCvs) {
           const m = this.simState.cvMotion[id] ?? 0;
-          if (m > 0.015) maxVentSpeed = Math.max(maxVentSpeed, m);
+          if (m > 0.01) maxVentSpeed = Math.max(maxVentSpeed, m);
         }
-        if (maxVentSpeed > 0.015 && this.camera.position.distanceTo(this.controls.target) < 85) {
-          this.audio.playCvVentSound(Math.min(1, maxVentSpeed * 3.2));
+        if (maxVentSpeed > 0.01 && this.camera.position.distanceTo(this.controls.target) < 85) {
+          this.audio.setCvVentLevel(Math.min(1, maxVentSpeed * 3.2));
+        } else {
+          this.audio.setCvVentLevel(0);
         }
+      } else {
+        this.audio.setCvVentLevel(0);
       }
 
       this.flareHandle.setIgnited(this.simState.highFlareLit, this.simState.lowFlareLit);

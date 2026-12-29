@@ -504,6 +504,12 @@ export interface SimulationState {
   pumpsTrippedByLowLevel: boolean;
   pumpsGasCvOpening: number;
   pumpsGasSignalPsi: number;
+  /** Shared 3-15 psi pneumatic signal from S3 controller (12813) routed to both Ruhr pneumatic valves when selector is on Ruhr */
+  roherSignalPsi?: number;
+  /** Roher 4" production pneumatic valve opening (ATO / Fail Closed: 0 without air, opens as S3 signal rises) */
+  roherProdCvOpening?: number;
+  /** Roher 4" recycle pneumatic valve opening (ATC / Fail Open: 1 without air, closes as S3 signal rises) */
+  roherRecycleCvOpening?: number;
   testPdUpOpen: boolean;
   testPdDownOpen: boolean;
   testPdBypassOpen: boolean;

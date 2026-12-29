@@ -416,6 +416,9 @@ export function createInitialSimulationState(): SimulationState {
     pumpsTrippedByLowLevel: false,
     pumpsGasCvOpening: 0.45,
     pumpsGasSignalPsi: 8.4,
+    roherSignalPsi: 0,
+    roherProdCvOpening: 0,
+    roherRecycleCvOpening: 1,
     testPdUpOpen: true,
     testPdDownOpen: true,
     testPdBypassOpen: false,
@@ -2306,33 +2309,48 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
     return Math.round(approach(ruhr.emkoTemps[idx] ?? ch.ambientC, targetC, rate, dt) * 10) / 10;
   });
 
-  // Live Suction & Discharge Pressures (bar)
+  // Live Suction & Discharge Pressures (bar) — coupled to S3 head, export path, AND recycle relief
   const roherSucOpen = getValveOpen('roher_suction_valve', 1);
   const expOpenNow = getValveOpen('export_line_valve', 1);
+  const roherProdPathNow = Math.max(
+    Math.min(getValveOpen('roher_prod_train_bv1', 1), getValveOpen('roher_prod_train_bv2', 1)) *
+      (prev.roherProdCvOpening ?? 0),
+    getValveOpen('roher_prod_train_bypass', 0),
+  );
+  const roherRecPathNow = Math.max(
+    Math.min(getValveOpen('roher_recycle_train_bv1', 1), getValveOpen('roher_recycle_train_bv2', 1)) *
+      (prev.roherRecycleCvOpening ?? 1),
+    getValveOpen('roher_recycle_train_bypass', 0),
+  );
+  const sep3HeadRatio = clamp(prev.separators.sep_3.level / 32, 0.25, 1.35);
   const sep3HeadOk = prev.separators.sep_3.level > 2.2;
   const targetSucBar =
     roherSucOpen > 0.04 && sep3HeadOk
       ? ruhr.motorRunning
-        ? 1.85 + Math.sin(next.simTimeSec * 1.1) * 0.05
-        : 2.15
+        ? 1.55 + sep3HeadRatio * 0.35 + roherRecPathNow * 0.22 + Math.sin(next.simTimeSec * 1.1) * 0.04
+        : 1.75 + sep3HeadRatio * 0.42
       : 0.22;
   ruhr.suctionPressureBar =
     Math.round(approach(ruhr.suctionPressureBar, targetSucBar, 2.2, dt) * 100) / 100;
 
+  const hasProdRelief = expOpenNow > 0.04 && roherProdPathNow > 0.05;
+  const hasRecRelief = roherRecPathNow > 0.08;
   const targetDisBar =
     ruhr.motorRunning && roherSucOpen > 0.04 && sep3HeadOk
-      ? expOpenNow > 0.04
-        ? 11.4 + Math.sin(next.simTimeSec * 1.8) * 0.16
-        : 16.9
+      ? hasProdRelief
+        ? clamp(12.2 - roherRecPathNow * 2.1 - roherProdPathNow * 0.8 + Math.sin(next.simTimeSec * 1.8) * 0.14, 8.6, 13.5)
+        : hasRecRelief
+          ? clamp(9.4 + (1 - roherRecPathNow) * 3.8 + Math.sin(next.simTimeSec * 1.8) * 0.14, 8.2, 14.5)
+          : 16.9
       : ruhr.suctionPressureBar;
   ruhr.dischargePressureBar =
     Math.round(approach(ruhr.dischargePressureBar, targetDisBar, 2.4, dt) * 100) / 100;
 
-  // Automatic pressure switch trips if running dry or blocked discharge
+  // Automatic pressure switch trips if running dry or blocked discharge (without recycle relief)
   if (ruhr.motorRunning && (roherSucOpen <= 0.04 || !sep3HeadOk)) {
     ruhr.faults.suctionPs = true;
   }
-  if (ruhr.motorRunning && expOpenNow <= 0.04 && ruhr.dischargePressureBar >= 15.2) {
+  if (ruhr.motorRunning && !hasProdRelief && !hasRecRelief && ruhr.dischargePressureBar >= 15.2) {
     ruhr.faults.dischargePs = true;
   }
 
@@ -2801,42 +2819,54 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
     !sep3.floatTopValveOpen ||
     !sep3.floatBottomValveOpen;
 
-  // When the dual selector air valve (ruhr_gas_air_valve) is switched to Roher,
-  // it diverts instrument air away from the reciprocating pumps gas control valve (ATO -> fail-closed).
+  // S3 Level Controller (Masoneilan 12813) computes a single 3-15 psi pneumatic signal.
+  // The selector valve (ruhr_gas_air_valve) routes that signal either to:
+  //   - Reciprocating pumps gas control valve (ATO / Fail Closed), OR
+  //   - BOTH Ruhr pump pneumatic valves in OPPOSITE action:
+  //       • roher_pneumatic_valve (Production): ATO (Fail Closed — normally closed, opens as signal rises)
+  //       • roher_recycle_cv      (Recycle):    ATC (Fail Open   — normally open, closes as signal rises)
   const pumpsAirDivertedToRoher = (next.manualValves.ruhr_gas_air_valve ?? 0) >= 0.5;
+  const s3DesiredOut = !airUsable
+    ? 0
+    : !pgCtrl.autoMode || pumpGasTrain.manualCvOverride !== null
+      ? (pumpGasTrain.manualCvOverride ?? pgCtrl.manualOpening)
+      : computeLoopOutput(
+          'pumps_gas_cv',
+          sep3.floatLevel,
+          0.45,
+          0.055,
+          sep3FloatInCalTest || pgByp > 0.1,
+        ) * airRatio;
+  const s3DesiredPsi = airUsable ? 3 + s3DesiredOut * 12 : 0;
+  const s3DesiredPos = airUsable ? applyPositionerCurve(s3DesiredOut, pgCtrl) : 0;
+  const s3RatePsi = !airUsable ? 3.2 : !pgCtrl.autoMode || pumpGasTrain.manualCvOverride !== null ? 2.4 : 3.8;
+  const s3RatePos = !airUsable ? 3.2 : !pgCtrl.autoMode || pumpGasTrain.manualCvOverride !== null ? 2.8 : 4.0;
+
   if (!airUsable || pumpsAirDivertedToRoher) {
     next.pumpsGasSignalPsi = approach(next.pumpsGasSignalPsi, 0, 3.2, dt);
     next.pumpsGasCvOpening = approach(next.pumpsGasCvOpening, 0, 3.2, dt);
-  } else if (!pgCtrl.autoMode || pumpGasTrain.manualCvOverride !== null) {
-    const manualPg = pumpGasTrain.manualCvOverride ?? pgCtrl.manualOpening;
-    next.pumpsGasSignalPsi = approach(next.pumpsGasSignalPsi, 3 + manualPg * 12, 2.4, dt);
-    next.pumpsGasCvOpening = approach(
-      next.pumpsGasCvOpening,
-      applyPositionerCurve(manualPg, pgCtrl),
-      2.8,
-      dt,
-    );
   } else {
-    const desiredPumpGasOpen =
-      computeLoopOutput(
-        'pumps_gas_cv',
-        sep3.floatLevel,
-        0.45,
-        0.055,
-        sep3FloatInCalTest || pgByp > 0.1,
-      ) * airRatio;
-    const desiredPsi3 = 3 + desiredPumpGasOpen * 12;
-    next.pumpsGasSignalPsi = approach(next.pumpsGasSignalPsi, desiredPsi3, 3.8, dt);
-    next.pumpsGasCvOpening = approach(
-      next.pumpsGasCvOpening,
-      applyPositionerCurve(desiredPumpGasOpen, pgCtrl),
-      4.0,
-      dt,
-    );
+    next.pumpsGasSignalPsi = approach(next.pumpsGasSignalPsi, s3DesiredPsi, s3RatePsi, dt);
+    next.pumpsGasCvOpening = approach(next.pumpsGasCvOpening, s3DesiredPos, s3RatePos, dt);
   }
+
+  const prevRoherSig = next.roherSignalPsi ?? 0;
+  const prevRoherProd = next.roherProdCvOpening ?? 0;
+  const prevRoherRec = next.roherRecycleCvOpening ?? 1;
+  if (!airUsable || !pumpsAirDivertedToRoher) {
+    next.roherSignalPsi = approach(prevRoherSig, 0, 3.2, dt);
+    // Fail-safe positions when no pneumatic signal reaches Ruhr valves
+    next.roherProdCvOpening = approach(prevRoherProd, 0, 3.2, dt); // ATO -> normally closed
+    next.roherRecycleCvOpening = approach(prevRoherRec, 1, 3.2, dt); // ATC -> normally open
+  } else {
+    next.roherSignalPsi = approach(prevRoherSig, s3DesiredPsi, s3RatePsi, dt);
+    next.roherProdCvOpening = approach(prevRoherProd, s3DesiredPos, s3RatePos, dt); // ATO -> opens with signal
+    next.roherRecycleCvOpening = approach(prevRoherRec, clamp(1 - s3DesiredPos, 0, 1), s3RatePos, dt); // ATC -> closes oppositely
+  }
+
   next.cvMotion.pumps_gas_cv = (next.pumpsGasCvOpening - prevPumpsGasCv) / Math.max(0.001, dt);
-  sep3.levelSignalPsi = next.pumpsGasSignalPsi;
-  sep3.oilCvOpening = next.pumpsGasCvOpening;
+  sep3.levelSignalPsi = pumpsAirDivertedToRoher ? next.roherSignalPsi : next.pumpsGasSignalPsi;
+  sep3.oilCvOpening = pumpsAirDivertedToRoher ? next.roherProdCvOpening : next.pumpsGasCvOpening;
 
   // Upstream gas available from Test / S1 / S2 -> Scrubber -> Pumps Gas Drive
   const totalTestS1S2Gas =
@@ -2875,19 +2905,29 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
   const roherProdBv1 = getValveOpen('roher_prod_train_bv1', 1);
   const roherProdBv2 = getValveOpen('roher_prod_train_bv2', 1);
   const roherProdBypass = getValveOpen('roher_prod_train_bypass', 0);
-  const roherAirAvailable = pumpsAirDivertedToRoher && next.airTankBar > 1.2 && next.instrumentAirOk;
+  const roherProdCvEff = clamp(next.roherProdCvOpening ?? 0, 0, 1);
   const roherProdCvOpen =
-    roherAirAvailable && roherProdBv1 > 0.04 && roherProdBv2 > 0.04
-      ? Math.min(roherProdBv1, roherProdBv2) * 0.85
+    roherProdBv1 > 0.04 && roherProdBv2 > 0.04
+      ? Math.min(roherProdBv1, roherProdBv2) * roherProdCvEff
       : 0;
   const roherProdPathAmt = clamp(Math.max(roherProdCvOpen, roherProdBypass), 0, 1);
   const roherFlow =
     sg.ruhr.motorRunning && roherSucAmt > 0.04 && exportLineOpen > 0.04 && roherProdPathAmt > 0.04
       ? 28.0 * roherSucAmt * roherProdPathAmt * clamp(0.2 + exportLineOpen * 0.8, 0, 1)
       : 0;
+  const tankAvgPre = (next.flowTankALevel + next.flowTankBLevel) * 0.5;
+  // Hydrostatic backpressure from Flow Tanks resists incoming oil as tanks approach full
+  const tankBackpressureFactor = clamp((95 - tankAvgPre) / 14, 0.12, 1.0);
+  const sep3HeadFactor = clamp(sep3.level / 28, 0.2, 1.35);
+
   const s3DirectTanksOpen = getValveOpen('s3_direct_to_tanks_valve', 0);
+  // Direct 8" gravity line from S3 straight to Flow Tanks A/B:
+  // Opening it drops S3 level -> lc_sep3_12813 immediately closes pneumatic valves to compensate,
+  // AND the drained flow actually fills Flow Tanks A & B!
   const s3DirectTanksFlow =
-    sep3.level > 2.2 && s3DirectTanksOpen > 0.04 ? 22.0 * s3DirectTanksOpen : 0;
+    sep3.level > 2.2 && s3DirectTanksOpen > 0.04
+      ? 28.0 * s3DirectTanksOpen * sep3HeadFactor * tankBackpressureFactor
+      : 0;
   const pumpedExportFlow = sep3.level > 2.2 ? (effectivePumpFlow + roherFlow) * recipOutFactor : 0;
   sep3.oilOutFlow = pumpedExportFlow + s3DirectTanksFlow;
 
@@ -2897,7 +2937,7 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
       : 0;
   const recipToTanksFlow =
     anyRecipPathOpen && exportLineOpen > 0.04
-      ? pumpedExportFlow * (toTanksOpen / pathSum) * exportLineOpen
+      ? pumpedExportFlow * (toTanksOpen / pathSum) * exportLineOpen * tankBackpressureFactor
       : 0;
 
   const sep3DrainAmt = getValveOpen('sep_3_drain_valve', sep3.drainOpen ? 1 : 0);
@@ -2990,7 +3030,7 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
     plc.pumps.p101b.faultKind = 'interlock';
   }
 
-  const anyBoosterOn = plc.pumps.p101a.running || plc.pumps.p101b.running;
+  let anyBoosterOn = plc.pumps.p101a.running || plc.pumps.p101b.running;
   if (plc.pumps.p102a.running && (!anyBoosterOn || plc.movs.mov_006.opening < 0.35 || plc.movs.mov_007.opening < 0.35)) {
     plc.pumps.p102a.running = false;
     plc.pumps.p102a.faultTrip = true;
@@ -3001,6 +3041,79 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
     plc.pumps.p102b.faultTrip = true;
     plc.pumps.p102b.faultKind = 'interlock';
   }
+
+  // Full AUTO control for Booster (P-101A/B) & Main Export (P-102A/B) pumps when PLC is in AUTO
+  const tankAvgForAuto = (next.flowTankALevel + next.flowTankBLevel) * 0.5;
+  if (powerStationLive && plc.mode === 'auto' && tankSumNow > 8) {
+    const p101aHealthy = !plc.faults.p101aWindingHH && !plc.faults.p101aVibHH && !plc.pumps.p101a.faultTrip;
+    const p101bHealthy = !plc.pumps.p101b.faultTrip;
+    const p102aHealthy = !plc.faults.p102aWindingHH && !plc.pumps.p102a.faultTrip;
+    const p102bHealthy = !plc.faults.p102bSealLeak && !plc.pumps.p102b.faultTrip;
+
+    // 1. Keep at least one Booster pump running when tank level recovers (>= 22%) or switch over if lead trips
+    if (tankAvgForAuto >= 22) {
+      if (!plc.pumps.p101a.running && !plc.pumps.p101b.running) {
+        if (p101aHealthy) {
+          plc.movs.mov_001.position = 'open';
+          plc.movs.mov_002.position = 'open';
+          if (plc.movs.mov_001.opening >= 0.4 && plc.movs.mov_002.opening >= 0.4) {
+            plc.pumps.p101a.running = true;
+          }
+        } else if (p101bHealthy) {
+          plc.movs.mov_003.position = 'open';
+          plc.movs.mov_004.position = 'open';
+          if (plc.movs.mov_003.opening >= 0.4 && plc.movs.mov_004.opening >= 0.4) {
+            plc.pumps.p101b.running = true;
+          }
+        }
+      }
+      // 2. High tank level auto-assist: bring standby booster B online above 82%, stop below 62%
+      if (tankAvgForAuto >= 82 && plc.pumps.p101a.running && !plc.pumps.p101b.running && p101bHealthy) {
+        plc.movs.mov_003.position = 'open';
+        plc.movs.mov_004.position = 'open';
+        if (plc.movs.mov_003.opening >= 0.4 && plc.movs.mov_004.opening >= 0.4) {
+          plc.pumps.p101b.running = true;
+        }
+      } else if (tankAvgForAuto <= 62 && plc.pumps.p101a.running && plc.pumps.p101b.running && p101aHealthy) {
+        plc.pumps.p101b.running = false;
+      }
+
+      // 3. Keep at least one Main Export pump running whenever a Booster is active (auto standby switchover on trip)
+      const boosterNowOn = plc.pumps.p101a.running || plc.pumps.p101b.running;
+      if (boosterNowOn) {
+        if (!plc.pumps.p102a.running && !plc.pumps.p102b.running) {
+          if (p102aHealthy) {
+            plc.movs.mov_006.position = 'open';
+            plc.movs.mov_007.position = 'open';
+            if (plc.movs.mov_006.opening >= 0.4 && plc.movs.mov_007.opening >= 0.4) {
+              plc.pumps.p102a.running = true;
+              if (plc.sic010a < 40) plc.sic010a = 100;
+            }
+          } else if (p102bHealthy) {
+            plc.movs.mov_008.position = 'open';
+            plc.movs.mov_009.position = 'open';
+            if (plc.movs.mov_008.opening >= 0.4 && plc.movs.mov_009.opening >= 0.4) {
+              plc.pumps.p102b.running = true;
+              if (plc.sic010b < 40) plc.sic010b = 100;
+            }
+          }
+        }
+        // 4. High tank level auto-assist: bring standby main pump B online above 82%, stop below 62%
+        if (tankAvgForAuto >= 82 && plc.pumps.p102a.running && !plc.pumps.p102b.running && p102bHealthy) {
+          plc.movs.mov_008.position = 'open';
+          plc.movs.mov_009.position = 'open';
+          if (plc.movs.mov_008.opening >= 0.4 && plc.movs.mov_009.opening >= 0.4) {
+            plc.pumps.p102b.running = true;
+            if (plc.sic010b < 40) plc.sic010b = 90;
+          }
+        } else if (tankAvgForAuto <= 62 && plc.pumps.p102a.running && plc.pumps.p102b.running && p102aHealthy) {
+          plc.pumps.p102b.running = false;
+        }
+      }
+    }
+  }
+
+  anyBoosterOn = plc.pumps.p101a.running || plc.pumps.p101b.running;
 
   const trainAFlowFactor = plc.pumps.p101a.running
     ? plc.movs.mov_001.opening * plc.movs.mov_002.opening * (plc.faults.strainerAClog ? 0.42 : 1.0)
@@ -3022,16 +3135,48 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
   plc.pdt001a = Math.round(approach(plc.pdt001a, targetPdtA, 2.2, dt) * 100) / 100;
   plc.pdt001b = Math.round(approach(plc.pdt001b, targetPdtB, 2.2, dt) * 100) / 100;
 
+  // Couple Booster suction head (PT-010 / PT-012) directly to live Flow Tank A & B hydrostatic level
+  const tankAHeadFactor = clamp(next.flowTankALevel / 60, 0.3, 1.55);
+  const tankBHeadFactor = clamp(next.flowTankBLevel / 60, 0.3, 1.55);
+  const tankAvgHead = (tankAHeadFactor + tankBHeadFactor) * 0.5;
+  const tankAvgNow = (next.flowTankALevel + next.flowTankBLevel) * 0.5;
+
   plc.pt010 = Math.round(
-    approach(plc.pt010, plc.movs.mov_001.opening > 0.3 ? (plc.faults.strainerAClog ? 0.08 : 0.21) : 0.04, 2.5, dt) * 100,
+    approach(
+      plc.pt010,
+      plc.movs.mov_001.opening > 0.3
+        ? (plc.faults.strainerAClog ? 0.06 : 0.08 + (next.flowTankALevel / 100) * 0.28)
+        : 0.04,
+      2.5,
+      dt,
+    ) * 100,
   ) / 100;
   plc.pt012 = Math.round(
-    approach(plc.pt012, plc.movs.mov_003.opening > 0.3 ? (plc.faults.strainerBClog ? 0.08 : 0.21) : 0.04, 2.5, dt) * 100,
+    approach(
+      plc.pt012,
+      plc.movs.mov_003.opening > 0.3
+        ? (plc.faults.strainerBClog ? 0.06 : 0.08 + (next.flowTankBLevel / 100) * 0.28)
+        : 0.04,
+      2.5,
+      dt,
+    ) * 100,
   ) / 100;
 
+  // In PLC Auto mode, rising tank level automatically boosts export demand to protect tanks from overflow
+  const autoTankTrim =
+    plc.mode === 'auto'
+      ? tankAvgNow >= 74
+        ? clamp(1 + (tankAvgNow - 74) * 0.012, 1.0, 1.24)
+        : tankAvgNow <= 28
+          ? clamp(1 - (28 - tankAvgNow) * 0.015, 0.68, 1.0)
+          : 1.0
+      : 1.0;
+
   const boosterHdrBar = anyBoosterOn
-    ? 2.8 * clamp(trainAFlowFactor + trainBFlowFactor, 0.35, 1.2) * (1 - plc.movs.mov_005.opening * 0.32)
-    : 0.19;
+    ? (2.5 + tankAvgHead * 0.45) *
+      clamp(trainAFlowFactor + trainBFlowFactor, 0.35, 1.2) *
+      (1 - plc.movs.mov_005.opening * 0.32)
+    : 0.14 + tankAvgHead * 0.08;
   plc.pt014 = Math.round(
     approach(plc.pt014, plc.movs.mov_006.opening > 0.3 ? boosterHdrBar : 0.2, 2.6, dt) * 100,
   ) / 100;
@@ -3039,21 +3184,25 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
     approach(plc.pt016, plc.movs.mov_008.opening > 0.3 ? boosterHdrBar : 0.19, 2.6, dt) * 100,
   ) / 100;
 
-  const mainAScale = plc.pumps.p102a.running ? clamp(plc.sic010a / 100, 0.4, 1.1) * plc.movs.mov_007.opening : 0;
-  const mainBScale = plc.pumps.p102b.running ? clamp(plc.sic010b / 100, 0.4, 1.1) * plc.movs.mov_009.opening : 0;
+  const mainAScale = plc.pumps.p102a.running
+    ? clamp((plc.sic010a / 100) * autoTankTrim, 0.4, 1.2) * plc.movs.mov_007.opening
+    : 0;
+  const mainBScale = plc.pumps.p102b.running
+    ? clamp((plc.sic010b / 100) * autoTankTrim, 0.4, 1.2) * plc.movs.mov_009.opening
+    : 0;
 
   plc.pt019a = Math.round(
-    approach(plc.pt019a, mainAScale > 0 ? 7.98 * clamp(mainAScale, 0.65, 1.05) : 0.35, 2.4, dt) * 100,
+    approach(plc.pt019a, mainAScale > 0 ? (7.6 + tankAvgHead * 0.45) * clamp(mainAScale, 0.65, 1.12) : 0.35, 2.4, dt) * 100,
   ) / 100;
   plc.pt019b = Math.round(
-    approach(plc.pt019b, mainBScale > 0 ? 7.85 * clamp(mainBScale, 0.65, 1.05) : 0.35, 2.4, dt) * 100,
+    approach(plc.pt019b, mainBScale > 0 ? (7.5 + tankAvgHead * 0.45) * clamp(mainBScale, 0.65, 1.12) : 0.35, 2.4, dt) * 100,
   ) / 100;
 
   const nextFtA = Math.round(
-    approach(plc.ft018a ?? plc.ft010a, mainAScale > 0 ? 42.0 * mainAScale * clamp(plc.fic010a / 86, 0.45, 1.2) : 0, 2.4, dt) * 10,
+    approach(plc.ft018a ?? plc.ft010a, mainAScale > 0 ? 42.0 * mainAScale * clamp(plc.fic010a / 86, 0.45, 1.2) * clamp(0.82 + tankAvgHead * 0.18, 0.75, 1.15) : 0, 2.4, dt) * 10,
   ) / 10;
   const nextFtB = Math.round(
-    approach(plc.ft018b ?? plc.ft010b, mainBScale > 0 ? 42.0 * mainBScale * clamp(plc.fic010b / 86, 0.45, 1.2) : 0, 2.4, dt) * 10,
+    approach(plc.ft018b ?? plc.ft010b, mainBScale > 0 ? 42.0 * mainBScale * clamp(plc.fic010b / 86, 0.45, 1.2) * clamp(0.82 + tankAvgHead * 0.18, 0.75, 1.15) : 0, 2.4, dt) * 10,
   ) / 10;
   plc.ft018a = nextFtA;
   plc.ft018b = nextFtB;
@@ -3061,13 +3210,13 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
   plc.ft010b = nextFtB;
 
   plc.pumps.p101a.speedPct = plc.pumps.p101a.running ? 96 : 0;
-  plc.pumps.p101a.currentA = plc.pumps.p101a.running ? Math.round((18.4 + Math.sin(next.simTimeSec * 1.6) * 0.3) * 10) / 10 : 0;
+  plc.pumps.p101a.currentA = plc.pumps.p101a.running ? Math.round(((17.2 + tankAHeadFactor * 1.4) + Math.sin(next.simTimeSec * 1.6) * 0.3) * 10) / 10 : 0;
   plc.pumps.p101b.speedPct = plc.pumps.p101b.running ? 96 : 0;
-  plc.pumps.p101b.currentA = plc.pumps.p101b.running ? Math.round((18.2 + Math.cos(next.simTimeSec * 1.6) * 0.3) * 10) / 10 : 0;
-  plc.pumps.p102a.speedPct = plc.pumps.p102a.running ? plc.sic010a : 0;
-  plc.pumps.p102a.currentA = plc.pumps.p102a.running ? Math.round((64.2 * clamp(mainAScale, 0.5, 1.1) + Math.sin(next.simTimeSec * 1.4) * 0.7) * 10) / 10 : 0;
-  plc.pumps.p102b.speedPct = plc.pumps.p102b.running ? plc.sic010b : 0;
-  plc.pumps.p102b.currentA = plc.pumps.p102b.running ? Math.round((63.8 * clamp(mainBScale, 0.5, 1.1) + Math.cos(next.simTimeSec * 1.4) * 0.7) * 10) / 10 : 0;
+  plc.pumps.p101b.currentA = plc.pumps.p101b.running ? Math.round(((17.0 + tankBHeadFactor * 1.4) + Math.cos(next.simTimeSec * 1.6) * 0.3) * 10) / 10 : 0;
+  plc.pumps.p102a.speedPct = plc.pumps.p102a.running ? Math.round(clamp(plc.sic010a * autoTankTrim, 35, 100)) : 0;
+  plc.pumps.p102a.currentA = plc.pumps.p102a.running ? Math.round((64.2 * clamp(mainAScale, 0.5, 1.18) + Math.sin(next.simTimeSec * 1.4) * 0.7) * 10) / 10 : 0;
+  plc.pumps.p102b.speedPct = plc.pumps.p102b.running ? Math.round(clamp(plc.sic010b * autoTankTrim, 35, 100)) : 0;
+  plc.pumps.p102b.currentA = plc.pumps.p102b.running ? Math.round((63.8 * clamp(mainBScale, 0.5, 1.18) + Math.cos(next.simTimeSec * 1.4) * 0.7) * 10) / 10 : 0;
 
   // Update Progetti datasheet instruments (VE/VT, TT-PO/PS, TT-W1..W6, TT-MF/MR, TI-03, LT API 65)
   const t = next.simTimeSec;
@@ -3114,13 +3263,13 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
   next.exportRateM3h = recipToMeterFlow + buzrganFlowM3h;
   next.exportTotalM3 += (buzrganFlowM3h / 3600) * dt;
 
-  // Flow Tanks A & B Level Balance
+  // Flow Tanks A & B Level Balance — now includes direct S3->Tanks 8" line (s3DirectTanksFlow)!
   const boosterDrawM3h =
-    (plc.pumps.p101a.running ? 36 * trainAFlowFactor : 0) +
-    (plc.pumps.p101b.running ? 36 * trainBFlowFactor : 0);
+    (plc.pumps.p101a.running ? 36 * trainAFlowFactor * tankAHeadFactor : 0) +
+    (plc.pumps.p101b.running ? 36 * trainBFlowFactor * tankBHeadFactor : 0);
   const recircReturnM3h = anyBoosterOn ? plc.movs.mov_005.opening * 24 : 0;
-  const tankNetM3h = recipToTanksFlow + recircReturnM3h - boosterDrawM3h;
-  const tankLevelDelta = tankNetM3h * 0.0085 * dt;
+  const tankNetM3h = recipToTanksFlow + s3DirectTanksFlow + recircReturnM3h - boosterDrawM3h;
+  const tankLevelDelta = tankNetM3h * 0.012 * dt;
   next.flowTankALevel = clamp(next.flowTankALevel + tankLevelDelta * 0.52, 6, 94);
   next.flowTankBLevel = clamp(next.flowTankBLevel + tankLevelDelta * 0.48, 6, 94);
 
@@ -3204,6 +3353,52 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
     'MAIN PUMP P-102B DISCHARGE VALVE IN LOCAL',
     'ALM',
     !plc.movs.mov_009.remote,
+    next.simTimeSec,
+  );
+  // Real-time Flow Tank A & B level alarms (coupled to S3 direct line, pumps & export)
+  plc.alarms = pushPlcAlarm(
+    plc.alarms,
+    'alm_tank_a_h',
+    'LT_TANK_A_H',
+    'FLOW TANK A LEVEL HIGH (>=80%)',
+    'H',
+    next.flowTankALevel >= 80 && next.flowTankALevel < 90,
+    next.simTimeSec,
+  );
+  plc.alarms = pushPlcAlarm(
+    plc.alarms,
+    'alm_tank_a_hh',
+    'LT_TANK_A_HH',
+    'FLOW TANK A LEVEL HIGH-HIGH (>=90%)',
+    'HH',
+    next.flowTankALevel >= 90,
+    next.simTimeSec,
+  );
+  plc.alarms = pushPlcAlarm(
+    plc.alarms,
+    'alm_tank_b_h',
+    'LT_TANK_B_H',
+    'FLOW TANK B LEVEL HIGH (>=80%)',
+    'H',
+    next.flowTankBLevel >= 80 && next.flowTankBLevel < 90,
+    next.simTimeSec,
+  );
+  plc.alarms = pushPlcAlarm(
+    plc.alarms,
+    'alm_tank_b_hh',
+    'LT_TANK_B_HH',
+    'FLOW TANK B LEVEL HIGH-HIGH (>=90%)',
+    'HH',
+    next.flowTankBLevel >= 90,
+    next.simTimeSec,
+  );
+  plc.alarms = pushPlcAlarm(
+    plc.alarms,
+    'alm_tank_low',
+    'LT_TANK_L',
+    'FLOW TANKS LEVEL LOW (<=20%)',
+    'H',
+    Math.min(next.flowTankALevel, next.flowTankBLevel) <= 20,
     next.simTimeSec,
   );
   plc.alarms = pushPlcAlarm(
@@ -3498,6 +3693,15 @@ export function getPipeFlowRate(
     if (pipeId === 'pipe_sig_ruhr_air_v_to_cv') {
       return sigOk && getV('ruhr_gas_air_valve', 0) < 0.5 ? 0.85 : 0;
     }
+    if (
+      pipeId === 'pipe_air_to_roher_pneumatic' ||
+      pipeId === 'pipe_air_to_roher_prod_cv' ||
+      pipeId === 'pipe_air_to_roher_recycle_cv'
+    ) {
+      return sigOk && getV('ruhr_gas_air_valve', 0) >= 0.5
+        ? clamp(0.35 + ((sim.roherSignalPsi ?? 0) / 15) * 0.85, 0.2, 1.2)
+        : 0;
+    }
     return sigOk ? 0.85 : 0;
   }
 
@@ -3538,20 +3742,23 @@ export function getPipeFlowRate(
       getV('ruhr_gas_air_valve', 0) >= 0.5;
     if (!sim.switchgear.ruhr.motorRunning || roherSuc <= 0.04 || s3.level <= 2.2) return 0;
 
-    // 4" Production branch (ATO CV + parallel manual bypass)
+    const prodCvOpening = clamp(sim.roherProdCvOpening ?? (roherAirOk ? 0.5 : 0), 0, 1);
+    const recCvOpening = clamp(sim.roherRecycleCvOpening ?? (roherAirOk ? 0.5 : 1), 0, 1);
+
+    // 4" Production branch (ATO CV: normally closed, opens with S3 signal + parallel manual bypass)
     const prodBlk = Math.min(getV('roher_prod_train_bv1', 1), getV('roher_prod_train_bv2', 1));
     const prodByp = getV('roher_prod_train_bypass', 0);
-    const prodMainFlow = roherAirOk && prodBlk > 0.04 ? prodBlk * 0.95 : 0;
+    const prodMainFlow = prodBlk > 0.04 && prodCvOpening > 0.03 ? prodBlk * prodCvOpening * 1.15 : 0;
     if (pipeId.startsWith('roher_prod_train_p_byp')) return prodByp > 0.04 ? prodByp * 1.1 : 0;
     if (pipeId.startsWith('roher_prod_train_p')) return expOpen > 0.04 ? prodMainFlow : 0;
     if (pipeId === 'pipe_roher_split_to_prod' || pipeId === 'pipe_roher_prod_to_main_dis') {
       return expOpen > 0.04 ? clamp(Math.max(prodMainFlow, prodByp) * 1.1, 0, 1.3) : 0;
     }
 
-    // 4" Recycle branch (ATC CV returns upstream before suction + parallel manual bypass)
+    // 4" Recycle branch (ATC CV: normally open, closes oppositely with S3 signal + parallel manual bypass)
     const recBlk = Math.min(getV('roher_recycle_train_bv1', 1), getV('roher_recycle_train_bv2', 1));
     const recByp = getV('roher_recycle_train_bypass', 0);
-    const recMainFlow = recBlk > 0.04 ? recBlk * (roherAirOk ? 0.55 : 1.05) : 0;
+    const recMainFlow = recBlk > 0.04 && recCvOpening > 0.03 ? recBlk * recCvOpening * 1.15 : 0;
     if (pipeId.startsWith('roher_recycle_train_p_byp')) return recByp > 0.04 ? recByp * 1.1 : 0;
     if (pipeId.startsWith('roher_recycle_train_p')) return recMainFlow;
     if (pipeId === 'pipe_roher_split_to_recycle' || pipeId === 'pipe_roher_recycle_return') {

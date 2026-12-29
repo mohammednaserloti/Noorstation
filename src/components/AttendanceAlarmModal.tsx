@@ -35,6 +35,7 @@ import {
   previewAttendanceTone,
   sendTestAttendanceNotification,
   syncAttendanceNotifications,
+  unlockAttendanceAudio,
 } from '../utils/attendanceAlarms';
 
 interface AttendanceAlarmModalProps {
@@ -42,6 +43,7 @@ interface AttendanceAlarmModalProps {
   settings: AttendanceSettings;
   onSaveSettings: (next: AttendanceSettings) => void;
   onSavedToast?: (message: string, tone: 'ok' | 'warn') => void;
+  onTestAlarmNow?: (label: string, timeStr: string, toneId: AttendanceToneId) => void;
   onClose: () => void;
 }
 
@@ -57,6 +59,7 @@ export const AttendanceAlarmModal: React.FC<AttendanceAlarmModalProps> = ({
   settings,
   onSaveSettings,
   onSavedToast,
+  onTestAlarmNow,
   onClose,
 }) => {
   const [draft, setDraft] = useState<AttendanceSettings>(settings);
@@ -72,10 +75,18 @@ export const AttendanceAlarmModal: React.FC<AttendanceAlarmModalProps> = ({
     if (!open) return;
     setDraft(settings);
     setInlineMsg(null);
-    void getAttendancePermission().then(setPermission);
-    if (isNative) {
-      void checkExactAlarmPermission().then(setExactAlarm);
-    }
+    const refreshPerms = () => {
+      void getAttendancePermission().then(setPermission);
+      if (isNative) {
+        void checkExactAlarmPermission().then(setExactAlarm);
+      }
+    };
+    refreshPerms();
+    const onVis = () => {
+      if (document.visibilityState === 'visible') refreshPerms();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
   }, [open, settings, isNative]);
 
   const cycleStatus = useMemo(() => getCycleDayStatus(draft), [draft]);
@@ -103,16 +114,24 @@ export const AttendanceAlarmModal: React.FC<AttendanceAlarmModalProps> = ({
         }
         return merged;
       }) as AttendanceSettings['alarms'];
-      return { ...prev, alarms: updated };
+      // If user explicitly turned a slot ON, automatically turn on the master switch so they never think it's active while muted
+      const shouldAutoEnable = patch.enabled === true && !prev.masterEnabled;
+      return {
+        ...prev,
+        masterEnabled: shouldAutoEnable ? true : prev.masterEnabled,
+        alarms: updated,
+      };
     });
   };
 
   const handleSelectTone = (toneId: AttendanceToneId) => {
+    unlockAttendanceAudio();
     setDraft((p) => ({ ...p, toneId }));
     previewAttendanceTone(toneId);
   };
 
   const handleSave = async () => {
+    unlockAttendanceAudio();
     setSaving(true);
     try {
       const result = await syncAttendanceNotifications(draft, {
@@ -125,9 +144,13 @@ export const AttendanceAlarmModal: React.FC<AttendanceAlarmModalProps> = ({
       let msg = 'تم حفظ إعدادات منبه البصمة.';
       let tone: 'ok' | 'warn' = 'ok';
       if (!draft.masterEnabled) {
-        msg = 'تم حفظ الإعدادات وإيقاف منبهات البصمة مؤقتاً.';
+        msg = 'المنبه العام متوقف — فعّل الزر الأخضر بأعلى النافذة حتى يدق المنبه.';
+        tone = 'warn';
       } else if (!draft.alarms.some((a) => a.enabled)) {
         msg = 'تم الحفظ، لكن لا يوجد أي منبه مفعّل حالياً.';
+        tone = 'warn';
+      } else if (result.errorMessage) {
+        msg = `تعذر جدولة المنبه على الجهاز: ${result.errorMessage}`;
         tone = 'warn';
       } else if (result.permission !== 'granted') {
         msg = isNative
@@ -164,26 +187,33 @@ export const AttendanceAlarmModal: React.FC<AttendanceAlarmModalProps> = ({
   };
 
   const handleTest = async () => {
+    unlockAttendanceAudio();
     const activeSlot = draft.alarms.find((a) => a.enabled) ?? draft.alarms[0];
+    const now = new Date();
+    const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
     setTesting(true);
     setInlineMsg(null);
     try {
-      const res = await sendTestAttendanceNotification(activeSlot, draft.toneId);
+      onTestAlarmNow?.(activeSlot.label, timeStr, draft.toneId);
+      const res = await sendTestAttendanceNotification(activeSlot, draft.toneId, {
+        skipAudioPreview: Boolean(onTestAlarmNow),
+      });
+      console.log('[AttendanceAlarm] Test result', res);
       setPermission(res.permission);
       if (res.ok) {
         setInlineMsg({
           tone: 'ok',
-          text: `تم إرسال تنبيه تجريبي بنغمة «${getToneOption(draft.toneId).labelAr}».`,
+          text: `تم تشغيل المنبه والإشعار فوراً بنغمة «${getToneOption(draft.toneId).labelAr}».`,
         });
       } else if (res.permission === 'denied') {
         setInlineMsg({
           tone: 'err',
-          text: 'إذن الإشعارات مرفوض. فعّله لتطبيق NOOR SIMU من إعدادات الهاتف.',
+          text: 'الصوت اشتغل داخل التطبيق، بس إذن الإشعارات مرفوض. فعّله لتطبيق NOOR SIMU من إعدادات الهاتف.',
         });
       } else {
         setInlineMsg({
           tone: 'warn',
-          text: 'تم تشغيل معاينة النغمة، وستظهر الإشعارات في الخلفية على تطبيق الأندرويد.',
+          text: 'تم تشغيل الصوت والتنبيه داخل التطبيق الآن. الإشعار بالخلفية يتطلب تطبيق الأندرويد مع إذن الإشعارات.',
         });
       }
     } finally {
@@ -290,6 +320,27 @@ export const AttendanceAlarmModal: React.FC<AttendanceAlarmModalProps> = ({
               </div>
             </div>
           </div>
+
+          {!draft.masterEnabled && (
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 rounded-xl border border-amber-500/70 bg-amber-950/55 px-3 py-2.5 text-[11px] text-amber-100 leading-relaxed">
+              <div className="flex items-start gap-2">
+                <BellOff className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                <span>
+                  المنبه العام <strong>متوقف حالياً</strong> — حتى لو أكو منبهات بالأسفل مفعّلة، ما راح يدق المنبه إلا بعد ما تفعّل المفتاح العام.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  unlockAttendanceAudio();
+                  setDraft((p) => ({ ...p, masterEnabled: true }));
+                }}
+                className="shrink-0 rounded-lg bg-emerald-500 px-3 py-1.5 text-[11px] font-black text-stone-950 hover:bg-emerald-400 cursor-pointer whitespace-nowrap"
+              >
+                تفعيل الآن
+              </button>
+            </div>
+          )}
 
           {!isNative && (
             <div className="flex items-start gap-2 rounded-xl border border-sky-500/40 bg-sky-950/40 px-3 py-2 text-[11px] text-sky-200 leading-relaxed">
@@ -661,7 +712,7 @@ export const AttendanceAlarmModal: React.FC<AttendanceAlarmModalProps> = ({
               className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-stone-700 bg-stone-800 px-3 text-xs font-bold text-stone-100 hover:bg-stone-700 cursor-pointer disabled:opacity-50"
             >
               <BellRing className="h-4 w-4 text-amber-400" />
-              <span>{testing ? 'جاري...' : 'تجربة'}</span>
+              <span>{testing ? 'جاري...' : 'تجربة المنبه الآن'}</span>
             </button>
 
             {draft.masterEnabled && (

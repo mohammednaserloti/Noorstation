@@ -88,6 +88,7 @@ import {
   hasAnyEnabledAlarm,
   isAttendanceWorkDay,
   loadAttendanceSettings,
+  registerAttendanceAlarmListener,
   ringAttendanceAlarmForeground,
   stopAttendanceAlarmAudio,
   syncAttendanceNotifications,
@@ -143,9 +144,11 @@ import {
   isControlValveId,
   isFloatOrGaugeId,
   isManualValveId,
+  isRoherPneumaticCvId,
   isSeparatorId,
   ManualValvePopup,
   PipePathPopup,
+  RoherPneumaticValvePopup,
   SeparatorPopup,
 } from './components/StationPopups';
 import { FaultSimulationModal } from './components/FaultSimulationModal';
@@ -359,6 +362,41 @@ export default function App() {
     if (hasAnyEnabledAlarm(savedAlarms)) {
       void syncAttendanceNotifications(savedAlarms, { requestPermission: false });
     }
+    let cleanupAlarmListener: (() => void) | null = null;
+    void registerAttendanceAlarmListener((evt) => {
+      const latest = loadAttendanceSettings();
+      const now = new Date();
+      const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      const dedupeKey = `native-${now.toDateString()}-${evt.slotId ?? 0}-${evt.kind ?? 'start'}-${timeStr}`;
+      if (firedAlarmKeysRef.current.has(dedupeKey)) return;
+      firedAlarmKeysRef.current.add(dedupeKey);
+      console.log('[AttendanceAlarm] Fired (NATIVE localNotificationReceived)', {
+        evt,
+        timeStr,
+        toneId: latest.toneId,
+      });
+      ringAttendanceAlarmForeground(latest.toneId);
+      setRingingAlarm({
+        label: evt.title || 'منبه البصمة',
+        kind: evt.kind === 'grace' ? 'grace' : 'start',
+        timeStr,
+        note: evt.body || 'حان وقت تسجيل البصمة الآن!',
+      });
+    }).then((fn) => {
+      cleanupAlarmListener = fn;
+    });
+    const onVisibilitySync = () => {
+      if (document.visibilityState !== 'visible') return;
+      const latest = loadAttendanceSettings();
+      if (hasAnyEnabledAlarm(latest)) {
+        void syncAttendanceNotifications(latest, { requestPermission: false });
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilitySync);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilitySync);
+      cleanupAlarmListener?.();
+    };
   }, []);
 
   useEffect(() => {
@@ -394,44 +432,64 @@ export default function App() {
     if (!hasAnyEnabledAlarm(attendanceSettings)) return undefined;
     const checkNow = () => {
       const now = new Date();
-      if (!isAttendanceWorkDay(now, attendanceSettings)) return;
       const curMin = now.getHours() * 60 + now.getMinutes();
       const dayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      const isTodayWork = isAttendanceWorkDay(now, attendanceSettings);
+      const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 12, 0, 0, 0);
+      const isYesterdayWork = isAttendanceWorkDay(yesterday, attendanceSettings);
 
       for (const slot of attendanceSettings.alarms) {
         if (!slot.enabled) continue;
         const preview = computeAlarmPreview(slot);
         if (!preview.valid) continue;
 
-        const startKey = `${dayKey}-${slot.id}-start-${preview.startStr}`;
-        if (preview.startMinutes === curMin && !firedAlarmKeysRef.current.has(startKey)) {
-          firedAlarmKeysRef.current.add(startKey);
-          ringAttendanceAlarmForeground(attendanceSettings.toneId);
-          setRingingAlarm({
-            label: slot.label,
-            kind: 'start',
-            timeStr: preview.startStr,
-            note:
-              preview.graceMinutes > 0
-                ? `مدة السماحية ${preview.graceMinutes} دقيقة وتنتهي الساعة ${preview.endStr}`
-                : 'حان وقت تسجيل البصمة الآن!',
-          });
-          return;
-        }
-
-        if (preview.hasReminder && preview.reminderStr) {
-          const remMin = preview.reminderMinutesTotal % 1440;
-          const remKey = `${dayKey}-${slot.id}-grace-${preview.reminderStr}`;
-          if (remMin === curMin && !firedAlarmKeysRef.current.has(remKey)) {
-            firedAlarmKeysRef.current.add(remKey);
+        if (isTodayWork) {
+          const startKey = `${dayKey}-${slot.id}-start-${preview.startStr}`;
+          if (preview.startMinutes === curMin && !firedAlarmKeysRef.current.has(startKey)) {
+            firedAlarmKeysRef.current.add(startKey);
+            console.log('[AttendanceAlarm] Fired (FOREGROUND start)', {
+              slot: slot.label,
+              timeStr: preview.startStr,
+              localNow: now.toString(),
+              toneId: attendanceSettings.toneId,
+            });
             ringAttendanceAlarmForeground(attendanceSettings.toneId);
             setRingingAlarm({
               label: slot.label,
-              kind: 'grace',
-              timeStr: preview.reminderStr,
-              note: `تبقى ${preview.remindBeforeEndMinutes} دقيقة فقط قبل انتهاء مهلة البصمة الساعة ${preview.endStr}!`,
+              kind: 'start',
+              timeStr: preview.startStr,
+              note:
+                preview.graceMinutes > 0
+                  ? `مدة السماحية ${preview.graceMinutes} دقيقة وتنتهي الساعة ${preview.endStr}`
+                  : 'حان وقت تسجيل البصمة الآن!',
             });
             return;
+          }
+        }
+
+        if (preview.hasReminder && preview.reminderStr) {
+          const reminderDueToday = preview.wrapsRemNextDay ? isYesterdayWork : isTodayWork;
+          if (reminderDueToday) {
+            const remMin = preview.reminderMinutesTotal % 1440;
+            const remKey = `${dayKey}-${slot.id}-grace-${preview.reminderStr}`;
+            if (remMin === curMin && !firedAlarmKeysRef.current.has(remKey)) {
+              firedAlarmKeysRef.current.add(remKey);
+              console.log('[AttendanceAlarm] Fired (FOREGROUND grace reminder)', {
+                slot: slot.label,
+                timeStr: preview.reminderStr,
+                wrapsRemNextDay: preview.wrapsRemNextDay,
+                localNow: now.toString(),
+                toneId: attendanceSettings.toneId,
+              });
+              ringAttendanceAlarmForeground(attendanceSettings.toneId);
+              setRingingAlarm({
+                label: slot.label,
+                kind: 'grace',
+                timeStr: preview.reminderStr,
+                note: `تبقى ${preview.remindBeforeEndMinutes} دقيقة فقط قبل انتهاء مهلة البصمة الساعة ${preview.endStr}!`,
+              });
+              return;
+            }
           }
         }
       }
@@ -2675,6 +2733,15 @@ export default function App() {
                     pausedCalibration={pausedCalibration}
                     onResumeGuidedCalibration={handleResumeGuidedCalibration}
                   />
+                ) : isRoherPneumaticCvId(selectedEquipmentId) ? (
+                  <RoherPneumaticValvePopup
+                    key={selectedEquipmentId}
+                    valveId={selectedEquipmentId}
+                    sim={simState}
+                    compactTopOffset={hasTopAlertBanner}
+                    onClose={handleCloseInspector}
+                    onZoomTo={handleZoomToEquipment}
+                  />
                 ) : isManualValveId(selectedEquipmentId) && selectedEquipmentId ? (
                   <ManualValvePopup
                     key={selectedEquipmentId}
@@ -3611,6 +3678,16 @@ export default function App() {
         settings={attendanceSettings}
         onSaveSettings={(next) => setAttendanceSettings(next)}
         onSavedToast={(text, tone) => setAttendanceToast({ text, tone })}
+        onTestAlarmNow={(label, timeStr, toneId) => {
+          console.log('[AttendanceAlarm] Fired (TEST NOW button)', { label, timeStr, toneId });
+          ringAttendanceAlarmForeground(toneId);
+          setRingingAlarm({
+            label: `تجربة: ${label}`,
+            kind: 'start',
+            timeStr,
+            note: 'هذا اختبار فوري للصوت والإشعار. إذا سمعت الصوت وطلع الإشعار فكل شي تمام.',
+          });
+        }}
         onClose={() => setShowAttendanceModal(false)}
       />
 

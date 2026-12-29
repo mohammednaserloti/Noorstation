@@ -22,14 +22,14 @@ export const ATTENDANCE_TONES: AttendanceToneOption[] = [
     id: 'default',
     labelAr: 'افتراضية',
     descAr: 'نغمة الهاتف الأساسية',
-    channelId: 'noor_simu_att_default_v3',
+    channelId: 'noor_simu_att_default_v4',
     previewUrl: './sounds/alarm_chime.wav',
   },
   {
     id: 'chime',
     labelAr: 'رنين هادئ',
     descAr: 'نغمة لطيفة وواضحة',
-    channelId: 'noor_simu_att_chime_v3',
+    channelId: 'noor_simu_att_chime_v4',
     androidSound: 'alarm_chime.wav',
     previewUrl: './sounds/alarm_chime.wav',
   },
@@ -37,7 +37,7 @@ export const ATTENDANCE_TONES: AttendanceToneOption[] = [
     id: 'bell',
     labelAr: 'جرس عمل',
     descAr: 'رنتان واضحتان',
-    channelId: 'noor_simu_att_bell_v3',
+    channelId: 'noor_simu_att_bell_v4',
     androidSound: 'alarm_bell.wav',
     previewUrl: './sounds/alarm_bell.wav',
   },
@@ -45,7 +45,7 @@ export const ATTENDANCE_TONES: AttendanceToneOption[] = [
     id: 'alert',
     labelAr: 'تنبيه قوي',
     descAr: 'مناسب لأجواء الموقع',
-    channelId: 'noor_simu_att_alert_v3',
+    channelId: 'noor_simu_att_alert_v4',
     androidSound: 'alarm_alert.wav',
     previewUrl: './sounds/alarm_alert.wav',
   },
@@ -53,7 +53,7 @@ export const ATTENDANCE_TONES: AttendanceToneOption[] = [
     id: 'vibrate',
     labelAr: 'اهتزاز فقط',
     descAr: 'بدون صوت',
-    channelId: 'noor_simu_att_vibrate_v3',
+    channelId: 'noor_simu_att_vibrate_v4',
     androidSound: 'alarm_silent.wav',
     vibrateOnly: true,
   },
@@ -70,6 +70,11 @@ const LEGACY_CHANNEL_IDS = [
   'noor_simu_att_bell_v2',
   'noor_simu_att_alert_v2',
   'noor_simu_att_vibrate_v2',
+  'noor_simu_att_default_v3',
+  'noor_simu_att_chime_v3',
+  'noor_simu_att_bell_v3',
+  'noor_simu_att_alert_v3',
+  'noor_simu_att_vibrate_v3',
 ];
 
 export interface AttendanceAlarmSlot {
@@ -122,6 +127,7 @@ export interface AttendanceSyncResult {
   exactAlarm: ExactAlarmPermissionState;
   nextOccurrence: AttendanceOccurrence | null;
   isNative: boolean;
+  errorMessage?: string;
 }
 
 export interface AlarmComputedPreview {
@@ -307,8 +313,23 @@ export function saveAttendanceSettings(settings: AttendanceSettings): Attendance
   const clean = sanitizeAttendanceSettings(settings);
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));
-  } catch {
-    // Ignore storage quota/privacy failures
+    console.log('[AttendanceAlarm] Saved', {
+      masterEnabled: clean.masterEnabled,
+      cycleMode: clean.cycleMode,
+      startDate: clean.startDate,
+      toneId: clean.toneId,
+      enabledAlarms: clean.alarms.filter((a) => a.enabled).map((a) => `${a.label} @ ${a.time}`),
+      timeZone: (() => {
+        try {
+          return Intl.DateTimeFormat().resolvedOptions().timeZone;
+        } catch {
+          return 'unknown';
+        }
+      })(),
+      utcOffsetMin: -new Date().getTimezoneOffset(),
+    });
+  } catch (err) {
+    console.warn('[AttendanceAlarm] Save failed (localStorage unavailable):', err);
   }
   return clean;
 }
@@ -412,7 +433,10 @@ export function buildUpcomingAttendanceOccurrences(
       const preview = computeAlarmPreview(slot);
       if (!preview.valid) continue;
 
-      const startAt = new Date(dayDate.getTime() + preview.startMinutes * 60000);
+      const y = dayDate.getFullYear();
+      const mo = dayDate.getMonth();
+      const d = dayDate.getDate();
+      const startAt = new Date(y, mo, d, Math.floor(preview.startMinutes / 60), preview.startMinutes % 60, 0, 0);
       if (startAt.getTime() > minTriggerMs) {
         const graceNote =
           preview.graceMinutes > 0
@@ -429,7 +453,15 @@ export function buildUpcomingAttendanceOccurrences(
       }
 
       if (preview.hasReminder && preview.reminderStr) {
-        const remAt = new Date(dayDate.getTime() + preview.reminderMinutesTotal * 60000);
+        const remAt = new Date(
+          y,
+          mo,
+          d,
+          Math.floor(preview.reminderMinutesTotal / 60),
+          preview.reminderMinutesTotal % 60,
+          0,
+          0,
+        );
         if (remAt.getTime() > minTriggerMs) {
           collected.push({
             slotId: slot.id,
@@ -499,6 +531,7 @@ export function previewAttendanceTone(toneId: AttendanceToneId): void {
   }
 
   if (option.vibrateOnly) {
+    console.log('[AttendanceAlarm] Audio: vibrate-only mode', { toneId });
     try {
       if ('vibrate' in navigator) {
         navigator.vibrate([260, 120, 260, 120, 260]);
@@ -514,11 +547,22 @@ export function previewAttendanceTone(toneId: AttendanceToneId): void {
       const audio = new Audio(option.previewUrl);
       audio.volume = 1.0;
       activePreviewAudio = audio;
-      void audio.play().catch(() => {
-        playFallbackBeep();
+      console.log('[AttendanceAlarm] Audio: playing file', {
+        toneId,
+        url: option.previewUrl,
       });
+      void audio
+        .play()
+        .then(() => {
+          console.log('[AttendanceAlarm] Audio: playback started', { toneId });
+        })
+        .catch((err) => {
+          console.warn('[AttendanceAlarm] Audio: file playback blocked/failed, using fallback beep', err);
+          playFallbackBeep();
+        });
       return;
-    } catch {
+    } catch (err) {
+      console.warn('[AttendanceAlarm] Audio: constructor failed, using fallback beep', err);
       playFallbackBeep();
       return;
     }
@@ -527,9 +571,48 @@ export function previewAttendanceTone(toneId: AttendanceToneId): void {
   playFallbackBeep();
 }
 
+let sharedFallbackAudioCtx: AudioContext | null = null;
+
+function getFallbackAudioCtx(): AudioContext | null {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) {
+      console.warn('[AttendanceAlarm] Audio: AudioContext unsupported');
+      return null;
+    }
+    if (!sharedFallbackAudioCtx || sharedFallbackAudioCtx.state === 'closed') {
+      sharedFallbackAudioCtx = new AudioCtx();
+    }
+    if (sharedFallbackAudioCtx.state === 'suspended') {
+      void sharedFallbackAudioCtx.resume().catch(() => {});
+    }
+    return sharedFallbackAudioCtx;
+  } catch {
+    return null;
+  }
+}
+
+export function unlockAttendanceAudio(): void {
+  const ctx = getFallbackAudioCtx();
+  console.log('[AttendanceAlarm] Audio unlock', { state: ctx?.state ?? 'unavailable' });
+}
+
 export function ringAttendanceAlarmForeground(toneId: AttendanceToneId): void {
+  console.log('[AttendanceAlarm] Foreground ring started (auto-stops after 4 rings)', {
+    toneId,
+    at: new Date().toString(),
+  });
   stopAttendanceAlarmAudio();
   previewAttendanceTone(toneId);
+  try {
+    if ('vibrate' in navigator) {
+      navigator.vibrate([320, 140, 320, 140, 320]);
+    }
+  } catch {
+    // Ignore vibrate unsupported
+  }
   let ringsLeft = 4;
   activeAlarmRepeatTimer = window.setInterval(() => {
     ringsLeft -= 1;
@@ -543,23 +626,36 @@ export function ringAttendanceAlarmForeground(toneId: AttendanceToneId): void {
 
 function playFallbackBeep(): void {
   try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.value = 784;
-    gain.gain.setValueAtTime(0.001, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.18, ctx.currentTime + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.48);
-    window.setTimeout(() => void ctx.close().catch(() => {}), 700);
-  } catch {
-    // Ignore audio unavailability
+    const ctx = getFallbackAudioCtx();
+    if (!ctx) return;
+    const playNow = () => {
+      console.log('[AttendanceAlarm] Audio: fallback beep playing', { ctxState: ctx.state });
+      const now = ctx.currentTime;
+      for (let i = 0; i < 2; i++) {
+        const start = now + i * 0.28;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(i === 0 ? 784 : 988, start);
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.linearRampToValueAtTime(0.22, start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.22);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.24);
+      }
+    };
+    if (ctx.state === 'suspended') {
+      void ctx
+        .resume()
+        .then(playNow)
+        .catch((err) => console.warn('[AttendanceAlarm] Audio: fallback context resume blocked', err));
+    } else {
+      playNow();
+    }
+  } catch (err) {
+    console.warn('[AttendanceAlarm] Audio: fallback beep failed', err);
   }
 }
 
@@ -590,7 +686,8 @@ async function ensureToneChannel(toneId: AttendanceToneId): Promise<AttendanceTo
       id: tone.channelId,
       name: `منبه البصمة (${tone.labelAr})`,
       description: 'تنبيهات أوقات بصمة الدوام وقبل انتهاء مدة السماحية (تعمل بدون إنترنت)',
-      importance: tone.vibrateOnly ? 4 : 5,
+      // Standard Android API 26+ importance: 4 = HIGH (heads-up + sound), 3 = DEFAULT (no popup chime hijack)
+      importance: tone.vibrateOnly ? 3 : 4,
       visibility: 1,
       vibration: true,
       lights: true,
@@ -601,6 +698,45 @@ async function ensureToneChannel(toneId: AttendanceToneId): Promise<AttendanceTo
     console.warn('Could not create attendance notification channel:', err);
   }
   return tone;
+}
+
+export interface ReceivedAttendanceEvent {
+  slotId?: number;
+  kind?: 'start' | 'grace';
+  title?: string;
+  body?: string;
+}
+
+/**
+ * Listens for Capacitor native local notifications arriving while the app is open,
+ * so the ringing modal and alarm audio trigger immediately on Android too.
+ */
+export async function registerAttendanceAlarmListener(
+  onAlarmReceived: (evt: ReceivedAttendanceEvent) => void,
+): Promise<() => void> {
+  if (!Capacitor.isNativePlatform()) {
+    return () => {};
+  }
+  try {
+    const handle = await LocalNotifications.addListener('localNotificationReceived', (notif) => {
+      const extra = (notif.extra && typeof notif.extra === 'object' ? notif.extra : {}) as Record<
+        string,
+        unknown
+      >;
+      if (extra.type !== 'ATTENDANCE_ALARM') return;
+      onAlarmReceived({
+        slotId: typeof extra.slotId === 'number' ? extra.slotId : undefined,
+        kind: extra.kind === 'grace' ? 'grace' : 'start',
+        title: typeof notif.title === 'string' ? notif.title : undefined,
+        body: typeof notif.body === 'string' ? notif.body : undefined,
+      });
+    });
+    return () => {
+      void handle.remove().catch(() => {});
+    };
+  } catch {
+    return () => {};
+  }
 }
 
 export async function checkExactAlarmPermission(): Promise<ExactAlarmPermissionState> {
@@ -676,12 +812,28 @@ export async function syncAttendanceNotifications(
   const clean = saveAttendanceSettings(settings);
   const upcoming = clean.masterEnabled ? buildUpcomingAttendanceOccurrences(clean) : [];
   const nextOccurrence = upcoming[0] ?? null;
+  const tz = (() => {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone;
+    } catch {
+      return 'unknown';
+    }
+  })();
 
   if (!Capacitor.isNativePlatform()) {
     let permission = await getAttendancePermission();
     if (options?.requestPermission && permission === 'default') {
       permission = await requestAttendancePermission(clean.toneId);
     }
+    console.log('[AttendanceAlarm] Scheduled (WEB - foreground timer only)', {
+      masterEnabled: clean.masterEnabled,
+      permission,
+      upcomingCount: upcoming.length,
+      nextLocal: nextOccurrence ? nextOccurrence.at.toString() : null,
+      nextIso: nextOccurrence ? nextOccurrence.at.toISOString() : null,
+      timeZone: tz,
+      note: 'Web browsers cannot guarantee background ringing when screen is off or tab is closed; use Android APK for background alarms.',
+    });
     return {
       scheduledCount: upcoming.length,
       permission,
@@ -697,10 +849,22 @@ export async function syncAttendanceNotifications(
     permission = await requestAttendancePermission(clean.toneId);
   }
   const exactAlarm = await checkExactAlarmPermission();
+  console.log('[AttendanceAlarm] Permission (NATIVE)', {
+    permission,
+    exactAlarm,
+    channelId: tone.channelId,
+    androidSound: tone.androidSound ?? '(device default)',
+    timeZone: tz,
+  });
 
   await cancelScheduledAttendanceNotifications();
 
   if (!clean.masterEnabled || upcoming.length === 0 || permission !== 'granted') {
+    console.log('[AttendanceAlarm] Scheduled (NATIVE skipped)', {
+      masterEnabled: clean.masterEnabled,
+      upcomingCount: upcoming.length,
+      permission,
+    });
     return {
       scheduledCount: 0,
       permission,
@@ -730,6 +894,13 @@ export async function syncAttendanceNotifications(
         },
       })),
     });
+    console.log('[AttendanceAlarm] Scheduled (NATIVE OK)', {
+      count: upcoming.length,
+      nextLocal: nextOccurrence ? nextOccurrence.at.toString() : null,
+      nextIso: nextOccurrence ? nextOccurrence.at.toISOString() : null,
+      timeZone: tz,
+      exactAlarm,
+    });
     return {
       scheduledCount: upcoming.length,
       permission,
@@ -738,13 +909,15 @@ export async function syncAttendanceNotifications(
       isNative: true,
     };
   } catch (err) {
-    console.warn('Failed to schedule attendance notifications:', err);
+    const errorMessage = err instanceof Error ? err.message : String(err);
+    console.warn('[AttendanceAlarm] Scheduled (NATIVE FAILED):', err);
     return {
       scheduledCount: 0,
       permission,
       exactAlarm,
       nextOccurrence,
       isNative: true,
+      errorMessage,
     };
   }
 }
@@ -752,6 +925,7 @@ export async function syncAttendanceNotifications(
 export async function sendTestAttendanceNotification(
   slot?: AttendanceAlarmSlot,
   toneId: AttendanceToneId = 'default',
+  options?: { skipAudioPreview?: boolean },
 ): Promise<{
   ok: boolean;
   permission: AttendancePermissionState;
@@ -771,6 +945,7 @@ export async function sendTestAttendanceNotification(
     if (permission !== 'granted') {
       permission = await requestAttendancePermission(toneId);
     }
+    console.log('[AttendanceAlarm] Test notification (NATIVE)', { permission, channelId: tone.channelId });
     if (permission !== 'granted') return { ok: false, permission };
     try {
       await LocalNotifications.schedule({
@@ -787,22 +962,25 @@ export async function sendTestAttendanceNotification(
           },
         ],
       });
-      // Also play audibly in foreground so the user immediately hears the chosen tone
-      previewAttendanceTone(toneId);
+      if (!options?.skipAudioPreview) {
+        previewAttendanceTone(toneId);
+      }
       return { ok: true, permission };
     } catch (err) {
-      console.warn('Native test attendance alarm failed:', err);
+      console.warn('[AttendanceAlarm] Test notification (NATIVE FAILED):', err);
       return { ok: false, permission };
     }
   }
 
-  // On web, also preview the tone directly so the user hears it right away
-  previewAttendanceTone(toneId);
+  if (!options?.skipAudioPreview) {
+    previewAttendanceTone(toneId);
+  }
 
   let permission = await getAttendancePermission();
   if (permission === 'default') {
     permission = await requestAttendancePermission(toneId);
   }
+  console.log('[AttendanceAlarm] Test notification (WEB)', { permission, toneId });
   if (permission !== 'granted') return { ok: false, permission };
 
   try {

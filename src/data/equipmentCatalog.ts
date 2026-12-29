@@ -167,42 +167,42 @@ const STATIC_CATALOG: Record<string, EquipmentInfo> = {
   },
   roher_pneumatic_valve: {
     id: 'roher_pneumatic_valve',
-    nameAr: 'صمام خط إنتاج الروهر الهوائي (4 إنج)',
+    nameAr: 'صمام خط إنتاج الروهر الهوائي (4 إنج · ATO)',
     nameEn: 'Roher 4" Production Pneumatic Control Valve (ATO)',
-    tagCode: 'PCV-ROHER-PROD · 4"',
+    tagCode: 'LCV-ROHER-PROD · ATO',
     category: 'control_valve',
     cutawayType: 'control_valve',
-    statusLabel: 'هواء السيطرة من وصلة التوزيع بعد HV-AIR-RUHR',
+    statusLabel: 'هوائي · Air-to-Open (مغلق اعتيادياً)',
     statusTone: 'standby',
     functionAr:
-      'صمام هوائي (4 إنج · ATO) على خط إنتاج مضخة الروهر المتجه نحو خط التصدير الرئيسي، يعمل بالتوازي مع صمام بايباس يدوي للصيانة أو التشغيل اليدوي.',
+      'صمام سيطرة هوائي (ليس يدوياً) على خط إنتاج مضخة الروهر المتجه للتصدير، يعمل بنظام Air-to-Open (مغلق بالحالة الاعتيادية) وبعكس صمام الريسايكل، وبموازاته صمام بايباس يدوي.',
     howItWorksAr:
-      'يصل هواء السيطرة من تقاطع صمام التحويل (HV-AIR-RUHR) إلى وصلة توزيع نحاسية تغذي هذا الصمام وصمام الريسايكل معاً. تحويل الهواء نحو الروهر يقطع الهواء عن صمام غاز المضخات الترددية.',
+      'يعتمد على إشارة مسيطر مستوى العازلة الثالثة (Masoneilan 12813 · 3–15 psi) القادمة عبر صمام التحويل (HV-AIR-RUHR). كلما ارتفعت إشارة العازلة الثالثة فتح هذا الصمام تدريجياً وأُغلق صمام الريسايكل المقابل.',
     specs: [
-      { label: 'القياس والمسار', value: '4 إنج · خط الإنتاج إلى التصدير' },
-      { label: 'وضعية الأمان', value: 'ATO (Fail Closed)' },
-      { label: 'المصدر الهوائي', value: 'صمام التحويل (HV-AIR-RUHR) عبر وصلة التوزيع' },
-      { label: 'الصمامات الملحقة', value: 'صماما عزل (BV1/BV2) + صمام بايباس يدوي موازٍ' },
+      { label: 'النوع والقياس', value: 'صمام سيطرة هوائي · 4 إنج (خط الإنتاج)' },
+      { label: 'آلية العمل', value: 'ATO · Air-to-Open (مغلق اعتيادياً / Fail Closed)' },
+      { label: 'مصدر الإشارة', value: 'مسيطر مستوى العازلة الثالثة S3 (12813 · 3–15 psi)' },
+      { label: 'الصمام المقابل', value: 'يعمل عكس صمام الريسايكل (ATC)' },
     ],
   },
   roher_recycle_cv: {
     id: 'roher_recycle_cv',
-    nameAr: 'صمام خط ريسايكل الروهر الهوائي (4 إنج)',
+    nameAr: 'صمام خط ريسايكل الروهر الهوائي (4 إنج · ATC)',
     nameEn: 'Roher 4" Recycle Pneumatic Control Valve (ATC)',
-    tagCode: 'PCV-ROHER-REC · 4"',
+    tagCode: 'LCV-ROHER-REC · ATC',
     category: 'control_valve',
     cutawayType: 'control_valve',
-    statusLabel: 'حماية من الضغط العالي · يعود قبل سحب الروهر',
+    statusLabel: 'هوائي · Air-to-Close (مفتوح اعتيادياً)',
     statusTone: 'active',
     functionAr:
-      'صمام هوائي (4 إنج · ATC) على خط إعادة التدوير (Recycle) الموازي لخط الإنتاج، يعيد الفائض إلى خط سحب مضخة الروهر قبل دخولها لمنع ارتفاع الضغط والانفجار.',
+      'صمام سيطرة هوائي على خط إعادة التدوير (Recycle) الموازي لخط الإنتاج، يعمل بنظام Air-to-Close (مفتوح بالحالة الاعتيادية) ويعيد الفائض قبل سحب مضخة الروهر، وبعكس صمام الإنتاج.',
     howItWorksAr:
-      'يستلم نفس إشارة هواء السيطرة من صمام التحويل (HV-AIR-RUHR) عبر وصلة التوزيع. عند فقدان الهواء أو ارتفاع الضغط يفتح كلياً (Fail Open) لإرجاع النفط نحو السحب، وبمحاذاته صمام بايباس يدوي موازٍ.',
+      'يستلم نفس إشارة مسيطر مستوى العازلة الثالثة (Masoneilan 12813 · 3–15 psi) القادمة عبر صمام التحويل (HV-AIR-RUHR). كلما ارتفعت إشارة العازلة الثالثة أغلق هذا الصمام تدريجياً وفتح صمام الإنتاج المقابل، وعند فقدان الإشارة يفتح كلياً (Fail Open).',
     specs: [
-      { label: 'القياس والمسار', value: '4 إنج · عودة إلى السحب قبل مضخة الروهر' },
-      { label: 'وضعية الأمان', value: 'ATC (Fail Open للحماية من الانفجار)' },
-      { label: 'المصدر الهوائي', value: 'صمام التحويل (HV-AIR-RUHR) عبر وصلة التوزيع' },
-      { label: 'الصمامات الملحقة', value: 'صماما عزل (BV1/BV2) + صمام بايباس يدوي موازٍ' },
+      { label: 'النوع والقياس', value: 'صمام سيطرة هوائي · 4 إنج (عودة قبل السحب)' },
+      { label: 'آلية العمل', value: 'ATC · Air-to-Close (مفتوح اعتيادياً / Fail Open)' },
+      { label: 'مصدر الإشارة', value: 'مسيطر مستوى العازلة الثالثة S3 (12813 · 3–15 psi)' },
+      { label: 'الصمام المقابل', value: 'يعمل عكس صمام الإنتاج (ATO)' },
     ],
   },
   export_metering_pd: {
@@ -656,6 +656,21 @@ export function getEquipmentInfo(
                 ? 'مغذّاة 24V · بانتظار Reset / تصفير الحماية'
                 : 'متوقفة · مغذّاة من قسم الروهر بالسويج گير',
         statusTone: pumpingNow ? 'active' : running || ruhrEv.ready ? 'standby' : 'off',
+      };
+    }
+    if (sim && (rawId === 'roher_pneumatic_valve' || rawId === 'roher_recycle_cv')) {
+      const isProd = rawId === 'roher_pneumatic_valve';
+      const sigPsi = sim.roherSignalPsi ?? 0;
+      const openPct = Math.round((isProd ? (sim.roherProdCvOpening ?? 0) : (sim.roherRecycleCvOpening ?? 1)) * 100);
+      const routed = (sim.manualValves.ruhr_gas_air_valve ?? 0) >= 0.5;
+      return {
+        ...base,
+        statusLabel: routed
+          ? `فتحة ${openPct}% · إشارة S3: ${sigPsi.toFixed(1)} psi (${isProd ? 'ATO' : 'ATC'})`
+          : isProd
+            ? 'مغلق اعتيادياً (ATO · بانتظار تحويل إشارة S3)'
+            : 'مفتوح اعتيادياً (ATC · بانتظار تحويل إشارة S3)',
+        statusTone: openPct > 5 ? 'active' : 'standby',
       };
     }
     if (sim && (rawId === 'comp_a' || rawId === 'comp_b')) {

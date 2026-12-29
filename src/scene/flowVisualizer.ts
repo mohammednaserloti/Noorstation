@@ -588,6 +588,8 @@ export class StationFlowVisualizer {
       sep_1_gas_train_cv: sim.separators.sep_1.gasCvOpening,
       sep_2_gas_train_cv: sim.separators.sep_2.gasCvOpening,
       pumps_gas_cv: sim.pumpsGasCvOpening,
+      roher_pneumatic_valve: sim.roherProdCvOpening ?? 0,
+      roher_recycle_cv: sim.roherRecycleCvOpening ?? 1,
     };
 
     for (const [cvId, cvRef] of Object.entries(this.handles.controlValves)) {
@@ -661,7 +663,7 @@ export class StationFlowVisualizer {
       lc_sep2_2502_sup: airSupplyBarPsi,
       lc_sep2_2502_out: sim.separators.sep_2.levelSignalPsi,
       lc_sep3_12813_sup: airSupplyBarPsi,
-      lc_sep3_12813_out: sim.pumpsGasSignalPsi,
+      lc_sep3_12813_out: Math.max(sim.pumpsGasSignalPsi, sim.roherSignalPsi ?? 0),
       pc_test_4150k_sup: airSupplyBarPsi,
       pc_test_4150k_out: sim.separators.sep_test.gasSignalPsi,
       pc_sep1_4150k_sup: airSupplyBarPsi,
