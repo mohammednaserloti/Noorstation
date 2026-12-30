@@ -260,22 +260,24 @@ jobs:
             // Create explicit HTTPS network_security_config allowing mocnoor.ai.studio and *.ai.studio
             const nscDir = 'android/app/src/main/res/xml';
             fs.mkdirSync(nscDir, { recursive: true });
-            const nscXml = `<?xml version="1.0" encoding="utf-8"?>
-<network-security-config>
-    <base-config cleartextTrafficPermitted="false">
-        <trust-anchors>
-            <certificates src="system" />
-        </trust-anchors>
-    </base-config>
-    <domain-config cleartextTrafficPermitted="false">
-        <domain includeSubdomains="true">mocnoor.ai.studio</domain>
-        <domain includeSubdomains="true">ai.studio</domain>
-        <trust-anchors>
-            <certificates src="system" />
-        </trust-anchors>
-    </domain-config>
-</network-security-config>
-`;
+            const nscXml = [
+              '<?xml version="1.0" encoding="utf-8"?>',
+              '<network-security-config>',
+              '    <base-config cleartextTrafficPermitted="false">',
+              '        <trust-anchors>',
+              '            <certificates src="system" />',
+              '        </trust-anchors>',
+              '    </base-config>',
+              '    <domain-config cleartextTrafficPermitted="false">',
+              '        <domain includeSubdomains="true">mocnoor.ai.studio</domain>',
+              '        <domain includeSubdomains="true">ai.studio</domain>',
+              '        <trust-anchors>',
+              '            <certificates src="system" />',
+              '        </trust-anchors>',
+              '    </domain-config>',
+              '</network-security-config>',
+              '',
+            ].join('\n');
             fs.writeFileSync(path.join(nscDir, 'network_security_config.xml'), nscXml, 'utf8');
 
             const manifestPath = 'android/app/src/main/AndroidManifest.xml';
