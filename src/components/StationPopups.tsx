@@ -447,6 +447,8 @@ export const RoherPneumaticValvePopup: React.FC<RoherPneumaticValvePopupProps> =
   const prodPct = Math.round((sim.roherProdCvOpening ?? 0) * 100);
   const recPct = Math.round((sim.roherRecycleCvOpening ?? 1) * 100);
   const routedToRuhr = (sim.manualValves.ruhr_gas_air_valve ?? 0) >= 0.5;
+  const airHeaderOpen = (sim.manualValves.air_header_valve ?? (sim.airHeaderValveOpen ? 1 : 0)) > 0.15;
+  const airReady = sim.airTankBar > 1.4 && sim.instrumentAirOk && airHeaderOpen;
   const thisPct = isProd ? prodPct : recPct;
 
   return (
@@ -513,8 +515,26 @@ export const RoherPneumaticValvePopup: React.FC<RoherPneumaticValvePopupProps> =
       <div className="mt-1.5 rounded-xl border border-stone-800 bg-stone-950/75 p-2 space-y-1 text-[10.5px]">
         <div className="flex items-center justify-between">
           <span className="text-stone-300">حالة الإشارة (مسيطر S3 · 12813)</span>
-          <span className={`font-bold ${routedToRuhr ? 'text-emerald-300' : 'text-amber-300'}`}>
-            {routedToRuhr ? 'متصلة بالروهر' : 'مقطوعة (وضع الأمان)'}
+          <span
+            className={`font-bold ${
+              routedToRuhr && airReady
+                ? 'text-emerald-300'
+                : routedToRuhr && !airReady
+                  ? 'text-rose-300'
+                  : 'text-amber-300'
+            }`}
+          >
+            {routedToRuhr && airReady
+              ? 'متصلة وتستجيب'
+              : routedToRuhr && !airReady
+                ? 'الهواء مقطوع/ضعيف'
+                : 'مقطوعة (وضع الأمان)'}
+          </span>
+        </div>
+        <div className="flex items-center justify-between">
+          <span className="text-stone-400">ضغط هواء السيطرة</span>
+          <span className={`font-mono-num font-bold ${airReady ? 'text-emerald-300' : 'text-rose-300'}`}>
+            {sim.airTankBar.toFixed(1)} bar
           </span>
         </div>
         <div className="flex items-center justify-between">
@@ -526,6 +546,16 @@ export const RoherPneumaticValvePopup: React.FC<RoherPneumaticValvePopupProps> =
           <span className="font-mono-num font-bold text-cyan-300">{recPct}%</span>
         </div>
       </div>
+
+      {!airReady && (
+        <button
+          type="button"
+          onClick={() => onZoomTo('air_header_valve')}
+          className="mt-1.5 w-full min-h-[32px] rounded-lg border border-rose-500/60 bg-rose-950/60 px-2 py-1 text-[10.5px] font-bold text-rose-200 hover:bg-rose-900/70 cursor-pointer"
+        >
+          الانتقال لصمام هواء السيطرة الرئيسي
+        </button>
+      )}
 
       {expanded && (
         <div className="mt-2 max-h-[40vh] overflow-y-auto space-y-2 rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 text-xs">

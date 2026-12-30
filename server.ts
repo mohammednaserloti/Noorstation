@@ -9,10 +9,36 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
+const APP_VERSION = '2026.12.26.3';
 const AI_MODEL = 'gemini-3.5-flash-lite';
 const AI_ENDPOINT = '/api/search-ai';
 const AI_HEALTH_ENDPOINT = '/api/health';
 const AI_SERVER_TIMEOUT_MS = 20000;
+
+const ALLOWED_EXACT_ORIGINS = new Set([
+  'https://localhost',
+  'capacitor://localhost',
+  'http://localhost',
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+  'https://mocnoor.ai.studio',
+]);
+
+function isAllowedCorsOrigin(origin: string): boolean {
+  if (ALLOWED_EXACT_ORIGINS.has(origin)) return true;
+  try {
+    const parsed = new URL(origin);
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host.endsWith('.ai.studio') ||
+      host.endsWith('.run.app') ||
+      host === 'localhost' ||
+      host === '127.0.0.1'
+    );
+  } catch {
+    return false;
+  }
+}
 
 const SYSTEM_INSTRUCTION = `أنت خبير هندسة نفط وغاز ومشغل محطة عزل النفط "محطة النور" (حقل النور - شركة نفط ميسان MOC).
 شرط أساسي لا تخالفه أبدًا: جاوب **باللهجة العراقية فقط** (لا تستعمل العربية الفصحى ولا أي لهجة ثانية). استخدم كلام عراقي طبيعي ومهني ومفهوم لأهل الحقول (مثل: هسه، هذا، علمود، لازم، ينفتح، ينسد، تصعد، تنزل، تشتغل، تطفي، الصمام، العازلة، الخزان، المضخة).
@@ -76,6 +102,26 @@ function extractGroundedSources(steps: unknown): GroundedSource[] {
 async function startServer(): Promise<void> {
   const app = express();
   app.use(express.json({ limit: '32kb' }));
+
+  app.use('/api', (req, res, next) => {
+    const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    if (reqOrigin && isAllowedCorsOrigin(reqOrigin)) {
+      res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+      res.setHeader('Vary', 'Origin');
+    } else if (!reqOrigin) {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+    }
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+    res.setHeader('Access-Control-Max-Age', '86400');
+
+    if (req.method === 'OPTIONS') {
+      console.log(`[API CORS] OPTIONS ${req.originalUrl} origin=${reqOrigin || 'none'}`);
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
 
   const aiCache = new Map<
     string,
@@ -199,10 +245,28 @@ async function startServer(): Promise<void> {
     }
   }
 
-  app.get(AI_HEALTH_ENDPOINT, async (_req, res) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
+  app.get(AI_HEALTH_ENDPOINT, async (req, res) => {
     const keyPresent = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim().length > 0);
-    console.log(`[AI Stage] Request received | endpoint=${AI_HEALTH_ENDPOINT} keyPresent=${keyPresent} model=${AI_MODEL}`);
+    const isWarmup = req.query.warmup === '1' || req.query.warmup === 'true';
+    const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : 'none';
+    console.log(
+      `[AI Stage] Request received | endpoint=${AI_HEALTH_ENDPOINT} warmup=${isWarmup} origin=${originHeader} version=${APP_VERSION} keyPresent=${keyPresent} model=${AI_MODEL}`,
+    );
+
+    if (isWarmup) {
+      res.status(200).json({
+        ok: true,
+        status: 200,
+        version: APP_VERSION,
+        model: AI_MODEL,
+        endpoint: AI_HEALTH_ENDPOINT,
+        keyPresent,
+        warmup: true,
+        durationMs: 0,
+      });
+      return;
+    }
+
     const t0 = Date.now();
     try {
       const result = await invokeGeminiText({
@@ -212,6 +276,7 @@ async function startServer(): Promise<void> {
       res.status(200).json({
         ok: true,
         status: 200,
+        version: APP_VERSION,
         model: AI_MODEL,
         endpoint: AI_HEALTH_ENDPOINT,
         keyPresent: result.keyPresent,
@@ -233,6 +298,7 @@ async function startServer(): Promise<void> {
       res.status(httpStatus).json({
         ok: false,
         status: httpStatus,
+        version: APP_VERSION,
         model: AI_MODEL,
         endpoint: AI_HEALTH_ENDPOINT,
         keyPresent,
@@ -244,15 +310,7 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.options(AI_ENDPOINT, (_req, res) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-    res.status(204).end();
-  });
-
   app.post(AI_ENDPOINT, async (req, res) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
     const keyPresent = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim().length > 0);
     const rawQuery = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
     console.log(

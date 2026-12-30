@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import {
   APK_DOWNLOAD_URL,
+  APK_NOTICE_SEEN_STORAGE_KEY,
   APK_REQUIRED_NOTICE_AR,
   APP_UPDATE_DATE_AR,
   APP_UPDATE_SUMMARY_AR,
@@ -60,6 +61,24 @@ export const UpdateNoticeModal: React.FC<UpdateNoticeModalProps> = ({
   const [busy, setBusy] = useState(false);
   const [otaStatus, setOtaStatus] = useState<OtaCheckStatus>(() => getInitialOtaStatus());
   const [checkingOta, setCheckingOta] = useState(false);
+  const [showApkNotice, setShowApkNotice] = useState<boolean>(() => {
+    if (!APK_REQUIRED_NOTICE_AR) return false;
+    try {
+      const seenKey = APK_DOWNLOAD_URL || APP_UPDATE_VERSION;
+      return window.localStorage.getItem(APK_NOTICE_SEEN_STORAGE_KEY) !== seenKey;
+    } catch {
+      return false;
+    }
+  });
+
+  const dismissApkNotice = () => {
+    try {
+      window.localStorage.setItem(APK_NOTICE_SEEN_STORAGE_KEY, APK_DOWNLOAD_URL || APP_UPDATE_VERSION);
+    } catch {
+      // Ignore storage quota/privacy failures
+    }
+    setShowApkNotice(false);
+  };
 
   const handleManualOtaCheck = async () => {
     setCheckingOta(true);
@@ -235,13 +254,23 @@ export const UpdateNoticeModal: React.FC<UpdateNoticeModalProps> = ({
           )}
 
           {/* One-time APK Reinstall Notice for Native Features (OneSignal Push & Alarm Tones) */}
-          {APK_REQUIRED_NOTICE_AR && (
+          {showApkNotice && APK_REQUIRED_NOTICE_AR && (
             <div className="rounded-xl border border-amber-500/45 bg-amber-950/35 p-3.5 space-y-2">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
-                <div className="space-y-0.5">
-                  <div className="flex items-center gap-1.5 text-xs sm:text-sm font-bold text-amber-300">
-                    <Download className="h-4 w-4 shrink-0" />
-                    <span>تنبيه مهم لمستخدمي نسخة APK القديمة</span>
+                <div className="space-y-0.5 flex-1 min-w-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs sm:text-sm font-bold text-amber-300">
+                      <Download className="h-4 w-4 shrink-0" />
+                      <span>تنبيه مهم لمستخدمي نسخة APK القديمة</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={dismissApkNotice}
+                      aria-label="إخفاء تنبيه نسخة APK نهائياً"
+                      className="rounded-lg p-1 text-amber-300/80 hover:bg-amber-900/50 hover:text-amber-100 cursor-pointer shrink-0"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
                   </div>
                   <p className="text-[11px] sm:text-xs text-amber-100/90 leading-relaxed">
                     {APK_REQUIRED_NOTICE_AR}
@@ -252,6 +281,7 @@ export const UpdateNoticeModal: React.FC<UpdateNoticeModalProps> = ({
                     href={APK_DOWNLOAD_URL}
                     target="_blank"
                     rel="noopener noreferrer"
+                    onClick={dismissApkNotice}
                     className="shrink-0 inline-flex items-center justify-center gap-1.5 min-h-[38px] rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-stone-950 hover:bg-amber-400 transition-colors whitespace-nowrap"
                   >
                     <Download className="h-3.5 w-3.5" />

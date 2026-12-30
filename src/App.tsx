@@ -80,7 +80,13 @@ import { initUpdateNotificationSystem } from './utils/updateNotifications';
 import { type IncomingPushMessage } from './utils/oneSignalPush';
 import { UpdateNoticeModal } from './components/UpdateNoticeModal';
 import { ComponentsGuideModal } from './components/ComponentsGuideModal';
-import { APP_UPDATE_VERSION, UPDATE_NOTICE_STORAGE_KEY } from './data/updateNotes';
+import {
+  APK_DOWNLOAD_URL,
+  APK_NOTICE_SEEN_STORAGE_KEY,
+  APP_UPDATE_VERSION,
+  OTA_MODAL_SEEN_STORAGE_KEY,
+  UPDATE_NOTICE_STORAGE_KEY,
+} from './data/updateNotes';
 import { AttendanceAlarmModal } from './components/AttendanceAlarmModal';
 import {
   type AttendanceSettings,
@@ -159,7 +165,10 @@ import {
   GuidedCalibrationSession,
 } from './data/guidedCalibrationSteps';
 import { GuidedCalibrationOverlay } from './components/GuidedCalibrationOverlay';
-import { SearchAndTroubleshootingBar } from './components/SearchAndTroubleshootingBar';
+import {
+  resolveAiHealthUrl,
+  SearchAndTroubleshootingBar,
+} from './components/SearchAndTroubleshootingBar';
 import { InstrumentationDialog } from './components/InstrumentationDialog';
 import { PlcProcessModal } from './components/PlcProcessModal';
 import { PlcUpsAndPowerPanel } from './components/PlcUpsAndPowerPanel';
@@ -345,6 +354,8 @@ export default function App() {
 
   const [incomingPushMessage, setIncomingPushMessage] = useState<IncomingPushMessage | null>(null);
 
+  const [serverVersion, setServerVersion] = useState<string | null>(null);
+
   useEffect(() => {
     void initUpdateNotificationSystem(
       () => {
@@ -356,8 +367,56 @@ export default function App() {
     );
     void initLiveUpdater((info) => {
       setReadyOtaUpdate(info);
-      setShowUpdateNotice(true);
+      try {
+        const seenOta = window.localStorage.getItem(OTA_MODAL_SEEN_STORAGE_KEY);
+        const seenApp = window.localStorage.getItem(UPDATE_NOTICE_STORAGE_KEY);
+        if (seenOta !== info.version && seenApp !== info.version) {
+          window.localStorage.setItem(OTA_MODAL_SEEN_STORAGE_KEY, info.version);
+          setShowUpdateNotice(true);
+        }
+      } catch {
+        // Keep subtle bottom banner only when storage is unavailable
+      }
     });
+    // Background server warm-up ping (/api/health?warmup=1) so first AI search is fast
+    const warmupController = new AbortController();
+    const warmupTimer = window.setTimeout(() => warmupController.abort(), 10000);
+    const warmupUrl = `${resolveAiHealthUrl()}?warmup=1`;
+    const warmupStart = performance.now();
+    void fetch(warmupUrl, {
+      method: 'GET',
+      cache: 'no-store',
+      signal: warmupController.signal,
+    })
+      .then(async (resp) => {
+        const elapsedMs = Math.round(performance.now() - warmupStart);
+        let data: { version?: string; ok?: boolean } = {};
+        try {
+          data = (await resp.json()) as { version?: string; ok?: boolean };
+        } catch {
+          data = {};
+        }
+        if (data.version) setServerVersion(data.version);
+        console.log('[Server Warmup]', {
+          url: warmupUrl,
+          status: resp.status,
+          ok: resp.ok,
+          serverVersion: data.version ?? null,
+          appVersion: APP_UPDATE_VERSION,
+          elapsedMs,
+        });
+      })
+      .catch((err) => {
+        const elapsedMs = Math.round(performance.now() - warmupStart);
+        console.warn('[Server Warmup] failed', {
+          url: warmupUrl,
+          elapsedMs,
+          error: err instanceof Error ? err.message : String(err ?? 'Unknown'),
+        });
+      })
+      .finally(() => {
+        window.clearTimeout(warmupTimer);
+      });
     const savedAlarms = loadAttendanceSettings();
     if (hasAnyEnabledAlarm(savedAlarms)) {
       void syncAttendanceNotifications(savedAlarms, { requestPermission: false });
@@ -2036,6 +2095,17 @@ export default function App() {
                   </span>
                 )}
               </button>
+            </div>
+
+            <div className="pt-1 flex items-center justify-center gap-2 text-[10px] font-mono-num text-stone-400">
+              <span dir="ltr" className="rounded-md border border-stone-800 bg-stone-900/80 px-2 py-0.5 text-stone-300">
+                v{APP_UPDATE_VERSION}
+              </span>
+              {serverVersion && serverVersion !== APP_UPDATE_VERSION && (
+                <span dir="ltr" className="rounded-md border border-emerald-500/35 bg-emerald-950/40 px-2 py-0.5 text-emerald-300">
+                  API v{serverVersion}
+                </span>
+              )}
             </div>
           </div>
 
@@ -3736,6 +3806,13 @@ export default function App() {
           onDismiss={() => {
             try {
               window.localStorage.setItem(UPDATE_NOTICE_STORAGE_KEY, APP_UPDATE_VERSION);
+              if (readyOtaUpdate?.version) {
+                window.localStorage.setItem(OTA_MODAL_SEEN_STORAGE_KEY, readyOtaUpdate.version);
+              }
+              window.localStorage.setItem(
+                APK_NOTICE_SEEN_STORAGE_KEY,
+                APK_DOWNLOAD_URL || APP_UPDATE_VERSION,
+              );
             } catch {
               // Ignore storage quota/privacy failures
             }

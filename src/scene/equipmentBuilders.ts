@@ -475,7 +475,7 @@ export function createControlValve(
   root.add(stem);
 
   const pointer = new THREE.Mesh(
-    new THREE.BoxGeometry(0.09, 0.025, 0.06),
+    new THREE.BoxGeometry(0.16, 0.04, 0.10),
     materials.safetyYellow,
   );
   pointer.position.set(0, stemBaseY, 0);

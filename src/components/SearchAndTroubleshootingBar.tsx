@@ -100,15 +100,25 @@ const DEFAULT_NATIVE_AI_API_URL = 'https://mocnoor.ai.studio';
 const AI_SEARCH_MODEL = 'gemini-3.5-flash-lite';
 const AI_SEARCH_TIMEOUT_MS = 30000;
 
-function resolveAiSearchUrl(): string {
+export function resolveAiApiBase(): string {
   const customBase = (import.meta.env.VITE_AI_API_URL as string | undefined)?.trim();
   if (customBase && customBase.startsWith('https://')) {
-    return `${customBase.replace(/\/+$/, '')}/api/search-ai`;
+    return customBase.replace(/\/+$/, '');
   }
   if (Capacitor.isNativePlatform()) {
-    return `${DEFAULT_NATIVE_AI_API_URL}/api/search-ai`;
+    return DEFAULT_NATIVE_AI_API_URL;
   }
-  return '/api/search-ai';
+  return '';
+}
+
+export function resolveAiHealthUrl(): string {
+  const base = resolveAiApiBase();
+  return base ? `${base}/api/health` : '/api/health';
+}
+
+function resolveAiSearchUrl(): string {
+  const base = resolveAiApiBase();
+  return base ? `${base}/api/search-ai` : '/api/search-ai';
 }
 
 interface GroundedSource {
@@ -409,13 +419,42 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
         }
         const errName = err instanceof Error ? err.name : 'Error';
         const errMsg = err instanceof Error ? err.message : String(err ?? 'Unknown error');
-        const fullError = didTimeout
-          ? `Timeout (30s) — ${url}\n${errName}: ${errMsg}`
-          : `Network Error — ${url}\n${errName}: ${errMsg}`;
+        const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+        const isCrossOrigin = url.startsWith('https://') || url.startsWith('http://');
+        const isLikelyCorsOrBlocked =
+          !didTimeout &&
+          !isOffline &&
+          isCrossOrigin &&
+          (errName === 'TypeError' ||
+            /failed to fetch|load failed|networkerror|cors/i.test(errMsg));
+
+        let categoryLabel = 'خطأ شبكة';
+        let hintAr = '';
+        if (didTimeout) {
+          categoryLabel = `انتهت مهلة الاتصال (${AI_SEARCH_TIMEOUT_MS / 1000}s)`;
+          hintAr = 'السيرفر ما رد بالوقت المحدد (قد يكون نايم أو ثقيل أو محجوب بالشبكة).';
+        } else if (isOffline) {
+          categoryLabel = 'لا يوجد اتصال بالإنترنت';
+          hintAr = 'تأكد من تشغيل البيانات أو الواي فاي.';
+        } else if (isLikelyCorsOrBlocked) {
+          categoryLabel = 'خطأ CORS أو منع اتصال بالنطاق / فشل شبكة';
+          hintAr = 'المتصفح/WebView منع الطلب أو تعذر الوصول للخادم أو شهادة SSL.';
+        }
+
+        const fullError = [
+          `${categoryLabel} — ${url}`,
+          hintAr,
+          `${errName}: ${errMsg}`,
+        ]
+          .filter(Boolean)
+          .join('\n');
+
         console.error('[AI Search Error]', {
           endpoint: url,
           model: AI_SEARCH_MODEL,
           timeout: didTimeout,
+          offline: isOffline,
+          likelyCorsOrBlocked: isLikelyCorsOrBlocked,
           error: fullError,
         });
         const local = answerWithLocalSmartAssistant(clean, simRef.current);

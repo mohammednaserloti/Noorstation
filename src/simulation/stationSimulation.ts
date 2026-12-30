@@ -608,6 +608,9 @@ export function buildSimulationSnapshot(sim: SimulationState): Record<string, un
     pumpsTrippedByLowLevel: sim.pumpsTrippedByLowLevel,
     pumpsGasCvOpening: sim.pumpsGasCvOpening,
     pumpsGasSignalPsi: sim.pumpsGasSignalPsi,
+    roherSignalPsi: sim.roherSignalPsi ?? 0,
+    roherProdCvOpening: sim.roherProdCvOpening ?? 0,
+    roherRecycleCvOpening: sim.roherRecycleCvOpening ?? 1,
     testPdUpOpen: sim.testPdUpOpen,
     testPdDownOpen: sim.testPdDownOpen,
     testPdBypassOpen: sim.testPdBypassOpen,
@@ -679,6 +682,12 @@ export function applySimulationSnapshot(raw: unknown): SimulationState {
         typeof parsed.pumpsGasCvOpening === 'number' ? clamp(parsed.pumpsGasCvOpening, 0, 1) : base.pumpsGasCvOpening,
       pumpsGasSignalPsi:
         typeof parsed.pumpsGasSignalPsi === 'number' ? clamp(parsed.pumpsGasSignalPsi, 0, 15) : base.pumpsGasSignalPsi,
+      roherSignalPsi:
+        typeof parsed.roherSignalPsi === 'number' ? clamp(parsed.roherSignalPsi, 0, 15) : base.roherSignalPsi,
+      roherProdCvOpening:
+        typeof parsed.roherProdCvOpening === 'number' ? clamp(parsed.roherProdCvOpening, 0, 1) : base.roherProdCvOpening,
+      roherRecycleCvOpening:
+        typeof parsed.roherRecycleCvOpening === 'number' ? clamp(parsed.roherRecycleCvOpening, 0, 1) : base.roherRecycleCvOpening,
       testPdUpOpen: parsed.testPdUpOpen ?? base.testPdUpOpen,
       testPdDownOpen: parsed.testPdDownOpen ?? base.testPdDownOpen,
       testPdBypassOpen: parsed.testPdBypassOpen ?? base.testPdBypassOpen,
@@ -1017,6 +1026,25 @@ export function setManualValveOpening(
   if (valveId === 'air_header_valve') {
     next.airHeaderValveOpen = isOpen;
     if (isOpen) next.instrumentAirOk = true;
+  }
+  if (valveId === 'ruhr_gas_air_valve' && !next.running) {
+    const airOkNow = next.airTankBar > 1.4 && next.instrumentAirOk && next.airHeaderValveOpen;
+    if (opening >= 0.5 && airOkNow) {
+      const targetOut = clamp(
+        0.45 + (next.separators.sep_3.floatLevel - next.cvControllers.pumps_gas_cv.setpoint) * 0.055,
+        0,
+        1,
+      );
+      next.roherSignalPsi = 3 + targetOut * 12;
+      next.roherProdCvOpening = targetOut;
+      next.roherRecycleCvOpening = clamp(1 - targetOut, 0, 1);
+      next.pumpsGasSignalPsi = 0;
+      next.pumpsGasCvOpening = 0;
+    } else if (opening < 0.5) {
+      next.roherSignalPsi = 0;
+      next.roherProdCvOpening = 0;
+      next.roherRecycleCvOpening = 1;
+    }
   }
   if (valveId === 'air_tank_drain_valve') next.airTankDrainOpen = isOpen;
   if (valveId === 'scrubber_drain_valve') next.scrubberDrainOpen = isOpen;
@@ -2853,18 +2881,23 @@ export function stepSimulation(prev: SimulationState, rawDt: number): Simulation
   const prevRoherSig = next.roherSignalPsi ?? 0;
   const prevRoherProd = next.roherProdCvOpening ?? 0;
   const prevRoherRec = next.roherRecycleCvOpening ?? 1;
+  const roherRatePsi = Math.max(s3RatePsi, 6.2);
+  const roherRatePos = Math.max(s3RatePos, 5.5);
   if (!airUsable || !pumpsAirDivertedToRoher) {
-    next.roherSignalPsi = approach(prevRoherSig, 0, 3.2, dt);
+    next.roherSignalPsi = approach(prevRoherSig, 0, roherRatePsi, dt);
     // Fail-safe positions when no pneumatic signal reaches Ruhr valves
-    next.roherProdCvOpening = approach(prevRoherProd, 0, 3.2, dt); // ATO -> normally closed
-    next.roherRecycleCvOpening = approach(prevRoherRec, 1, 3.2, dt); // ATC -> normally open
+    next.roherProdCvOpening = approach(prevRoherProd, 0, roherRatePos, dt); // ATO -> normally closed
+    next.roherRecycleCvOpening = approach(prevRoherRec, 1, roherRatePos, dt); // ATC -> normally open
   } else {
-    next.roherSignalPsi = approach(prevRoherSig, s3DesiredPsi, s3RatePsi, dt);
-    next.roherProdCvOpening = approach(prevRoherProd, s3DesiredPos, s3RatePos, dt); // ATO -> opens with signal
-    next.roherRecycleCvOpening = approach(prevRoherRec, clamp(1 - s3DesiredPos, 0, 1), s3RatePos, dt); // ATC -> closes oppositely
+    next.roherSignalPsi = approach(prevRoherSig, s3DesiredPsi, roherRatePsi, dt);
+    next.roherProdCvOpening = approach(prevRoherProd, s3DesiredPos, roherRatePos, dt); // ATO -> opens with signal
+    next.roherRecycleCvOpening = approach(prevRoherRec, clamp(1 - s3DesiredPos, 0, 1), roherRatePos, dt); // ATC -> closes oppositely
   }
 
-  next.cvMotion.pumps_gas_cv = (next.pumpsGasCvOpening - prevPumpsGasCv) / Math.max(0.001, dt);
+  const invDt = 1 / Math.max(0.001, dt);
+  next.cvMotion.pumps_gas_cv = (next.pumpsGasCvOpening - prevPumpsGasCv) * invDt;
+  next.roherProdCvMotion = (next.roherProdCvOpening - prevRoherProd) * invDt;
+  next.roherRecycleCvMotion = (next.roherRecycleCvOpening - prevRoherRec) * invDt;
   sep3.levelSignalPsi = pumpsAirDivertedToRoher ? next.roherSignalPsi : next.pumpsGasSignalPsi;
   sep3.oilCvOpening = pumpsAirDivertedToRoher ? next.roherProdCvOpening : next.pumpsGasCvOpening;
 

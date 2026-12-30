@@ -11,6 +11,8 @@ export const APP_UPDATE_DATE_AR = '26 ديسمبر 2026';
 export const APP_UPDATE_TITLE_AR = 'أبرز التحديثات الجديدة';
 export const APP_UPDATE_SUMMARY_AR = 'تحسينات في السرعة والبحث والمنبه وغرفة الـ PLC والروهر.';
 export const UPDATE_NOTICE_STORAGE_KEY = 'noor_simu_seen_update_version';
+export const OTA_MODAL_SEEN_STORAGE_KEY = 'noor_simu_seen_ota_modal_version';
+export const APK_NOTICE_SEEN_STORAGE_KEY = 'noor_simu_seen_apk_notice_v1';
 /**
  * Optional direct download link (https://...) for the latest Android APK
  * (e.g. GitHub Releases or Google Drive). Leave empty to show text notice only.

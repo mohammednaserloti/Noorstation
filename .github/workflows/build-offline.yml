@@ -227,7 +227,10 @@ jobs:
               appId: 'com.alnoor.gasstation',
               appName: 'NOOR SIMU',
               webDir: 'dist',
-              server: { androidScheme: 'https' },
+              server: {
+                androidScheme: 'https',
+                allowNavigation: ['mocnoor.ai.studio', '*.ai.studio'],
+              },
               plugins: {
                 SplashScreen: {
                   launchShowDuration: 1200,
@@ -256,6 +259,7 @@ jobs:
             if (fs.existsSync(manifestPath)) {
               let manifest = fs.readFileSync(manifestPath, 'utf8');
               const neededPerms = [
+                'android.permission.INTERNET',
                 'android.permission.POST_NOTIFICATIONS',
                 'android.permission.SCHEDULE_EXACT_ALARM',
                 'android.permission.USE_EXACT_ALARM',

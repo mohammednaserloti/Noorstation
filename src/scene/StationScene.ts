@@ -2889,6 +2889,10 @@ export class StationSceneEngine {
           const m = this.simState.cvMotion[id] ?? 0;
           if (m > 0.01) maxVentSpeed = Math.max(maxVentSpeed, m);
         }
+        const roherProdM = this.simState.roherProdCvMotion ?? 0;
+        if (roherProdM < -0.01) maxVentSpeed = Math.max(maxVentSpeed, Math.abs(roherProdM));
+        const roherRecM = this.simState.roherRecycleCvMotion ?? 0;
+        if (roherRecM > 0.01) maxVentSpeed = Math.max(maxVentSpeed, roherRecM);
         if (maxVentSpeed > 0.01 && this.camera.position.distanceTo(this.controls.target) < 85) {
           this.audio.setCvVentLevel(Math.min(1, maxVentSpeed * 3.2));
         } else {

@@ -594,7 +594,7 @@ export class StationFlowVisualizer {
 
     for (const [cvId, cvRef] of Object.entries(this.handles.controlValves)) {
       const opening = cvOpenings[cvId] ?? 0.5;
-      const travel = (opening - 0.5) * 0.16;
+      const travel = (opening - 0.5) * 0.34;
       cvRef.stem.position.y = cvRef.stemBaseY + travel;
       cvRef.pointer.position.y = cvRef.stemBaseY + travel;
     }

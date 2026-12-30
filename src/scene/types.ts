@@ -510,6 +510,9 @@ export interface SimulationState {
   roherProdCvOpening?: number;
   /** Roher 4" recycle pneumatic valve opening (ATC / Fail Open: 1 without air, closes as S3 signal rises) */
   roherRecycleCvOpening?: number;
+  /** Opening rates d(opening)/dt for Ruhr pneumatic valves air-vent sound */
+  roherProdCvMotion?: number;
+  roherRecycleCvMotion?: number;
   testPdUpOpen: boolean;
   testPdDownOpen: boolean;
   testPdBypassOpen: boolean;
