@@ -15,6 +15,7 @@ import {
   Cloud,
   CloudDownload,
   CloudUpload,
+  Download,
   Loader2,
   LogOut,
   MailCheck,
@@ -24,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { auth } from '../firebase';
+import { checkForUpdatesNow, OtaCheckStatus, OtaUpdateInfo } from '../utils/otaUpdater';
 
 interface AccountAuthModalProps {
   open: boolean;
@@ -38,6 +40,8 @@ interface AccountAuthModalProps {
   onRestoreCloud: () => Promise<void>;
   onDeleteCloud: () => Promise<void>;
   onUserRefreshed: (user: User | null) => void;
+  onUpdateFound?: (info: OtaUpdateInfo) => void;
+  onOpenUpdates?: () => void;
 }
 
 function translateAuthError(error: unknown): string {
@@ -89,11 +93,15 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
   onRestoreCloud,
   onDeleteCloud,
   onUserRefreshed,
+  onUpdateFound,
+  onOpenUpdates,
 }) => {
   const [mode, setMode] = useState<'login' | 'signup' | 'reset'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateCheckStatus, setUpdateCheckStatus] = useState<OtaCheckStatus | null>(null);
   const [feedback, setFeedback] = useState<{ kind: 'error' | 'success'; text: string } | null>(
     null,
   );
@@ -217,6 +225,28 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
       setFeedback({ kind: 'error', text: translateAuthError(err) });
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleCheckUpdates = async () => {
+    setCheckingUpdate(true);
+    setUpdateCheckStatus(null);
+    try {
+      const result = await checkForUpdatesNow(
+        (status) => setUpdateCheckStatus(status),
+        (info) => onUpdateFound?.(info),
+      );
+      setUpdateCheckStatus(result);
+    } catch {
+      setUpdateCheckStatus({
+        state: 'error',
+        currentBuild: 0,
+        manifestUrl: '',
+        fallbackManifestUrl: '',
+        messageAr: 'تعذر التحقق من التحديثات حالياً. تأكد من الاتصال بالإنترنت.',
+      });
+    } finally {
+      setCheckingUpdate(false);
     }
   };
 
@@ -550,6 +580,53 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
                 )}
               </div>
             )}
+
+            {/* Updates check section (only shown when signed in) */}
+            <div className="border-t border-stone-800 pt-3 space-y-2">
+              <button
+                type="button"
+                disabled={checkingUpdate}
+                onClick={() => void handleCheckUpdates()}
+                className="flex w-full min-h-[42px] items-center justify-center gap-2 rounded-xl border border-amber-500/60 bg-amber-950/35 px-4 text-xs sm:text-sm font-bold text-amber-200 hover:bg-amber-900/45 disabled:opacity-60 cursor-pointer transition-colors"
+              >
+                {checkingUpdate ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-amber-300" />
+                ) : (
+                  <Download className="h-4 w-4 text-amber-300" />
+                )}
+                <span>{checkingUpdate ? 'جاري التحقق من التحديثات...' : 'التحقق من التحديثات'}</span>
+              </button>
+
+              {updateCheckStatus && (
+                <div
+                  className={`rounded-xl border px-3 py-2 text-[11px] leading-relaxed flex flex-col gap-1.5 ${
+                    updateCheckStatus.state === 'update_ready'
+                      ? 'border-amber-500/70 bg-amber-950/45 text-amber-100'
+                      : updateCheckStatus.state === 'up_to_date'
+                        ? 'border-emerald-500/60 bg-emerald-950/40 text-emerald-200'
+                        : 'border-stone-700 bg-stone-950/70 text-stone-300'
+                  }`}
+                >
+                  <span>{updateCheckStatus.messageAr}</span>
+                  {(updateCheckStatus.state === 'update_ready' ||
+                    updateCheckStatus.state === 'unconfigured' ||
+                    updateCheckStatus.state === 'offline' ||
+                    updateCheckStatus.state === 'error') &&
+                    onOpenUpdates && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenUpdates();
+                        }}
+                        className="self-start rounded-lg bg-amber-500 px-3 py-1 text-[11px] font-bold text-stone-950 hover:bg-amber-400 cursor-pointer"
+                      >
+                        فتح نافذة التحديثات
+                      </button>
+                    )}
+                </div>
+              )}
+            </div>
 
             <div className="border-t border-stone-800 pt-3 flex items-center justify-end">
               <button

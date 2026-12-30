@@ -34,6 +34,11 @@ import {
 } from '../services/liveWeather';
 import { CelestialSkyHandle, createCelestialSky } from './celestialSky';
 import {
+  createRealisticClouds,
+  createSoftMistTexture,
+  RealisticCloudsHandle,
+} from './realisticClouds';
+import {
   ActiveFaultScenario,
   CameraMode,
   CameraPreset,
@@ -284,9 +289,9 @@ export class StationSceneEngine {
   // Live weather & time-of-day atmosphere objects
   private atmosphereState: LiveAtmosphereState = buildClockFallbackAtmosphere();
   private exteriorEnvIntensity = 0.9;
-  private cloudDeck?: THREE.InstancedMesh;
-  private cloudSeeds: { x: number; y: number; z: number; sx: number; sy: number; sz: number; speed: number }[] = [];
+  private realisticClouds: RealisticCloudsHandle | null = null;
   private fogBank?: THREE.InstancedMesh;
+  private fogTex?: THREE.CanvasTexture;
   private fogSeeds: { x: number; y: number; z: number; sx: number; sy: number; sz: number; speed: number }[] = [];
   private rainLines?: THREE.LineSegments;
   private dustPoints?: THREE.Points;
@@ -465,6 +470,7 @@ export class StationSceneEngine {
 
     this.initWeatherObjects();
     this.celestialSky = createCelestialSky(this.scene, this.isSoftwareGl);
+    this.realisticClouds = createRealisticClouds(this.scene, this.isSoftwareGl);
 
     this.flowVisualizer = new StationFlowVisualizer(
       this.stationRoot,
@@ -1121,46 +1127,19 @@ export class StationSceneEngine {
   }
 
   private initWeatherObjects(): void {
-    // 1) Volumetric cloud puffs deck
-    const puffCount = 26;
-    const puffGeo = new THREE.SphereGeometry(1, 10, 8);
-    const puffMat = new THREE.MeshStandardMaterial({
-      color: 0xf8fafc,
-      roughness: 0.95,
-      metalness: 0.0,
-      transparent: true,
-      opacity: 0.72,
-    });
-    this.cloudDeck = new THREE.InstancedMesh(puffGeo, puffMat, puffCount);
-    this.cloudDeck.frustumCulled = false;
+    // 1) Low-lying drifting ground fog mist sheets (soft radial texture, zero sphere silhouettes)
     const dummy = new THREE.Object3D();
-    for (let i = 0; i < puffCount; i++) {
-      const seed = {
-        x: -160 + ((i * 67) % 340),
-        y: 52 + (i % 5) * 3.8,
-        z: -120 + ((i * 89) % 340),
-        sx: 14 + (i % 4) * 6.5,
-        sy: 2.5 + (i % 3) * 1.2,
-        sz: 9 + (i % 5) * 4.0,
-        speed: 0.7 + (i % 3) * 0.4,
-      };
-      this.cloudSeeds.push(seed);
-      dummy.position.set(seed.x, seed.y, seed.z);
-      dummy.scale.set(seed.sx, seed.sy, seed.sz);
-      dummy.updateMatrix();
-      this.cloudDeck.setMatrixAt(i, dummy.matrix);
-    }
-    this.cloudDeck.instanceMatrix.needsUpdate = true;
-    this.scene.add(this.cloudDeck);
-
-    // 1b) Low-lying drifting ground fog banks (active in 'fog' weather day or night)
-    const fogPuffCount = this.isSoftwareGl ? 20 : 34;
-    const fogGeo = new THREE.SphereGeometry(1, 10, 7);
+    const fogPuffCount = this.isSoftwareGl ? 18 : 30;
+    const fogGeo = new THREE.PlaneGeometry(1, 1);
+    fogGeo.rotateX(-Math.PI / 2);
+    this.fogTex = createSoftMistTexture();
     const fogMat = new THREE.MeshBasicMaterial({
-      color: 0xd1dae5,
+      color: 0xd8e2ec,
+      map: this.fogTex,
       transparent: true,
-      opacity: 0.14,
+      opacity: 0.24,
       depthWrite: false,
+      side: THREE.DoubleSide,
     });
     this.fogBank = new THREE.InstancedMesh(fogGeo, fogMat, fogPuffCount);
     this.fogBank.frustumCulled = false;
@@ -1168,15 +1147,16 @@ export class StationSceneEngine {
     for (let i = 0; i < fogPuffCount; i++) {
       const seed = {
         x: -160 + ((i * 83) % 340),
-        y: 1.4 + (i % 4) * 1.8,
+        y: 1.2 + (i % 5) * 1.15,
         z: -120 + ((i * 97) % 340),
-        sx: 18 + (i % 4) * 8.0,
-        sy: 2.0 + (i % 3) * 1.1,
-        sz: 14 + (i % 5) * 6.0,
+        sx: 52 + (i % 4) * 22,
+        sy: 1,
+        sz: 42 + (i % 5) * 18,
         speed: 1.1 + (i % 3) * 0.55,
       };
       this.fogSeeds.push(seed);
       dummy.position.set(seed.x, seed.y, seed.z);
+      dummy.rotation.set(0, (i * 0.9) % (Math.PI * 2), 0);
       dummy.scale.set(seed.sx, seed.sy, seed.sz);
       dummy.updateMatrix();
       this.fogBank.setMatrixAt(i, dummy.matrix);
@@ -1376,22 +1356,11 @@ export class StationSceneEngine {
     this.materials.concrete.roughness = isWet ? 0.38 : 0.92;
     this.materials.sand.roughness = isWet ? 0.68 : 0.96;
 
-    // Clouds opacity & tint
-    if (this.cloudDeck) {
-      const cMat = this.cloudDeck.material as THREE.MeshStandardMaterial;
-      const cov = THREE.MathUtils.clamp(atmo.cloudCoverPct / 100, 0, 1);
-      this.cloudDeck.visible = cov >= 0.18 && !this.insideElecBuilding && !this.insidePlcBuilding;
-      cMat.opacity = isNight ? 0.35 + cov * 0.45 : 0.25 + cov * 0.62;
-      cMat.color.setHex(
-        isNight ? 0x0d1524 : isWet ? 0x64748b : isDust ? 0xd6b07a : 0xf8fafc,
-      );
-    }
-
     if (this.fogBank) {
       const fMat = this.fogBank.material as THREE.MeshBasicMaterial;
       this.fogBank.visible = w === 'fog' && !this.insideElecBuilding && !this.insidePlcBuilding;
-      fMat.color.setHex(isNight ? 0x1b2738 : isTwilight ? 0xaeb6be : 0xdbe4ee);
-      fMat.opacity = isNight ? 0.18 : 0.22;
+      fMat.color.setHex(isNight ? 0x1e2c40 : isTwilight ? 0xbec5cc : 0xe4ebf2);
+      fMat.opacity = isNight ? 0.22 : 0.30;
     }
 
     if (this.rainLines) {
@@ -1404,6 +1373,7 @@ export class StationSceneEngine {
     const indoors =
       this.insideElecBuilding || this.insidePlcBuilding || this.insidePowerStation;
     this.celestialSky?.update(this.atmosphereState, this.camera.position, indoors, 0);
+    this.realisticClouds?.update(this.atmosphereState, this.camera.position, indoors, 0, 0);
 
     // Wind vector controls windsock & H2S toxic plume drift
     this.flowVisualizer.setWind(atmo.windDeg, atmo.windSpeedMs);
@@ -2439,14 +2409,14 @@ export class StationSceneEngine {
 
   private applyOutdoorControlTuning(): void {
     this.controls.enableDamping = !this.isSoftwareGl;
-    this.controls.dampingFactor = 0.11;
-    this.controls.rotateSpeed = 1.32;
-    this.controls.panSpeed = 2.4;
-    this.controls.zoomSpeed = 2.25;
+    this.controls.dampingFactor = 0.072;
+    this.controls.rotateSpeed = 0.72;
+    this.controls.panSpeed = 1.05;
+    this.controls.zoomSpeed = 1.1;
     this.controls.minDistance = 2.2;
-    this.controls.maxDistance = 640;
+    this.controls.maxDistance = 320;
     this.controls.minPolarAngle = 0.08;
-    this.controls.maxPolarAngle = Math.PI / 2 - 0.025;
+    this.controls.maxPolarAngle = Math.PI / 2 - 0.03;
     this.controls.screenSpacePanning = false;
     this.controls.touches = {
       ONE: THREE.TOUCH.ROTATE,
@@ -2796,25 +2766,8 @@ export class StationSceneEngine {
       const indoors =
         this.insideElecBuilding || this.insidePlcBuilding || this.insidePowerStation;
       this.celestialSky?.update(this.atmosphereState, this.camera.position, indoors, elapsed);
+      this.realisticClouds?.update(this.atmosphereState, this.camera.position, indoors, elapsed, delta);
       const isWet = this.atmosphereState.weather === 'rain' || this.atmosphereState.weather === 'storm';
-      if (this.cloudDeck) {
-        this.cloudDeck.visible = !indoors && this.atmosphereState.cloudCoverPct >= 18;
-        if (this.cloudDeck.visible && delta > 0) {
-          const dummy = this.scratchDummy;
-          const windX = Math.sin((this.atmosphereState.windDeg * Math.PI) / 180) * (1 + this.atmosphereState.windSpeedMs * 0.2);
-          for (let i = 0; i < this.cloudSeeds.length; i++) {
-            const s = this.cloudSeeds[i];
-            s.x += (s.speed + windX) * delta;
-            if (s.x > 180) s.x = -160;
-            if (s.x < -160) s.x = 180;
-            dummy.position.set(s.x, s.y, s.z);
-            dummy.scale.set(s.sx, s.sy, s.sz);
-            dummy.updateMatrix();
-            this.cloudDeck.setMatrixAt(i, dummy.matrix);
-          }
-          this.cloudDeck.instanceMatrix.needsUpdate = true;
-        }
-      }
       if (this.fogBank) {
         this.fogBank.visible = !indoors && this.atmosphereState.weather === 'fog';
         if (this.fogBank.visible && delta > 0) {
@@ -2825,7 +2778,8 @@ export class StationSceneEngine {
             s.x += (s.speed + windX) * delta;
             if (s.x > 180) s.x = -160;
             if (s.x < -160) s.x = 180;
-            dummy.position.set(s.x, s.y + Math.sin(elapsed * 0.35 + i) * 0.28, s.z);
+            dummy.position.set(s.x, s.y + Math.sin(elapsed * 0.35 + i) * 0.25, s.z);
+            dummy.rotation.set(0, (i * 0.9) % (Math.PI * 2), 0);
             dummy.scale.set(s.sx, s.sy, s.sz);
             dummy.updateMatrix();
             this.fogBank.setMatrixAt(i, dummy.matrix);
@@ -2999,6 +2953,10 @@ export class StationSceneEngine {
     this.faultSignTexture.dispose();
     this.celestialSky?.dispose();
     this.celestialSky = null;
+    this.realisticClouds?.dispose();
+    this.realisticClouds = null;
+    this.fogTex?.dispose();
+    this.fogTex = undefined;
 
     this.scene.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {

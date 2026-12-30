@@ -2975,12 +2975,12 @@ export default function App() {
             </div>
           )}
 
-          {/* On-Screen Directional 360 Camera Buttons Pad (48px mobile touch targets) */}
+          {/* Simplified On-Screen Camera Pad (clear compass + zoom) */}
           {cameraMode === 'buttons' && (
-            <div className="pointer-events-auto select-none touch-none absolute left-3 bottom-32 sm:bottom-28 z-20 rounded-2xl border border-stone-700/90 bg-stone-900/94 p-3 shadow-2xl">
-              <div className="flex items-center justify-between gap-2 mb-2">
-                <span className="text-[11px] font-bold text-stone-300">
-                  التحكم 360°
+            <div className="pointer-events-auto select-none touch-none absolute left-3 bottom-32 sm:bottom-28 z-20 rounded-2xl border border-stone-700/90 bg-stone-900/95 p-2.5 shadow-2xl space-y-2">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-[11px] font-bold text-stone-200">
+                  التحكم بالكاميرا
                 </span>
                 <button
                   type="button"
@@ -2991,7 +2991,7 @@ export default function App() {
                   <X className="h-3.5 w-3.5" />
                 </button>
               </div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-3 gap-1.5">
                 <div />
                 <button
                   type="button"
@@ -3001,31 +3001,8 @@ export default function App() {
                 >
                   <ArrowUp className="h-5 w-5" />
                 </button>
-                <button
-                  type="button"
-                  {...bindHoldButton('zoomIn')}
-                  className="flex h-12 w-12 items-center justify-center rounded-xl border border-stone-700 bg-stone-800 text-amber-300 active:bg-amber-500 active:text-stone-950 cursor-pointer"
-                  aria-label="تقريب"
-                >
-                  <ZoomIn className="h-5 w-5" />
-                </button>
+                <div />
 
-                <button
-                  type="button"
-                  {...bindHoldButton('right')}
-                  className="flex h-12 w-12 items-center justify-center rounded-xl border border-stone-700 bg-stone-800 text-stone-100 active:bg-amber-500 active:text-stone-950 cursor-pointer"
-                  aria-label="يمين"
-                >
-                  <ArrowRight className="h-5 w-5" />
-                </button>
-                <button
-                  type="button"
-                  {...bindHoldButton('down')}
-                  className="flex h-12 w-12 items-center justify-center rounded-xl border border-stone-700 bg-stone-800 text-stone-100 active:bg-amber-500 active:text-stone-950 cursor-pointer"
-                  aria-label="أسفل"
-                >
-                  <ArrowDown className="h-5 w-5" />
-                </button>
                 <button
                   type="button"
                   {...bindHoldButton('left')}
@@ -3034,57 +3011,54 @@ export default function App() {
                 >
                   <ArrowLeft className="h-5 w-5" />
                 </button>
-
-                <button
-                  type="button"
-                  {...bindHoldButton('panRight')}
-                  className="flex h-12 w-12 items-center justify-center rounded-xl border border-stone-700 bg-stone-800/80 text-xs font-bold text-sky-300 active:bg-amber-500 active:text-stone-950 cursor-pointer"
-                  title="تحريك لليمين"
-                  aria-label="تحريك لليمين"
-                >
-                  يمين
-                </button>
-                <button
-                  type="button"
-                  {...bindHoldButton('panForward')}
-                  className="flex h-12 w-12 items-center justify-center rounded-xl border border-stone-700 bg-stone-800/80 text-xs font-bold text-sky-300 active:bg-amber-500 active:text-stone-950 cursor-pointer"
-                  title="تحريك للأمام"
-                >
-                  أمام
-                </button>
-                <button
-                  type="button"
-                  {...bindHoldButton('zoomOut')}
-                  className="flex h-12 w-12 items-center justify-center rounded-xl border border-stone-700 bg-stone-800 text-amber-300 active:bg-amber-500 active:text-stone-950 cursor-pointer"
-                  aria-label="تبعيد"
-                >
-                  <ZoomOut className="h-5 w-5" />
-                </button>
-
-                <button
-                  type="button"
-                  {...bindHoldButton('panLeft')}
-                  className="flex h-12 w-12 items-center justify-center rounded-xl border border-stone-700 bg-stone-800/80 text-xs font-bold text-sky-300 active:bg-amber-500 active:text-stone-950 cursor-pointer"
-                  title="تحريك لليسار"
-                >
-                  يسار
-                </button>
-                <button
-                  type="button"
-                  {...bindHoldButton('panBack')}
-                  className="flex h-12 w-12 items-center justify-center rounded-xl border border-stone-700 bg-stone-800/80 text-xs font-bold text-sky-300 active:bg-amber-500 active:text-stone-950 cursor-pointer"
-                  title="تحريك للخلف"
-                >
-                  خلف
-                </button>
                 <button
                   type="button"
                   onClick={handleResetCamera}
-                  className="flex h-12 w-12 items-center justify-center rounded-xl border border-stone-700 bg-stone-800 text-stone-200 active:bg-amber-500 active:text-stone-950 cursor-pointer"
+                  className="flex h-12 w-12 items-center justify-center rounded-xl border border-amber-500/60 bg-stone-800 text-amber-300 active:bg-amber-500 active:text-stone-950 cursor-pointer"
                   title="إعادة الكاميرا"
                   aria-label="إعادة الكاميرا"
                 >
                   <RotateCcw className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  {...bindHoldButton('right')}
+                  className="flex h-12 w-12 items-center justify-center rounded-xl border border-stone-700 bg-stone-800 text-stone-100 active:bg-amber-500 active:text-stone-950 cursor-pointer"
+                  aria-label="يمين"
+                >
+                  <ArrowRight className="h-5 w-5" />
+                </button>
+
+                <div />
+                <button
+                  type="button"
+                  {...bindHoldButton('down')}
+                  className="flex h-12 w-12 items-center justify-center rounded-xl border border-stone-700 bg-stone-800 text-stone-100 active:bg-amber-500 active:text-stone-950 cursor-pointer"
+                  aria-label="أسفل"
+                >
+                  <ArrowDown className="h-5 w-5" />
+                </button>
+                <div />
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                <button
+                  type="button"
+                  {...bindHoldButton('zoomIn')}
+                  className="flex h-10 items-center justify-center gap-1 rounded-xl border border-stone-700 bg-stone-800 text-xs font-bold text-amber-300 active:bg-amber-500 active:text-stone-950 cursor-pointer"
+                  aria-label="تقريب"
+                >
+                  <ZoomIn className="h-4 w-4" />
+                  <span>تقريب</span>
+                </button>
+                <button
+                  type="button"
+                  {...bindHoldButton('zoomOut')}
+                  className="flex h-10 items-center justify-center gap-1 rounded-xl border border-stone-700 bg-stone-800 text-xs font-bold text-amber-300 active:bg-amber-500 active:text-stone-950 cursor-pointer"
+                  aria-label="تبعيد"
+                >
+                  <ZoomOut className="h-4 w-4" />
+                  <span>تبعيد</span>
                 </button>
               </div>
             </div>
@@ -3138,6 +3112,26 @@ export default function App() {
                   >
                     <RotateCcw className="h-4 w-4" />
                     <span>إعادة</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    {...bindHoldButton('zoomIn')}
+                    className="flex h-[42px] w-[42px] items-center justify-center rounded-xl border border-stone-700 bg-stone-800 text-amber-300 hover:bg-stone-700 active:bg-amber-500 active:text-stone-950 shrink-0 cursor-pointer"
+                    title="تقريب"
+                    aria-label="تقريب"
+                  >
+                    <ZoomIn className="h-4 w-4" />
+                  </button>
+
+                  <button
+                    type="button"
+                    {...bindHoldButton('zoomOut')}
+                    className="flex h-[42px] w-[42px] items-center justify-center rounded-xl border border-stone-700 bg-stone-800 text-amber-300 hover:bg-stone-700 active:bg-amber-500 active:text-stone-950 shrink-0 cursor-pointer"
+                    title="تبعيد"
+                    aria-label="تبعيد"
+                  >
+                    <ZoomOut className="h-4 w-4" />
                   </button>
 
                   <div className="h-6 w-px bg-stone-700/80 shrink-0 mx-0.5" />
@@ -3727,6 +3721,8 @@ export default function App() {
           setAuthUser(u);
           setAuthEmailVerified(Boolean(u?.emailVerified));
         }}
+        onUpdateFound={(info) => setReadyOtaUpdate(info)}
+        onOpenUpdates={() => setShowUpdateNotice(true)}
       />
 
       <AttendanceAlarmModal
