@@ -169,6 +169,75 @@ export function getInitialOtaStatus(): OtaCheckStatus {
   };
 }
 
+export interface ActiveBundleInfo {
+  platform: 'android' | 'ios' | 'web';
+  isNative: boolean;
+  currentBuild: number;
+  activeBundleId: string;
+  activeBundleVersion: string;
+  isBuiltin: boolean;
+}
+
+export async function getActiveNativeBundleInfo(): Promise<ActiveBundleInfo> {
+  const { currentBuild } = getOtaEnv();
+  const isNative = Capacitor.isNativePlatform();
+  const platformName = Capacitor.getPlatform();
+  const platform: ActiveBundleInfo['platform'] =
+    platformName === 'android' ? 'android' : platformName === 'ios' ? 'ios' : 'web';
+  if (!isNative) {
+    return {
+      platform,
+      isNative: false,
+      currentBuild,
+      activeBundleId: 'web',
+      activeBundleVersion: 'live-web',
+      isBuiltin: true,
+    };
+  }
+  try {
+    const res = await CapacitorUpdater.current();
+    const id = res?.bundle?.id || 'builtin';
+    const version = res?.bundle?.version || 'builtin';
+    return {
+      platform,
+      isNative: true,
+      currentBuild,
+      activeBundleId: id,
+      activeBundleVersion: version,
+      isBuiltin: id === 'builtin',
+    };
+  } catch {
+    return {
+      platform,
+      isNative: true,
+      currentBuild,
+      activeBundleId: 'unknown',
+      activeBundleVersion: 'unknown',
+      isBuiltin: true,
+    };
+  }
+}
+
+export async function clearUiCacheAndReload(): Promise<void> {
+  try {
+    if (typeof window !== 'undefined' && 'caches' in window) {
+      const keys = await window.caches.keys();
+      await Promise.all(keys.map((k) => window.caches.delete(k)));
+    }
+  } catch {
+    // Ignore cache API errors
+  }
+  if (Capacitor.isNativePlatform()) {
+    try {
+      await CapacitorUpdater.reset();
+      return;
+    } catch {
+      // Fallback to normal reload
+    }
+  }
+  window.location.reload();
+}
+
 /**
  * Initializes OTA updates on native platforms and update notification checks on web.
  * Downloads native updates in the background and alerts the phone with an OS notification.

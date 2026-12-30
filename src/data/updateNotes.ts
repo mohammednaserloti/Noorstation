@@ -6,8 +6,8 @@ export interface StationUpdateNote {
   highlights?: string[];
 }
 
-export const APP_UPDATE_VERSION = '2026.12.26.3';
-export const APP_UPDATE_DATE_AR = '26 ديسمبر 2026';
+export const APP_UPDATE_VERSION = '2026.12.30.1';
+export const APP_UPDATE_DATE_AR = '30 ديسمبر 2026';
 export const APP_UPDATE_TITLE_AR = 'أبرز التحديثات الجديدة';
 export const APP_UPDATE_SUMMARY_AR = 'تحسينات في السرعة والبحث والمنبه وغرفة الـ PLC والروهر.';
 export const UPDATE_NOTICE_STORAGE_KEY = 'noor_simu_seen_update_version';

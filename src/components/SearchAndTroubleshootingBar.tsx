@@ -96,29 +96,73 @@ function getStaticSearchIndex(): StaticSearchIndex {
   return cachedIndex;
 }
 
-const DEFAULT_NATIVE_AI_API_URL = 'https://mocnoor.ai.studio';
-const AI_SEARCH_MODEL = 'gemini-3.5-flash-lite';
-const AI_SEARCH_TIMEOUT_MS = 30000;
+export const DEFAULT_AI_API_BASE = 'https://mocnoor.ai.studio';
+export const AI_SEARCH_MODEL = 'gemini-3.5-flash-lite';
+export const AI_SEARCH_TIMEOUT_MS = 30000;
 
 export function resolveAiApiBase(): string {
   const customBase = (import.meta.env.VITE_AI_API_URL as string | undefined)?.trim();
   if (customBase && customBase.startsWith('https://')) {
     return customBase.replace(/\/+$/, '');
   }
-  if (Capacitor.isNativePlatform()) {
-    return DEFAULT_NATIVE_AI_API_URL;
-  }
-  return '';
+  return DEFAULT_AI_API_BASE;
 }
 
 export function resolveAiHealthUrl(): string {
-  const base = resolveAiApiBase();
-  return base ? `${base}/api/health` : '/api/health';
+  return `${resolveAiApiBase()}/api/health`;
 }
 
-function resolveAiSearchUrl(): string {
-  const base = resolveAiApiBase();
-  return base ? `${base}/api/search-ai` : '/api/search-ai';
+export function resolveAiSearchUrl(): string {
+  return `${resolveAiApiBase()}/api/search-ai`;
+}
+
+export interface ClassifiedFetchError {
+  kind: 'timeout' | 'offline' | 'cors_or_network' | 'network';
+  categoryAr: string;
+  hintAr: string;
+  errName: string;
+  errMsg: string;
+  formatted: string;
+}
+
+export function classifyAiFetchError(
+  err: unknown,
+  url: string,
+  didTimeout: boolean,
+  timeoutMs = AI_SEARCH_TIMEOUT_MS,
+): ClassifiedFetchError {
+  const errName = err instanceof Error ? err.name : 'Error';
+  const errMsg = err instanceof Error ? err.message : String(err ?? 'Unknown error');
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  const isCrossOrigin = url.startsWith('https://') || url.startsWith('http://');
+  const isLikelyCorsOrBlocked =
+    !didTimeout &&
+    !isOffline &&
+    isCrossOrigin &&
+    (errName === 'TypeError' || /failed to fetch|load failed|networkerror|cors/i.test(errMsg));
+
+  let kind: ClassifiedFetchError['kind'] = 'network';
+  let categoryAr = 'خطأ شبكة';
+  let hintAr = '';
+  if (didTimeout) {
+    kind = 'timeout';
+    categoryAr = `انتهت مهلة الاتصال (${Math.round(timeoutMs / 1000)}s)`;
+    hintAr = 'السيرفر ما رد بالوقت المحدد (قد يكون نايم أو ثقيل أو محجوب بالشبكة).';
+  } else if (isOffline) {
+    kind = 'offline';
+    categoryAr = 'لا يوجد اتصال بالإنترنت';
+    hintAr = 'تأكد من تشغيل البيانات أو الواي فاي.';
+  } else if (isLikelyCorsOrBlocked) {
+    kind = 'cors_or_network';
+    categoryAr = 'خطأ CORS أو منع اتصال بالنطاق / فشل شبكة';
+    hintAr = 'المتصفح/WebView منع الطلب أو تعذر الوصول للخادم أو شهادة SSL.';
+  }
+
+  const formatted = [`${categoryAr} — ${url}`, hintAr, `${errName}: ${errMsg}`]
+    .filter(Boolean)
+    .join('\n');
+
+  return { kind, categoryAr, hintAr, errName, errMsg, formatted };
 }
 
 interface GroundedSource {
@@ -417,44 +461,16 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
         if (controller.signal.aborted && !didTimeout && activeAbortRef.current !== controller) {
           return;
         }
-        const errName = err instanceof Error ? err.name : 'Error';
-        const errMsg = err instanceof Error ? err.message : String(err ?? 'Unknown error');
-        const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-        const isCrossOrigin = url.startsWith('https://') || url.startsWith('http://');
-        const isLikelyCorsOrBlocked =
-          !didTimeout &&
-          !isOffline &&
-          isCrossOrigin &&
-          (errName === 'TypeError' ||
-            /failed to fetch|load failed|networkerror|cors/i.test(errMsg));
-
-        let categoryLabel = 'خطأ شبكة';
-        let hintAr = '';
-        if (didTimeout) {
-          categoryLabel = `انتهت مهلة الاتصال (${AI_SEARCH_TIMEOUT_MS / 1000}s)`;
-          hintAr = 'السيرفر ما رد بالوقت المحدد (قد يكون نايم أو ثقيل أو محجوب بالشبكة).';
-        } else if (isOffline) {
-          categoryLabel = 'لا يوجد اتصال بالإنترنت';
-          hintAr = 'تأكد من تشغيل البيانات أو الواي فاي.';
-        } else if (isLikelyCorsOrBlocked) {
-          categoryLabel = 'خطأ CORS أو منع اتصال بالنطاق / فشل شبكة';
-          hintAr = 'المتصفح/WebView منع الطلب أو تعذر الوصول للخادم أو شهادة SSL.';
-        }
-
-        const fullError = [
-          `${categoryLabel} — ${url}`,
-          hintAr,
-          `${errName}: ${errMsg}`,
-        ]
-          .filter(Boolean)
-          .join('\n');
+        const classified = classifyAiFetchError(err, url, didTimeout, AI_SEARCH_TIMEOUT_MS);
+        const fullError = classified.formatted;
 
         console.error('[AI Search Error]', {
           endpoint: url,
           model: AI_SEARCH_MODEL,
+          kind: classified.kind,
           timeout: didTimeout,
-          offline: isOffline,
-          likelyCorsOrBlocked: isLikelyCorsOrBlocked,
+          offline: classified.kind === 'offline',
+          likelyCorsOrBlocked: classified.kind === 'cors_or_network',
           error: fullError,
         });
         const local = answerWithLocalSmartAssistant(clean, simRef.current);
