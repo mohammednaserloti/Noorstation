@@ -10,7 +10,6 @@ import {
   Fingerprint,
   Info,
   Save,
-  Smartphone,
   Volume2,
   VolumeX,
   X,
@@ -75,19 +74,67 @@ export const AttendanceAlarmModal: React.FC<AttendanceAlarmModalProps> = ({
     if (!open) return;
     setDraft(settings);
     setInlineMsg(null);
+    let cancelled = false;
+    let permStatus: PermissionStatus | null = null;
     const refreshPerms = () => {
-      void getAttendancePermission().then(setPermission);
+      void getAttendancePermission().then((nextPerm) => {
+        if (cancelled) return;
+        setPermission(nextPerm);
+        if (nextPerm === 'granted') {
+          setInlineMsg((prev) => (prev?.tone === 'err' ? null : prev));
+        }
+      });
       if (isNative) {
-        void checkExactAlarmPermission().then(setExactAlarm);
+        void checkExactAlarmPermission().then((nextExact) => {
+          if (cancelled) return;
+          setExactAlarm(nextExact);
+        });
       }
     };
     refreshPerms();
     const onVis = () => {
       if (document.visibilityState === 'visible') refreshPerms();
     };
+    const onFocus = () => refreshPerms();
     document.addEventListener('visibilitychange', onVis);
-    return () => document.removeEventListener('visibilitychange', onVis);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('pageshow', onFocus);
+    if (!isNative && typeof navigator !== 'undefined' && 'permissions' in navigator) {
+      void navigator.permissions
+        .query({ name: 'notifications' as PermissionName })
+        .then((status) => {
+          if (cancelled) return;
+          permStatus = status;
+          status.onchange = () => refreshPerms();
+        })
+        .catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('pageshow', onFocus);
+      if (permStatus) permStatus.onchange = null;
+    };
   }, [open, settings, isNative]);
+
+  useEffect(() => {
+    if (!open) return;
+    const needsWatch = permission === 'denied' || (isNative && exactAlarm === 'denied');
+    if (!needsWatch) return;
+    const timer = window.setInterval(() => {
+      void getAttendancePermission().then((nextPerm) => {
+        setPermission(nextPerm);
+        if (nextPerm === 'granted') {
+          setInlineMsg((prev) => (prev?.tone === 'err' ? null : prev));
+        }
+      });
+      if (isNative) {
+        void checkExactAlarmPermission().then(setExactAlarm);
+      }
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [open, permission, exactAlarm, isNative]);
 
   const cycleStatus = useMemo(() => getCycleDayStatus(draft), [draft]);
   const upcoming = useMemo(
@@ -339,15 +386,6 @@ export const AttendanceAlarmModal: React.FC<AttendanceAlarmModalProps> = ({
               >
                 تفعيل الآن
               </button>
-            </div>
-          )}
-
-          {!isNative && (
-            <div className="flex items-start gap-2 rounded-xl border border-sky-500/40 bg-sky-950/40 px-3 py-2 text-[11px] text-sky-200 leading-relaxed">
-              <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
-              <span>
-                إعداداتك تُحفظ هنا، وعند تشغيل التطبيق كـ <strong>Android APK</strong> تعمل المنبهات والنغمة المختارة بدون إنترنت وحتى والتطبيق مغلق.
-              </span>
             </div>
           )}
 

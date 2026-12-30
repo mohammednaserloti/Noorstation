@@ -5,7 +5,6 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Activity,
   AlertTriangle,
   ArrowDown,
   ArrowLeft,
@@ -80,7 +79,6 @@ import { initLiveUpdater, type OtaUpdateInfo } from './utils/otaUpdater';
 import { initUpdateNotificationSystem } from './utils/updateNotifications';
 import { type IncomingPushMessage } from './utils/oneSignalPush';
 import { UpdateNoticeModal } from './components/UpdateNoticeModal';
-import { DiagnosticsModal } from './components/DiagnosticsModal';
 import { ComponentsGuideModal } from './components/ComponentsGuideModal';
 import {
   APK_DOWNLOAD_URL,
@@ -356,9 +354,6 @@ export default function App() {
 
   const [incomingPushMessage, setIncomingPushMessage] = useState<IncomingPushMessage | null>(null);
 
-  const [serverVersion, setServerVersion] = useState<string | null>(null);
-  const [showDiagnostics, setShowDiagnostics] = useState(false);
-
   useEffect(() => {
     void initUpdateNotificationSystem(
       () => {
@@ -399,7 +394,6 @@ export default function App() {
         } catch {
           data = {};
         }
-        if (data.version) setServerVersion(data.version);
         console.log('[Server Warmup]', {
           url: warmupUrl,
           status: resp.status,
@@ -2098,17 +2092,6 @@ export default function App() {
                   </span>
                 )}
               </button>
-            </div>
-
-            <div className="pt-1 flex items-center justify-center gap-2 text-[10px] font-mono-num text-stone-400">
-              <span dir="ltr" className="rounded-md border border-stone-800 bg-stone-900/80 px-2 py-0.5 text-stone-300">
-                v{APP_UPDATE_VERSION}
-              </span>
-              {serverVersion && serverVersion !== APP_UPDATE_VERSION && (
-                <span dir="ltr" className="rounded-md border border-emerald-500/35 bg-emerald-950/40 px-2 py-0.5 text-emerald-300">
-                  API v{serverVersion}
-                </span>
-              )}
             </div>
           </div>
 
@@ -3902,33 +3885,6 @@ export default function App() {
           </button>
         </div>
       )}
-      {/* Always-visible discreet bottom version badge + diagnostics button */}
-      <div
-        dir="ltr"
-        className="pointer-events-none fixed bottom-1.5 left-2 z-[35] flex items-center gap-1.5"
-      >
-        <span className="rounded-md border border-stone-700/70 bg-stone-950/80 px-1.5 py-0.5 font-mono-num text-[9.5px] font-bold text-stone-300 shadow">
-          v{APP_UPDATE_VERSION}
-          {serverVersion && serverVersion !== APP_UPDATE_VERSION ? ` · srv ${serverVersion}` : ''}
-        </span>
-        <button
-          type="button"
-          onClick={() => setShowDiagnostics(true)}
-          aria-label="تشخيص الاتصال والسيرفر"
-          title="تشخيص الاتصال والسيرفر"
-          className="pointer-events-auto inline-flex items-center gap-1 rounded-md border border-cyan-500/45 bg-stone-950/85 px-1.5 py-0.5 text-[9.5px] font-bold text-cyan-300 hover:bg-cyan-950/90 hover:text-cyan-100 shadow cursor-pointer"
-        >
-          <Activity className="h-2.5 w-2.5 shrink-0" />
-          <span dir="rtl">تشخيص</span>
-        </button>
-      </div>
-
-      <DiagnosticsModal
-        open={showDiagnostics}
-        serverVersion={serverVersion}
-        onServerVersion={(v) => setServerVersion(v)}
-        onClose={() => setShowDiagnostics(false)}
-      />
     </div>
   );
 }
