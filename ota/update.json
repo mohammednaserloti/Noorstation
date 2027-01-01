@@ -1,0 +1,23 @@
+{
+  "version": "2026.12.30.1.46",
+  "buildNumber": 46,
+  "bundleUrl": "https://raw.githubusercontent.com/mohammednaserloti/Noorstation/ota-live/ota/bundle.zip",
+  "releaseTitle": "أبرز التحديثات الجديدة",
+  "releaseSummary": "تحسينات في السرعة والبحث والمنبه وغرفة الـ PLC والروهر.",
+  "releaseDate": "30 ديسمبر 2026",
+  "publishedAt": "2027-01-01T23:00:00.141Z",
+  "notes": [
+    {
+      "title": "السرعة والبحث والمنبه",
+      "detail": ""
+    },
+    {
+      "title": "تحديثات المحطة والغرف",
+      "detail": ""
+    },
+    {
+      "title": "الإشعارات والإنارة ومنبه البصمة",
+      "detail": ""
+    }
+  ]
+}
