@@ -9,7 +9,7 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
-    // Reusable Global Helpers (Zero DB reads)
+    // Reusable Global Helpers (Zero DB reads unless isAdmin is called)
     // -------------------------------------------------------------------------
     function incoming() {
       return request.resource.data;
@@ -33,6 +33,54 @@ service cloud.firestore {
 
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidShift(shift) {
+      return shift is string && shift in ['A', 'B', 'C', 'D', 'day'];
+    }
+
+    function isValidDayKey(dayKey) {
+      return dayKey is string && dayKey.size() == 10 && dayKey.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isOwnerAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'mohammednaserloti@gmail.com';
+    }
+
+    function isValidEmailDocId(emailId) {
+      return emailId is string
+        && emailId.size() >= 5
+        && emailId.size() <= 254
+        && emailId.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function isAdmin() {
+      return isOwnerAdmin() || (
+        isVerifiedUser()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function currentBaghdadShift() {
+      // Anchor: 2027-01-01 07:00 AM Baghdad (UTC+3) = 2027-01-01T04:00:00Z = 1798776000000 ms (Shift B)
+      return ['B', 'C', 'D', 'A'][
+        (((math.floor((request.time.toMillis() - 1798776000000) / 86400000)) % 4) + 4) % 4
+      ];
+    }
+
+    function canManageReports() {
+      return isAdmin() || (
+        isVerifiedUser()
+        && request.auth.token.email is string
+        && exists(/databases/$(database)/documents/reportAccess/$(request.auth.token.email.lower()))
+        && (
+          get(/databases/$(database)/documents/reportAccess/$(request.auth.token.email.lower())).data.role in ['station_manager', 'department_head', 'section_head', 'report_supervisor']
+          || get(/databases/$(database)/documents/reportAccess/$(request.auth.token.email.lower())).data.assignedShift == 'all'
+          || get(/databases/$(database)/documents/reportAccess/$(request.auth.token.email.lower())).data.assignedShift == currentBaghdadShift()
+        )
+      );
     }
 
     // -------------------------------------------------------------------------
@@ -183,6 +231,377 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidStationLog(data) {
+      return data.keys().hasAll([
+          'authorUid',
+          'authorName',
+          'shift',
+          'category',
+          'status',
+          'severity',
+          'equipmentId',
+          'equipmentName',
+          'title',
+          'details',
+          'dayKey',
+          'updatedByName',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'authorUid',
+          'authorName',
+          'shift',
+          'category',
+          'status',
+          'severity',
+          'equipmentId',
+          'equipmentName',
+          'title',
+          'details',
+          'dayKey',
+          'updatedByName',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.authorUid)
+        && data.authorName is string
+        && data.authorName.size() >= 1
+        && data.authorName.size() <= 80
+        && isValidShift(data.shift)
+        && data.category is string
+        && data.category in ['fault', 'out_of_service', 'change', 'resolved']
+        && data.status is string
+        && data.status in ['open', 'confirmed', 'out_of_service', 'resolved']
+        && data.severity is string
+        && data.severity in ['low', 'medium', 'high', 'critical']
+        && data.equipmentId is string
+        && data.equipmentId.size() <= 64
+        && data.equipmentName is string
+        && data.equipmentName.size() <= 100
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.details is string
+        && data.details.size() <= 600
+        && isValidDayKey(data.dayKey)
+        && data.updatedByName is string
+        && data.updatedByName.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidShiftHandover(data) {
+      return data.keys().hasAll([
+          'authorUid',
+          'authorName',
+          'shift',
+          'dayKey',
+          'summary',
+          'openIssuesCount',
+          'acknowledged',
+          'acknowledgedByUid',
+          'acknowledgedByName',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'authorUid',
+          'authorName',
+          'shift',
+          'dayKey',
+          'summary',
+          'openIssuesCount',
+          'acknowledged',
+          'acknowledgedByUid',
+          'acknowledgedByName',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.authorUid)
+        && data.authorName is string
+        && data.authorName.size() >= 1
+        && data.authorName.size() <= 80
+        && isValidShift(data.shift)
+        && isValidDayKey(data.dayKey)
+        && data.summary is string
+        && data.summary.size() >= 1
+        && data.summary.size() <= 600
+        && data.openIssuesCount is int
+        && data.openIssuesCount >= 0
+        && data.openIssuesCount <= 200
+        && data.acknowledged is bool
+        && data.acknowledgedByUid is string
+        && data.acknowledgedByUid.size() <= 128
+        && data.acknowledgedByName is string
+        && data.acknowledgedByName.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFieldLesson(data) {
+      return data.keys().hasAll([
+          'authorUid',
+          'authorName',
+          'shift',
+          'unit',
+          'equipmentId',
+          'problem',
+          'cause',
+          'solution',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'authorUid',
+          'authorName',
+          'shift',
+          'unit',
+          'equipmentId',
+          'problem',
+          'cause',
+          'solution',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.authorUid)
+        && data.authorName is string
+        && data.authorName.size() >= 1
+        && data.authorName.size() <= 80
+        && isValidShift(data.shift)
+        && data.unit is string
+        && data.unit.size() >= 1
+        && data.unit.size() <= 80
+        && data.equipmentId is string
+        && data.equipmentId.size() <= 64
+        && data.problem is string
+        && data.problem.size() >= 1
+        && data.problem.size() <= 300
+        && data.cause is string
+        && data.cause.size() >= 1
+        && data.cause.size() <= 400
+        && data.solution is string
+        && data.solution.size() >= 1
+        && data.solution.size() <= 600
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLeaderboardEntry(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'displayName',
+          'shift',
+          'challengeBestScore',
+          'totalRounds',
+          'reportsCount',
+          'lessonsCount',
+          'badgesCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'displayName',
+          'shift',
+          'challengeBestScore',
+          'totalRounds',
+          'reportsCount',
+          'lessonsCount',
+          'badgesCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 80
+        && isValidShift(data.shift)
+        && data.challengeBestScore is int
+        && data.challengeBestScore >= 0
+        && data.challengeBestScore <= 100000
+        && data.totalRounds is int
+        && data.totalRounds >= 0
+        && data.totalRounds <= 100000
+        && data.reportsCount is int
+        && data.reportsCount >= 0
+        && data.reportsCount <= 10000
+        && data.lessonsCount is int
+        && data.lessonsCount >= 0
+        && data.lessonsCount <= 10000
+        && data.badgesCount is int
+        && data.badgesCount >= 0
+        && data.badgesCount <= 20
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReportAccess(data, emailId) {
+      return data.keys().hasAll([
+          'email',
+          'role',
+          'assignedShift',
+          'label',
+          'addedByUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'email',
+          'role',
+          'assignedShift',
+          'label',
+          'addedByUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.email is string
+        && isValidEmailDocId(data.email)
+        && data.email == emailId
+        && data.role is string
+        && data.role in ['shift_supervisor', 'report_supervisor', 'section_head', 'department_head', 'station_manager']
+        && data.assignedShift is string
+        && data.assignedShift in ['A', 'B', 'C', 'D', 'all']
+        && data.label is string
+        && data.label.size() <= 80
+        && isValidId(data.addedByUid)
+        && data.addedByUid == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // /admins/{adminUid} — Console-managed admin marker (no client writes)
+    // -------------------------------------------------------------------------
+    match /admins/{adminUid} {
+      allow get: if isOwner(adminUid) && isVerifiedUser() && isValidId(adminUid);
+      allow list: if false;
+      allow write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /reportAccess/{emailId} — Owner-managed report permissions (PII isolated)
+    // -------------------------------------------------------------------------
+    match /reportAccess/{emailId} {
+      allow get: if isValidEmailDocId(emailId) && (
+        isOwnerAdmin() ||
+        (isVerifiedUser()
+          && request.auth.token.email is string
+          && request.auth.token.email.lower() == emailId)
+      );
+
+      allow list: if isOwnerAdmin()
+        && request.query.limit <= 100
+        && resource.data.role in ['shift_supervisor', 'report_supervisor', 'section_head', 'department_head', 'station_manager'];
+
+      allow create: if isOwnerAdmin()
+        && isValidEmailDocId(emailId)
+        && isValidReportAccess(incoming(), emailId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwnerAdmin()
+        && isValidEmailDocId(emailId)
+        && isValidReportAccess(incoming(), emailId)
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'role',
+          'assignedShift',
+          'label',
+          'addedByUid',
+          'updatedAt'
+        ]);
+
+      allow delete: if isOwnerAdmin() && isValidEmailDocId(emailId);
+    }
+
+    function isValidDailyProductionReport(data, dayKey) {
+      return data.keys().hasAll([
+          'dayKey',
+          'activeWellsCount',
+          'wells',
+          'totalProduction',
+          'productionUnit',
+          'notes',
+          'updatedByUid',
+          'updatedByName',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'dayKey',
+          'activeWellsCount',
+          'wells',
+          'totalProduction',
+          'productionUnit',
+          'notes',
+          'updatedByUid',
+          'updatedByName',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidDayKey(data.dayKey)
+        && data.dayKey == dayKey
+        && data.activeWellsCount is int
+        && data.activeWellsCount >= 0
+        && data.activeWellsCount <= 50
+        && data.wells is list
+        && data.wells.size() <= 24
+        && (data.totalProduction is int || data.totalProduction is float)
+        && data.totalProduction >= 0
+        && data.totalProduction <= 10000000
+        && data.productionUnit is string
+        && data.productionUnit in ['bpd', 'm3d', 'kbpd']
+        && data.notes is string
+        && data.notes.size() <= 500
+        && isValidId(data.updatedByUid)
+        && data.updatedByUid == request.auth.uid
+        && data.updatedByName is string
+        && data.updatedByName.size() >= 1
+        && data.updatedByName.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // /dailyProductionReports/{dayKey} — Wells & Total Station Production
+    // -------------------------------------------------------------------------
+    match /dailyProductionReports/{dayKey} {
+      allow get: if isVerifiedUser() && isValidDayKey(dayKey);
+      allow list: if isVerifiedUser()
+        && request.query.limit <= 60
+        && resource.data.dayKey >= '2000-01-01';
+
+      allow create: if canManageReports()
+        && isValidDayKey(dayKey)
+        && isValidDailyProductionReport(incoming(), dayKey)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if canManageReports()
+        && isValidDayKey(dayKey)
+        && isValidDailyProductionReport(incoming(), dayKey)
+        && incoming().dayKey == existing().dayKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'activeWellsCount',
+          'wells',
+          'totalProduction',
+          'productionUnit',
+          'notes',
+          'updatedByUid',
+          'updatedByName',
+          'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidDayKey(dayKey);
+    }
+
     // -------------------------------------------------------------------------
     // /users/{userId} — Private User Profile (PII Isolated to Verified Owner)
     // -------------------------------------------------------------------------
@@ -209,9 +628,6 @@ service cloud.firestore {
 
       allow delete: if false;
 
-      // -----------------------------------------------------------------------
-      // /users/{userId}/saves/{saveId} — Verified Owner Cloud Simulation Saves
-      // -----------------------------------------------------------------------
       match /saves/{saveId} {
         allow get: if isOwner(userId)
           && isVerifiedUser()
@@ -255,9 +671,6 @@ service cloud.firestore {
           && isValidId(saveId);
       }
 
-      // -----------------------------------------------------------------------
-      // /users/{userId}/challengeStats/{statsId} — Verified Owner Best Scores
-      // -----------------------------------------------------------------------
       match /challengeStats/{statsId} {
         allow get: if isOwner(userId)
           && isVerifiedUser()
@@ -297,6 +710,162 @@ service cloud.firestore {
           && isValidId(userId)
           && isValidId(statsId);
       }
+    }
+
+    // -------------------------------------------------------------------------
+    // /stationLogs/{logId} — Shared Station Daily Logs (Write: authorized only)
+    // -------------------------------------------------------------------------
+    match /stationLogs/{logId} {
+      allow get: if isVerifiedUser() && isValidId(logId);
+      allow list: if isVerifiedUser()
+        && request.query.limit <= 100
+        && resource.data.dayKey >= '2000-01-01';
+
+      allow create: if canManageReports()
+        && isValidId(logId)
+        && isValidStationLog(incoming())
+        && incoming().authorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if canManageReports()
+        && isValidId(logId)
+        && isValidStationLog(incoming())
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().dayKey == existing().dayKey
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'category',
+          'status',
+          'severity',
+          'equipmentId',
+          'equipmentName',
+          'title',
+          'details',
+          'updatedByName',
+          'updatedAt'
+        ]);
+
+      allow delete: if (isAdmin() || (canManageReports() && existing().authorUid == request.auth.uid))
+        && isValidId(logId);
+    }
+
+    // -------------------------------------------------------------------------
+    // /shiftHandovers/{handoverId} — Shift Handover Notes (Write: authorized only)
+    // -------------------------------------------------------------------------
+    match /shiftHandovers/{handoverId} {
+      allow get: if isVerifiedUser() && isValidId(handoverId);
+      allow list: if isVerifiedUser()
+        && request.query.limit <= 100
+        && resource.data.dayKey >= '2000-01-01';
+
+      allow create: if canManageReports()
+        && isValidId(handoverId)
+        && isValidShiftHandover(incoming())
+        && incoming().authorUid == request.auth.uid
+        && incoming().acknowledged == false
+        && incoming().acknowledgedByUid == ''
+        && incoming().acknowledgedByName == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if canManageReports()
+        && isValidId(handoverId)
+        && isValidShiftHandover(incoming())
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().dayKey == existing().dayKey
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().acknowledged == false
+            && incoming().acknowledged == true
+            && incoming().acknowledgedByUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'acknowledged',
+              'acknowledgedByUid',
+              'acknowledgedByName',
+              'updatedAt'
+            ]))
+        );
+
+      allow delete: if (isAdmin() || (canManageReports() && existing().authorUid == request.auth.uid))
+        && isValidId(handoverId);
+    }
+
+    // -------------------------------------------------------------------------
+    // /lessons/{lessonId} — Shared Field Lessons Library (No PII)
+    // -------------------------------------------------------------------------
+    match /lessons/{lessonId} {
+      allow get: if isVerifiedUser() && isValidId(lessonId);
+      allow list: if isVerifiedUser()
+        && request.query.limit <= 100
+        && resource.data.unit > '';
+
+      allow create: if isVerifiedUser()
+        && isValidId(lessonId)
+        && isValidFieldLesson(incoming())
+        && incoming().authorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(lessonId)
+        && isValidFieldLesson(incoming())
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (existing().authorUid == request.auth.uid || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'unit',
+          'equipmentId',
+          'problem',
+          'cause',
+          'solution',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(lessonId)
+        && (existing().authorUid == request.auth.uid || isAdmin());
+    }
+
+    // -------------------------------------------------------------------------
+    // /leaderboard/{userId} — Team Shift Ranking (No Email / No PII)
+    // -------------------------------------------------------------------------
+    match /leaderboard/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId);
+      allow list: if isVerifiedUser()
+        && request.query.limit <= 100
+        && resource.data.challengeBestScore >= 0;
+
+      allow create: if isOwner(userId)
+        && isVerifiedUser()
+        && isValidId(userId)
+        && isValidLeaderboardEntry(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isVerifiedUser()
+        && isValidId(userId)
+        && isValidLeaderboardEntry(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'shift',
+          'challengeBestScore',
+          'totalRounds',
+          'reportsCount',
+          'lessonsCount',
+          'badgesCount',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
     }
   }
 }

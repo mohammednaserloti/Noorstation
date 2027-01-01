@@ -111,7 +111,7 @@ export const ChallengeModal: React.FC<ChallengeModalProps> = ({
   return (
     <div
       dir="rtl"
-      className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-stone-950/75 backdrop-blur-md p-3 sm:p-5 overflow-y-auto"
+      className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-stone-950/90 p-3 sm:p-5 overflow-y-auto"
     >
       <div className="relative w-full max-w-xl rounded-2xl border border-stone-700/85 bg-stone-900/98 shadow-2xl overflow-hidden my-auto">
         {/* Top Bar */}

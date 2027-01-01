@@ -147,6 +147,8 @@ export class StationFlowVisualizer {
   private windAngleRad = (225 * Math.PI) / 180; // Default SW downwind
   private windSpeedMs = 4.5;
   private lastCarrySignature = '';
+  private highlightedFluid: FluidType | null = null;
+  private lastHighlightApplied: FluidType | null = null;
 
   // Fault visual pools (Carry Over black oil slugs in gas/flare pipes & Gas Blow-by bubbles in oil pipe)
   private carryOverMesh: THREE.InstancedMesh | null = null;
@@ -373,6 +375,10 @@ export class StationFlowVisualizer {
     this.windSpeedMs = Math.max(0.4, windSpeedMs);
   }
 
+  public setHighlightedFlow(fluid: FluidType | null): void {
+    this.highlightedFluid = fluid;
+  }
+
   public update(
     sim: SimulationState,
     elapsed: number,
@@ -385,6 +391,9 @@ export class StationFlowVisualizer {
     for (let i = 0; i < paths.length; i++) {
       this.pipeRates[i] = getPipeFlowRate(paths[i].id, paths[i].fluidType, sim);
     }
+
+    const activeHighlight = this.highlightedFluid;
+    const pulseBoost = activeHighlight ? 1 + 0.22 * Math.sin(elapsed * 6.5) : 1;
 
     for (let idx = 0; idx < this.particles.length; idx++) {
       const p = this.particles[idx];
@@ -409,10 +418,17 @@ export class StationFlowVisualizer {
         p.dist = (p.dist + dt * rate * speedMul) % path.totalLength;
       }
 
+      const isMatched =
+        activeHighlight === null ||
+        path.fluidType === activeHighlight ||
+        (activeHighlight === 'gas' && path.fluidType === 'flare') ||
+        (activeHighlight === 'air' && path.fluidType === 'pneumatic_signal');
+      const hlScale = activeHighlight === null ? 1 : isMatched ? 1.85 * pulseBoost : 0.42;
+
       this.samplePath(path, p.dist, _pos, _dir);
       _dummy.position.copy(_pos);
       _dummy.quaternion.setFromUnitVectors(_up, _dir);
-      const s = p.baseScale * (0.9 + 0.25 * Math.min(1.5, rate));
+      const s = p.baseScale * (0.9 + 0.25 * Math.min(1.5, rate)) * hlScale;
       _dummy.scale.set(s * 1.45, s * 2.1, s * 1.45);
       _dummy.updateMatrix();
       this.instMesh.setMatrixAt(idx, _dummy.matrix);
@@ -425,11 +441,13 @@ export class StationFlowVisualizer {
     const s3Carry = sim.separators.sep_3.carryOverActive;
     const anyHighCarry = tCarry || s1Carry || s2Carry;
     const carrySig = `${tCarry ? 1 : 0}${s1Carry ? 1 : 0}${s2Carry ? 1 : 0}${s3Carry ? 1 : 0}`;
-    if (carrySig !== this.lastCarrySignature) {
+    if (carrySig !== this.lastCarrySignature || activeHighlight !== this.lastHighlightApplied) {
       this.lastCarrySignature = carrySig;
+      this.lastHighlightApplied = activeHighlight;
       for (let idx = 0; idx < this.particles.length; idx++) {
         const pt = this.particles[idx];
-        const pid = paths[pt.pathIdx].id;
+        const path = paths[pt.pathIdx];
+        const pid = path.id;
         const isBlack =
           (tCarry && pid.startsWith('pipe_sep_test_gas')) ||
           (tCarry && pid.startsWith('sep_test_gas_train_p')) ||
@@ -442,7 +460,21 @@ export class StationFlowVisualizer {
               pid === 'pipe_gas_hdr_to_high_flare' ||
               pid === 'pipe_high_flare_hdr_to_stack')) ||
           (s3Carry && (pid === 'pipe_sep3_gas_to_low_flare' || pid === 'pipe_low_flare_hdr_to_stack'));
-        this.instMesh.setColorAt(idx, isBlack ? _blackColor : pt.color);
+        if (isBlack) {
+          this.instMesh.setColorAt(idx, _blackColor);
+        } else if (activeHighlight) {
+          const isMatched =
+            path.fluidType === activeHighlight ||
+            (activeHighlight === 'gas' && path.fluidType === 'flare') ||
+            (activeHighlight === 'air' && path.fluidType === 'pneumatic_signal');
+          if (isMatched) {
+            this.instMesh.setColorAt(idx, pt.color);
+          } else {
+            this.instMesh.setColorAt(idx, pt.color.clone().multiplyScalar(0.28));
+          }
+        } else {
+          this.instMesh.setColorAt(idx, pt.color);
+        }
       }
       if (this.instMesh.instanceColor) {
         this.instMesh.instanceColor.needsUpdate = true;

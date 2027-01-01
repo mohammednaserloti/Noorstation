@@ -3,13 +3,20 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   ArrowDown,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  BookMarked,
+  BookOpen,
+  ClipboardList,
+  FileText,
+  Lightbulb,
+  Wrench,
   BatteryCharging,
   Bell,
   Building2,
@@ -22,6 +29,8 @@ import {
   CloudSun,
   Compass,
   DoorOpen,
+  Eye,
+  EyeOff,
   Fingerprint,
   Gamepad2,
   Hand,
@@ -34,6 +43,7 @@ import {
   Play,
   PointerOff,
   RotateCcw,
+  Settings,
   SlidersHorizontal,
   Sun,
   Trophy,
@@ -174,6 +184,30 @@ import { PlcProcessModal } from './components/PlcProcessModal';
 import { PlcUpsAndPowerPanel } from './components/PlcUpsAndPowerPanel';
 import { ActiveFaultGuideBar } from './components/ActiveFaultGuideBar';
 import { FaultGuideEntry, getActiveFaultGuides } from './data/faultGuidance';
+import { SharedStationModal, SharedStationTab } from './components/SharedStationModal';
+import { ScadaTrendsPanel, ScadaTrendSample } from './components/ScadaTrendsPanel';
+import { STATION_TOUR_STOPS, StationTourOverlay } from './components/StationTourOverlay';
+import { ProcedureTrainingModal } from './components/ProcedureTrainingModal';
+import { ProcedureId } from './data/proceduresData';
+import {
+  computeOperatorBadges,
+  getEquipmentOfTheDay,
+  loadCompletedProcedures,
+  markProcedureCompleted,
+} from './data/badgesAndTips';
+import { resolveEquipmentSceneTargetId } from './data/stationEquipmentList';
+import {
+  CATEGORY_LABELS,
+  checkIsOwnerAdmin,
+  DailyStationBrief,
+  fetchTodayStationBrief,
+  SHIFT_LABELS,
+  StationLogRecord,
+  STATUS_LABELS,
+  subscribeStationLogs,
+  upsertLeaderboardEntry,
+} from './services/sharedStationService';
+import { FluidType } from './scene/types';
 import {
   applyManualAtmospherePreset,
   AtmospherePresetId,
@@ -237,6 +271,27 @@ export default function App() {
     buildClockFallbackAtmosphere(),
   );
   const [weatherMenuOpen, setWeatherMenuOpen] = useState(false);
+  const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
+  const [showSharedStation, setShowSharedStation] = useState(false);
+  const [sharedStationTab, setSharedStationTab] = useState<SharedStationTab>('report');
+  const [showTrendsPanel, setShowTrendsPanel] = useState(false);
+  const [trendSamples, setTrendSamples] = useState<ScadaTrendSample[]>([]);
+  const [showProcedureModal, setShowProcedureModal] = useState(false);
+  const [completedProcedures, setCompletedProcedures] = useState<string[]>(() =>
+    loadCompletedProcedures(),
+  );
+  const [tourOpen, setTourOpen] = useState(false);
+  const [tourStepIdx, setTourStepIdx] = useState(0);
+  const [tourPlaying, setTourPlaying] = useState(true);
+  const [highlightedFlow, setHighlightedFlow] = useState<FluidType | null>(null);
+  const [dailyBrief, setDailyBrief] = useState<DailyStationBrief | null>(null);
+  const [sharedLogs, setSharedLogs] = useState<StationLogRecord[]>([]);
+  const [showReportPins, setShowReportPins] = useState(true);
+  const [activePinTargetId, setActivePinTargetId] = useState<string | null>(null);
+  const reportPinRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const equipmentOfDay = useMemo(() => getEquipmentOfTheDay(), []);
+  const simStateRef = useRef(simState);
+  simStateRef.current = simState;
   const [guidedCalibration, setGuidedCalibration] =
     useState<GuidedCalibrationSession | null>(null);
   const [pausedCalibration, setPausedCalibration] = useState<GuidedCalibrationSession | null>(
@@ -445,7 +500,7 @@ export default function App() {
       if (document.visibilityState !== 'visible') return;
       const latest = loadAttendanceSettings();
       if (hasAnyEnabledAlarm(latest)) {
-        void syncAttendanceNotifications(latest, { requestPermission: false });
+        void syncAttendanceNotifications(latest, { requestPermission: false, onlyIfLowPending: true });
       }
     };
     document.addEventListener('visibilitychange', onVisibilitySync);
@@ -465,6 +520,12 @@ export default function App() {
         showPowerPanelModal ||
         showRuhrModal ||
         showAttendanceModal ||
+        showSharedStation ||
+        showProcedureModal ||
+        showAccountModal ||
+        challengeStage === 'menu' ||
+        challengeStage === 'quiz' ||
+        challengeStage === 'report' ||
         showUpdateNotice ||
         Boolean(incomingPushMessage) ||
         Boolean(ringingAlarm),
@@ -478,6 +539,10 @@ export default function App() {
     showPowerPanelModal,
     showRuhrModal,
     showAttendanceModal,
+    showSharedStation,
+    showProcedureModal,
+    showAccountModal,
+    challengeStage,
     showUpdateNotice,
     incomingPushMessage,
     ringingAlarm,
@@ -814,6 +879,185 @@ export default function App() {
     faultHintShown,
   ]);
 
+  const refreshDailyBrief = () => {
+    if (!authUser || !authEmailVerified) {
+      setDailyBrief(null);
+      return;
+    }
+    void fetchTodayStationBrief(authUser).then((brief) => setDailyBrief(brief));
+  };
+
+  useEffect(() => {
+    if (!authUser || !authEmailVerified) {
+      setDailyBrief(null);
+      setSharedLogs([]);
+      setActivePinTargetId(null);
+      return;
+    }
+    let active = true;
+    void fetchTodayStationBrief(authUser).then((brief) => {
+      if (active) setDailyBrief(brief);
+    });
+    const unsubLogs = subscribeStationLogs(
+      (items) => setSharedLogs(items),
+      () => {
+        // Keep simulator clean if offline; errors surface inside SharedStationModal
+      },
+    );
+    return () => {
+      active = false;
+      unsubLogs();
+    };
+  }, [authUser, authEmailVerified]);
+
+  const activePinsByTarget = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        targetId: string;
+        kind: 'fault' | 'out_of_service' | 'change';
+        label: string;
+        items: StationLogRecord[];
+      }
+    >();
+    for (const log of sharedLogs) {
+      if (log.status === 'resolved' || log.category === 'resolved') continue;
+      if (!log.equipmentId) continue;
+      const targetId = resolveEquipmentSceneTargetId(log.equipmentId);
+      if (!targetId) continue;
+      const isOos = log.status === 'out_of_service' || log.category === 'out_of_service';
+      const kind: 'fault' | 'out_of_service' | 'change' = isOos
+        ? 'out_of_service'
+        : log.category === 'fault'
+          ? 'fault'
+          : 'change';
+      const existing = map.get(targetId);
+      if (existing) {
+        existing.items.push(log);
+        if (kind === 'fault' || (kind === 'out_of_service' && existing.kind === 'change')) {
+          existing.kind = kind;
+        }
+      } else {
+        map.set(targetId, {
+          targetId,
+          kind,
+          label: log.equipmentName || targetId,
+          items: [log],
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [sharedLogs]);
+
+  const activePinGroup = useMemo(
+    () =>
+      activePinTargetId
+        ? activePinsByTarget.find((p) => p.targetId === activePinTargetId) ?? null
+        : null,
+    [activePinTargetId, activePinsByTarget],
+  );
+
+  useEffect(() => {
+    if (activePinTargetId && !activePinGroup) {
+      setActivePinTargetId(null);
+    }
+  }, [activePinTargetId, activePinGroup]);
+
+  useEffect(() => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    if (!entered || !showReportPins || activePinsByTarget.length === 0) {
+      eng.setReportPinElements([]);
+      return;
+    }
+    const entries = activePinsByTarget.map((pin) => ({
+      targetId: pin.targetId,
+      el: reportPinRefs.current.get(pin.targetId) ?? null,
+    }));
+    eng.setReportPinElements(entries);
+  }, [
+    entered,
+    showReportPins,
+    activePinsByTarget,
+    insideElecRoom,
+    insidePlcRoom,
+    insidePowerStation,
+  ]);
+
+  useEffect(() => {
+    const activeFluid = highlightedFlow ?? selectedPipe?.fluidType ?? null;
+    engineRef.current?.setHighlightedFlow(activeFluid);
+  }, [highlightedFlow, selectedPipe]);
+
+  useEffect(() => {
+    if (!entered || !showTrendsPanel) return;
+    const sampleNow = () => {
+      const s = simStateRef.current;
+      setTrendSamples((prev) => [
+        ...prev.slice(-59),
+        {
+          t: Date.now(),
+          s1Level: s.separators.sep_1.level,
+          s2Level: s.separators.sep_2.level,
+          s3Level: s.separators.sep_3.level,
+          s1Pressure: s.separators.sep_1.pressure,
+          exportRate: s.exportRateM3h,
+          airBar: s.airTankBar,
+        },
+      ]);
+    };
+    sampleNow();
+    const id = window.setInterval(sampleNow, 1000);
+    return () => window.clearInterval(id);
+  }, [entered, showTrendsPanel]);
+
+  const handleTourChangeStep = (nextIdx: number) => {
+    const clamped = ((nextIdx % STATION_TOUR_STOPS.length) + STATION_TOUR_STOPS.length) % STATION_TOUR_STOPS.length;
+    setTourStepIdx(clamped);
+    const stop = STATION_TOUR_STOPS[clamped];
+    if (stop) {
+      setActivePreset(stop.presetId);
+      engineRef.current?.goToPreset(stop.presetId);
+    }
+  };
+
+  const handleOpenSharedStation = (tab: SharedStationTab = 'report') => {
+    setToolsMenuOpen(false);
+    setSharedStationTab(tab);
+    setShowSharedStation(true);
+  };
+
+  const handleCompleteProcedure = (procId: ProcedureId) => {
+    const next = markProcedureCompleted(procId);
+    setCompletedProcedures(next);
+    if (authUser && authEmailVerified) {
+      const badgesCount = computeOperatorBadges({
+        challengeStats,
+        completedProcedures: next,
+        reportsCount: 0,
+        lessonsCount: 0,
+      }).filter((b) => b.earned).length;
+      void upsertLeaderboardEntry(authUser, { badgesCount });
+    }
+  };
+
+  const handleJumpToEquipmentFromCard = (equipmentId: string) => {
+    const targetId = resolveEquipmentSceneTargetId(equipmentId) || equipmentId;
+    const hasPin = activePinsByTarget.some((p) => p.targetId === targetId);
+    if (hasPin) {
+      setShowReportPins(true);
+      setActivePinTargetId(targetId);
+    }
+    if (!entered) {
+      handleEnterStation();
+      window.setTimeout(() => {
+        handleFocusAndInspect(targetId);
+      }, 280);
+    } else {
+      handleFocusAndInspect(targetId);
+    }
+  };
+
   const persistChallengeStats = (nextStats: ChallengeStatsDoc): boolean => {
     setChallengeStats(nextStats);
     try {
@@ -824,6 +1068,25 @@ export default function App() {
     if (authUser && authEmailVerified) {
       void saveChallengeStatsToCloud(authUser, nextStats).catch(() => {
         // Error logged by handleFirestoreError; local copy remains intact
+      });
+      const bestScore = Math.max(
+        nextStats.bestQuiz.beginner.bestScore,
+        nextStats.bestQuiz.intermediate.bestScore,
+        nextStats.bestQuiz.expert.bestScore,
+        nextStats.bestFaultHunt.beginner.bestScore,
+        nextStats.bestFaultHunt.intermediate.bestScore,
+        nextStats.bestFaultHunt.expert.bestScore,
+      );
+      const badgesCount = computeOperatorBadges({
+        challengeStats: nextStats,
+        completedProcedures,
+        reportsCount: 0,
+        lessonsCount: 0,
+      }).filter((b) => b.earned).length;
+      void upsertLeaderboardEntry(authUser, {
+        challengeBestScore: bestScore,
+        totalRounds: nextStats.totalRounds,
+        badgesCount,
       });
       return true;
     }
@@ -2047,7 +2310,16 @@ export default function App() {
                 className="flex w-full min-h-[48px] items-center justify-center gap-2.5 rounded-xl bg-amber-500 px-6 py-3 text-sm sm:text-base font-bold text-stone-950 shadow-lg shadow-amber-500/20 transition-all hover:bg-amber-400 active:scale-[0.99] cursor-pointer"
               >
                 <LogIn className="h-4 w-4" />
-                <span>دخول إلى المحطة</span>
+                <span>المحاكي الشخصي (دخول للتدريب)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleOpenSharedStation('report')}
+                className="flex w-full min-h-[44px] items-center justify-center gap-2 rounded-xl border border-sky-500/65 bg-sky-950/50 px-4 py-2.5 text-xs sm:text-sm font-bold text-sky-100 transition-colors hover:border-sky-400 hover:bg-sky-900/60 cursor-pointer"
+              >
+                <FileText className="h-4 w-4 text-sky-300 shrink-0" />
+                <span>المحطة المشتركة والتقرير اليومي</span>
               </button>
 
               <div className="grid grid-cols-2 gap-2.5">
@@ -2070,27 +2342,65 @@ export default function App() {
                 </button>
               </div>
 
-              {/* Attendance Fingerprint Alarm Button (Start Screen Only) */}
+              {/* Attendance Fingerprint Alarm + Daily Station Brief */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAttendanceModal(true)}
+                  className={`relative flex w-full min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition-colors cursor-pointer ${
+                    hasAnyEnabledAlarm(attendanceSettings)
+                      ? 'border-emerald-500/75 bg-emerald-950/45 text-emerald-200 hover:border-emerald-400 hover:bg-emerald-950/70'
+                      : 'border-stone-700/80 bg-stone-900/90 text-stone-200 hover:border-amber-400/60 hover:bg-stone-800 hover:text-stone-50'
+                  }`}
+                >
+                  <Fingerprint
+                    className={`h-4 w-4 shrink-0 ${
+                      hasAnyEnabledAlarm(attendanceSettings) ? 'text-emerald-400' : 'text-amber-400'
+                    }`}
+                  />
+                  <span>منبه بصمة الدوام</span>
+                  {hasAnyEnabledAlarm(attendanceSettings) && (
+                    <span className="rounded-md bg-emerald-500/20 border border-emerald-400/50 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-300">
+                      مفعّل
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleOpenSharedStation('report')}
+                  className="flex w-full min-h-[44px] flex-col items-center justify-center rounded-xl border border-stone-700/80 bg-stone-900/85 px-3 py-1.5 text-center transition-colors hover:border-sky-400/65 hover:bg-stone-800 cursor-pointer"
+                >
+                  <span className="text-[11px] font-bold text-sky-300">ملخص اليوم بالمحطة</span>
+                  <span className="text-[10px] text-stone-300 truncate max-w-full">
+                    {dailyBrief
+                      ? `مفتوح ${dailyBrief.openCount} · معزول ${dailyBrief.outOfServiceCount} · إصلاح ${dailyBrief.resolvedCount}`
+                      : 'اضغط لفتح التقرير اليومي'}
+                  </span>
+                </button>
+              </div>
+
+              {/* Equipment of the Day Card */}
               <button
                 type="button"
-                onClick={() => setShowAttendanceModal(true)}
-                className={`relative flex w-full min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
-                  hasAnyEnabledAlarm(attendanceSettings)
-                    ? 'border-emerald-500/75 bg-emerald-950/45 text-emerald-200 hover:border-emerald-400 hover:bg-emerald-950/70'
-                    : 'border-stone-700/80 bg-stone-900/90 text-stone-200 hover:border-amber-400/60 hover:bg-stone-800 hover:text-stone-50'
-                }`}
+                onClick={() => handleJumpToEquipmentFromCard(equipmentOfDay.equipmentId)}
+                className="w-full rounded-xl border border-amber-500/35 bg-stone-900/80 px-3 py-2.5 text-right transition-colors hover:border-amber-400/70 hover:bg-stone-800/90 cursor-pointer space-y-1"
               >
-                <Fingerprint
-                  className={`h-4 w-4 shrink-0 ${
-                    hasAnyEnabledAlarm(attendanceSettings) ? 'text-emerald-400' : 'text-amber-400'
-                  }`}
-                />
-                <span>منبه بصمة الدوام</span>
-                {hasAnyEnabledAlarm(attendanceSettings) && (
-                  <span className="rounded-md bg-emerald-500/20 border border-emerald-400/50 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-300">
-                    مفعّل
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-black text-amber-300">
+                    <Lightbulb className="h-3.5 w-3.5 shrink-0" />
+                    معلومة معدة اليوم: {equipmentOfDay.titleAr}
                   </span>
-                )}
+                  <span className="text-[10px] font-mono-num text-stone-400 shrink-0">
+                    {equipmentOfDay.tag}
+                  </span>
+                </div>
+                <p className="text-[11px] text-stone-300 leading-relaxed line-clamp-2">
+                  {equipmentOfDay.tipAr}
+                </p>
+                <div className="text-[10px] font-bold text-sky-300">
+                  اضغط للانتقال للمعدة في المجسم ←
+                </div>
               </button>
             </div>
           </div>
@@ -2318,6 +2628,10 @@ export default function App() {
               <ActiveFaultGuideBar
                 guides={activeFaultGuides}
                 onNavigate={handleNavigateFaultGuide}
+                onFocusMusterPoint={() => {
+                  engineRef.current?.exitPlcRoom();
+                  engineRef.current?.goToPreset('muster_point');
+                }}
               />
             )}
           </div>
@@ -2454,6 +2768,46 @@ export default function App() {
             </div>
 
             <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+              {/* Toggle 3D Report / Warning Pins over Equipment */}
+              {activePinsByTarget.length > 0 && (
+                <button
+                  type="button"
+                  data-silent-click="true"
+                  onClick={() => {
+                    setShowReportPins((prev) => {
+                      const next = !prev;
+                      if (!next) setActivePinTargetId(null);
+                      return next;
+                    });
+                  }}
+                  className={`relative flex h-[40px] w-[40px] items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+                    showReportPins
+                      ? 'border-amber-500/80 bg-amber-950/90 text-amber-300 hover:bg-amber-900/90'
+                      : 'border-stone-700 bg-stone-900/92 text-stone-400 hover:bg-stone-800 hover:text-stone-200'
+                  }`}
+                  title={
+                    showReportPins
+                      ? 'إخفاء ملاحظات وتنبيهات التقارير عن المعدات'
+                      : 'إظهار ملاحظات وتنبيهات التقارير فوق المعدات'
+                  }
+                  aria-label={
+                    showReportPins
+                      ? 'إخفاء علامات التقارير'
+                      : 'إظهار علامات التقارير'
+                  }
+                  aria-pressed={showReportPins}
+                >
+                  {showReportPins ? (
+                    <Eye className="h-4 w-4" />
+                  ) : (
+                    <EyeOff className="h-4 w-4" />
+                  )}
+                  <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 font-mono-num text-[9px] font-black text-white shadow">
+                    {activePinsByTarget.length}
+                  </span>
+                </button>
+              )}
+
               {/* Toggle Element Click Selection (for easy touch navigation) */}
               <button
                 type="button"
@@ -2482,61 +2836,7 @@ export default function App() {
                 )}
               </button>
 
-              {/* Independent Icon 1: المحاكاة والأعطال */}
-              <button
-                type="button"
-                onClick={() => {
-                  if (guidedCalibration) {
-                    setPausedCalibration(guidedCalibration);
-                    setGuidedCalibration(null);
-                    engineRef.current?.setCalibrationAnchorId(null);
-                  }
-                  setShowFaultPicker((v) => !v);
-                  setShowTroubleshooting(false);
-                }}
-                className={`flex min-h-[40px] items-center gap-1.5 rounded-xl border px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                  hasTopAlertBanner
-                    ? 'border-red-500 bg-red-950/92 text-red-200 hover:bg-red-900'
-                    : showFaultPicker
-                      ? 'border-amber-500 bg-amber-950/92 text-amber-200'
-                      : 'border-amber-700/70 bg-stone-900/92 text-amber-300 hover:bg-stone-800'
-                }`}
-                title="المحاكاة والأعطال"
-              >
-                <AlertTriangle
-                  className={`h-4 w-4 ${
-                    hasTopAlertBanner ? 'text-red-400' : 'text-amber-400'
-                  }`}
-                />
-                <span className="hidden sm:inline">المحاكاة والأعطال</span>
-              </button>
-
-              {/* Challenge Mode Button */}
-              <button
-                type="button"
-                onClick={() => {
-                  if (challengeStage === 'closed') {
-                    handleOpenChallengeMenu();
-                  } else {
-                    handleCloseChallengeAndRestore();
-                  }
-                }}
-                className={`flex min-h-[40px] items-center gap-1.5 rounded-xl border px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                  challengeStage !== 'closed'
-                    ? 'border-amber-400 bg-amber-500 text-stone-950'
-                    : 'border-amber-600/70 bg-stone-900/92 text-amber-300 hover:border-amber-400 hover:bg-stone-800'
-                }`}
-                title="التحدي والتدريب التفاعلي"
-              >
-                <Trophy
-                  className={`h-4 w-4 ${
-                    challengeStage !== 'closed' ? 'text-stone-950' : 'text-amber-400'
-                  }`}
-                />
-                <span className="hidden sm:inline">التحدي</span>
-              </button>
-
-              {/* Merged Search + Operational Problems & Solutions */}
+              {/* Search Equipment Button */}
               <SearchAndTroubleshootingBar
                 sim={simState}
                 onOpenChange={setSearchModalOpen}
@@ -2566,6 +2866,237 @@ export default function App() {
                 }}
               />
 
+              {/* Single clean Wrench / Maintenance Tools menu */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setToolsMenuOpen((v) => !v)}
+                  className={`flex min-h-[42px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    hasTopAlertBanner
+                      ? 'border-red-500 bg-red-950/92 text-red-200 hover:bg-red-900'
+                      : toolsMenuOpen || showTrendsPanel || tourOpen || showFaultPicker || challengeStage !== 'closed'
+                        ? 'border-amber-400 bg-amber-950/90 text-amber-200'
+                        : 'border-stone-700 bg-stone-900/92 text-stone-100 hover:border-sky-400/70 hover:bg-stone-800'
+                  }`}
+                  title="الصيانة والأدوات والكتيبات"
+                  aria-label="الصيانة والأدوات والكتيبات"
+                  aria-expanded={toolsMenuOpen}
+                >
+                  <Wrench className={`h-4 w-4 ${hasTopAlertBanner ? 'text-red-400' : 'text-amber-400'}`} />
+                  <span className="hidden sm:inline">الصيانة والأدوات</span>
+                </button>
+
+                {toolsMenuOpen && (
+                  <>
+                    {/* Tap anywhere on screen to dismiss the wrench menu immediately */}
+                    <div
+                      aria-hidden="true"
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        setToolsMenuOpen(false);
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setToolsMenuOpen(false);
+                      }}
+                      className="fixed inset-0 z-30 bg-black/20"
+                    />
+                    <div
+                      dir="rtl"
+                      className="fixed sm:absolute top-14 sm:top-12 left-3 sm:left-0 z-50 w-[min(280px,calc(100vw-24px))] max-h-[76dvh] overflow-y-auto overscroll-contain touch-pan-y rounded-2xl border border-amber-500/45 bg-stone-950 p-2 shadow-2xl space-y-1 text-xs"
+                    >
+                      {/* Primary Maintenance & Training Group */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setToolsMenuOpen(false);
+                          if (guidedCalibration) {
+                            setPausedCalibration(guidedCalibration);
+                            setGuidedCalibration(null);
+                            engineRef.current?.setCalibrationAnchorId(null);
+                          }
+                          setShowFaultPicker((v) => !v);
+                          setShowTroubleshooting(false);
+                          setShowSymbolsGuide(false);
+                        }}
+                        className={`flex min-h-[42px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-right font-bold cursor-pointer ${
+                          showFaultPicker || hasTopAlertBanner
+                            ? 'bg-red-950/70 text-red-200 border border-red-500/50'
+                            : 'text-amber-200 hover:bg-stone-800'
+                        }`}
+                      >
+                        <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
+                        <span>محاكاة الأعطال</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setToolsMenuOpen(false);
+                          if (challengeStage === 'closed') {
+                            handleOpenChallengeMenu();
+                          } else {
+                            handleCloseChallengeAndRestore();
+                          }
+                        }}
+                        className={`flex min-h-[42px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-right font-bold cursor-pointer ${
+                          challengeStage !== 'closed'
+                            ? 'bg-amber-500 text-stone-950'
+                            : 'text-amber-300 hover:bg-stone-800'
+                        }`}
+                      >
+                        <Trophy
+                          className={`h-4 w-4 shrink-0 ${
+                            challengeStage !== 'closed' ? 'text-stone-950' : 'text-amber-400'
+                          }`}
+                        />
+                        <span>التحدي التفاعلي</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setToolsMenuOpen(false);
+                          if (guidedCalibration) {
+                            setPausedCalibration(guidedCalibration);
+                            setGuidedCalibration(null);
+                            engineRef.current?.setCalibrationAnchorId(null);
+                          }
+                          setTroubleshootingInitialId(null);
+                          setShowTroubleshooting(true);
+                          setShowSymbolsGuide(false);
+                          setShowFaultPicker(false);
+                        }}
+                        className="flex min-h-[42px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-right font-bold text-sky-200 hover:bg-stone-800 cursor-pointer"
+                      >
+                        <BookOpen className="h-4 w-4 text-sky-400 shrink-0" />
+                        <span>دليل المشاكل التشغيلية</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setToolsMenuOpen(false);
+                          if (guidedCalibration) {
+                            setPausedCalibration(guidedCalibration);
+                            setGuidedCalibration(null);
+                            engineRef.current?.setCalibrationAnchorId(null);
+                          }
+                          setSymbolsGuideInitialId(null);
+                          setSymbolsGuideInitialQuery('');
+                          setShowSymbolsGuide(true);
+                          setShowTroubleshooting(false);
+                          setShowFaultPicker(false);
+                        }}
+                        className="flex min-h-[42px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-right font-bold text-emerald-200 hover:bg-stone-800 cursor-pointer"
+                      >
+                        <BookMarked className="h-4 w-4 text-emerald-400 shrink-0" />
+                        <span>دليل المكونات والرموز</span>
+                      </button>
+
+                      <div className="my-1 h-px bg-stone-800" />
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowTrendsPanel((v) => !v);
+                          setToolsMenuOpen(false);
+                        }}
+                        className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-right font-bold text-stone-100 hover:bg-stone-800 cursor-pointer"
+                      >
+                        <Activity className="h-4 w-4 text-sky-400 shrink-0" />
+                        <span>{showTrendsPanel ? 'إخفاء الترندات الحية' : 'الترندات الحية (SCADA)'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowProcedureModal(true);
+                          setToolsMenuOpen(false);
+                        }}
+                        className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-right font-bold text-stone-100 hover:bg-stone-800 cursor-pointer"
+                      >
+                        <ClipboardList className="h-4 w-4 text-emerald-400 shrink-0" />
+                        <span>تدريب تشغيل / إيقاف / LOTO</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setToolsMenuOpen(false);
+                          setTourOpen(true);
+                          setTourPlaying(true);
+                          handleTourChangeStep(0);
+                        }}
+                        className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-right font-bold text-stone-100 hover:bg-stone-800 cursor-pointer"
+                      >
+                        <Compass className="h-4 w-4 text-amber-400 shrink-0" />
+                        <span>جولة تعريفية للمحطة</span>
+                      </button>
+
+                      <div className="my-1 h-px bg-stone-800" />
+
+                      <button
+                        type="button"
+                        onClick={() => handleOpenSharedStation('report')}
+                        className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-right font-bold text-sky-200 hover:bg-stone-800 cursor-pointer"
+                      >
+                        <FileText className="h-4 w-4 text-sky-400 shrink-0" />
+                        <span>المحطة المشتركة والتقرير</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenSharedStation('lessons')}
+                        className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-right font-bold text-emerald-200 hover:bg-stone-800 cursor-pointer"
+                      >
+                        <BookOpen className="h-4 w-4 text-emerald-400 shrink-0" />
+                        <span>مكتبة الدروس المستفادة</span>
+                      </button>
+                      {checkIsOwnerAdmin(authUser) && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenSharedStation('settings')}
+                          className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-right font-bold text-amber-300 hover:bg-stone-800 cursor-pointer"
+                        >
+                          <Settings className="h-4 w-4 text-amber-400 shrink-0" />
+                          <span>إعدادات مسؤولي التقارير</span>
+                        </button>
+                      )}
+
+                      <div className="my-1 h-px bg-stone-800" />
+                      <div className="px-2 pt-0.5 pb-1 text-[10px] font-bold text-stone-400">
+                        تمييز مسار الجريان بالمجسم:
+                      </div>
+                      <div className="grid grid-cols-5 gap-1 px-1 pb-1">
+                        {(
+                          [
+                            { id: null, label: 'الكل' },
+                            { id: 'oil', label: 'نفط' },
+                            { id: 'gas', label: 'غاز' },
+                            { id: 'water', label: 'ماء' },
+                            { id: 'air', label: 'هواء' },
+                          ] as Array<{ id: FluidType | null; label: string }>
+                        ).map((fl) => (
+                          <button
+                            key={fl.label}
+                            type="button"
+                            onClick={() => {
+                              setHighlightedFlow(fl.id);
+                              setToolsMenuOpen(false);
+                            }}
+                            className={`min-h-[34px] rounded-lg py-1 text-[10px] font-bold cursor-pointer ${
+                              highlightedFlow === fl.id
+                                ? 'bg-amber-500 text-stone-950'
+                                : 'bg-stone-900 text-stone-300 hover:bg-stone-800'
+                            }`}
+                          >
+                            {fl.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+
               {/* Return to Initial Station Settings */}
               <button
                 type="button"
@@ -2590,6 +3121,10 @@ export default function App() {
                 <ActiveFaultGuideBar
                   guides={activeFaultGuides}
                   onNavigate={handleNavigateFaultGuide}
+                  onFocusMusterPoint={() => {
+                    setActivePreset('muster_point');
+                    engineRef.current?.goToPreset('muster_point');
+                  }}
                 />
               </div>
             )}
@@ -2664,6 +3199,155 @@ export default function App() {
                 </div>
               );
             })()}
+
+          {/* Live 3D Report Warning / Note Pins Over Equipment (Zero physics impact) */}
+          {entered &&
+            showReportPins &&
+            !insideElecRoom &&
+            !insidePlcRoom &&
+            !insidePowerStation &&
+            activePinsByTarget.length > 0 && (
+              <div className="pointer-events-none fixed inset-0 z-10 overflow-hidden">
+                {activePinsByTarget.map((pin) => {
+                  const isActive = activePinTargetId === pin.targetId;
+                  const toneClass =
+                    pin.kind === 'fault'
+                      ? 'border-red-400 bg-red-600 text-white shadow-red-950/80'
+                      : pin.kind === 'out_of_service'
+                        ? 'border-amber-300 bg-amber-500 text-stone-950 shadow-amber-950/80'
+                        : 'border-sky-300 bg-sky-600 text-white shadow-sky-950/80';
+                  return (
+                    <button
+                      key={pin.targetId}
+                      type="button"
+                      ref={(el) => {
+                        if (el) {
+                          reportPinRefs.current.set(pin.targetId, el);
+                        } else {
+                          reportPinRefs.current.delete(pin.targetId);
+                        }
+                      }}
+                      style={{ visibility: 'hidden', top: 0, left: 0 }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setActivePinTargetId((prev) =>
+                          prev === pin.targetId ? null : pin.targetId,
+                        );
+                      }}
+                      aria-label={`بلاغ أو ملاحظة على ${pin.label}`}
+                      title={`${pin.label} (${pin.items.length})`}
+                      className={`pointer-events-auto fixed flex h-8 w-8 items-center justify-center rounded-full border-2 shadow-lg cursor-pointer transition-transform ${toneClass} ${
+                        isActive ? 'scale-125 ring-2 ring-white/80' : 'hover:scale-110'
+                      }`}
+                    >
+                      {pin.kind === 'change' ? (
+                        <Info className="h-4 w-4 stroke-[2.5]" />
+                      ) : (
+                        <AlertTriangle className="h-4 w-4 stroke-[2.5]" />
+                      )}
+                      {pin.items.length > 1 && (
+                        <span className="absolute -top-1.5 -right-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-stone-950 border border-white/70 px-0.5 font-mono-num text-[9px] font-black text-white">
+                          {pin.items.length}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+          {/* Compact Popup Card when Tapping a 3D Report Pin */}
+          {entered && showReportPins && activePinGroup && (
+            <div
+              dir="rtl"
+              className="pointer-events-auto fixed bottom-24 sm:bottom-20 left-1/2 -translate-x-1/2 z-30 w-[min(360px,calc(100vw-24px))] rounded-2xl border border-amber-500/60 bg-stone-950/96 p-3 shadow-2xl space-y-2.5 text-xs"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 font-black text-amber-300">
+                    {activePinGroup.kind === 'change' ? (
+                      <Info className="h-4 w-4 text-sky-400 shrink-0" />
+                    ) : (
+                      <AlertTriangle
+                        className={`h-4 w-4 shrink-0 ${
+                          activePinGroup.kind === 'fault' ? 'text-red-400' : 'text-amber-400'
+                        }`}
+                      />
+                    )}
+                    <span className="truncate">{activePinGroup.label}</span>
+                  </div>
+                  <div className="text-[10px] text-stone-400">
+                    {activePinGroup.items.length === 1
+                      ? 'بلاغ فعّال من المحطة المشتركة'
+                      : `${activePinGroup.items.length} بلاغات فعّالة على هذه المعدة`}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActivePinTargetId(null)}
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-stone-700 bg-stone-900 text-stone-300 hover:bg-stone-800 cursor-pointer"
+                  aria-label="إغلاق الملاحظة"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div className="max-h-[180px] overflow-y-auto overscroll-contain space-y-1.5">
+                {activePinGroup.items.map((rec) => (
+                  <div
+                    key={rec.id}
+                    className="rounded-xl border border-stone-800 bg-stone-900 px-2.5 py-2 space-y-1"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="font-bold text-white">{rec.title}</span>
+                      <span
+                        className={`rounded-md px-1.5 py-0.5 text-[9px] font-bold ${
+                          rec.status === 'out_of_service' || rec.category === 'out_of_service'
+                            ? 'bg-amber-500/20 text-amber-300'
+                            : rec.category === 'fault'
+                              ? 'bg-red-500/20 text-red-300'
+                              : 'bg-sky-500/20 text-sky-300'
+                        }`}
+                      >
+                        {CATEGORY_LABELS[rec.category]} · {STATUS_LABELS[rec.status]}
+                      </span>
+                    </div>
+                    {rec.details.trim() && (
+                      <p className="text-[11px] text-stone-300 leading-relaxed">{rec.details}</p>
+                    )}
+                    <div className="text-[10px] text-stone-400">
+                      {SHIFT_LABELS[rec.shift]} · {rec.authorName}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActivePinTargetId(null);
+                    handleOpenSharedStation('logs');
+                  }}
+                  className="flex flex-1 min-h-[36px] items-center justify-center gap-1.5 rounded-xl bg-sky-600 text-[11px] font-black text-white hover:bg-sky-500 cursor-pointer"
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  <span>فتح في المحطة المشتركة</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowReportPins(false);
+                    setActivePinTargetId(null);
+                  }}
+                  className="flex min-h-[36px] items-center justify-center gap-1 rounded-xl border border-stone-700 bg-stone-900 px-3 text-[11px] font-bold text-stone-300 hover:bg-stone-800 cursor-pointer"
+                >
+                  <EyeOff className="h-3.5 w-3.5" />
+                  <span>إخفاء الكل</span>
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Anchored Floating Popups Near Tapped 3D Elements */}
           {!showFaultPicker &&
@@ -3723,11 +4407,15 @@ export default function App() {
         }}
         onUpdateFound={(info) => setReadyOtaUpdate(info)}
         onOpenUpdates={() => setShowUpdateNotice(true)}
+        challengeStats={challengeStats}
+        completedProcedures={completedProcedures}
       />
 
       <AttendanceAlarmModal
         open={showAttendanceModal}
         settings={attendanceSettings}
+        dailyBrief={dailyBrief}
+        onOpenSharedStation={() => handleOpenSharedStation('report')}
         onSaveSettings={(next) => setAttendanceSettings(next)}
         onSavedToast={(text, tone) => setAttendanceToast({ text, tone })}
         onTestAlarmNow={(label, timeStr, toneId) => {
@@ -3742,6 +4430,51 @@ export default function App() {
         }}
         onClose={() => setShowAttendanceModal(false)}
       />
+
+      <SharedStationModal
+        open={showSharedStation}
+        initialTab={sharedStationTab}
+        user={authUser}
+        emailVerified={authEmailVerified}
+        onClose={() => setShowSharedStation(false)}
+        onOpenAccount={() => setShowAccountModal(true)}
+        onJumpToEquipment={handleJumpToEquipmentFromCard}
+        onDataChanged={refreshDailyBrief}
+      />
+
+      <ProcedureTrainingModal
+        open={showProcedureModal}
+        sim={simState}
+        completedIds={completedProcedures}
+        onCompleteProcedure={handleCompleteProcedure}
+        onGoToPreset={(presetId) => {
+          setActivePreset(presetId);
+          engineRef.current?.goToPreset(presetId);
+        }}
+        onClose={() => setShowProcedureModal(false)}
+      />
+
+      {entered && (
+        <ScadaTrendsPanel
+          open={showTrendsPanel}
+          samples={trendSamples}
+          onClose={() => setShowTrendsPanel(false)}
+        />
+      )}
+
+      {entered && (
+        <StationTourOverlay
+          open={tourOpen}
+          stepIndex={tourStepIdx}
+          playing={tourPlaying}
+          onChangeStep={handleTourChangeStep}
+          onTogglePlaying={() => setTourPlaying((v) => !v)}
+          onClose={() => {
+            setTourOpen(false);
+            setTourPlaying(false);
+          }}
+        />
+      )}
 
       {ringingAlarm && (
         <div

@@ -44,6 +44,7 @@ import {
   CameraPreset,
   CameraPresetId,
   EquipmentTag,
+  FluidType,
   PipeSelectionInfo,
   SeparatorId,
   SimulationState,
@@ -246,6 +247,8 @@ export class StationSceneEngine {
   private welcomeOrbitAngle = 0.65;
   private appBackgrounded = false;
   private renderPaused = false;
+  private reportPinEls = new Map<string, HTMLElement>();
+  private reportPinAnchors = new Map<string, THREE.Vector3>();
 
   private audio = new StationAudioEngine();
   private faultBeaconGroup: THREE.Group;
@@ -635,10 +638,10 @@ export class StationSceneEngine {
     this.camera.updateProjectionMatrix();
 
     this.controls.enableDamping = !this.isSoftwareGl;
-    this.controls.dampingFactor = 0.072;
-    this.controls.rotateSpeed = 0.9;
-    this.controls.panSpeed = 1.25;
-    this.controls.zoomSpeed = 1.35;
+    this.controls.dampingFactor = 0.135;
+    this.controls.rotateSpeed = 1.0;
+    this.controls.panSpeed = 1.35;
+    this.controls.zoomSpeed = 1.4;
     this.controls.minDistance = 0.65;
     this.controls.maxDistance = 13.8;
     this.controls.minPolarAngle = 0.55;
@@ -755,10 +758,10 @@ export class StationSceneEngine {
     this.camera.fov = 60;
     this.camera.updateProjectionMatrix();
     this.controls.enableDamping = !this.isSoftwareGl;
-    this.controls.dampingFactor = 0.072;
-    this.controls.rotateSpeed = 0.95;
-    this.controls.panSpeed = 1.35;
-    this.controls.zoomSpeed = 1.4;
+    this.controls.dampingFactor = 0.135;
+    this.controls.rotateSpeed = 1.05;
+    this.controls.panSpeed = 1.4;
+    this.controls.zoomSpeed = 1.45;
     this.controls.minDistance = 0.9;
     this.controls.maxDistance = 6.6;
     this.controls.minPolarAngle = 0.58;
@@ -821,10 +824,10 @@ export class StationSceneEngine {
     this.camera.fov = 58;
     this.camera.updateProjectionMatrix();
     this.controls.enableDamping = !this.isSoftwareGl;
-    this.controls.dampingFactor = 0.072;
-    this.controls.rotateSpeed = 0.9;
-    this.controls.panSpeed = 1.25;
-    this.controls.zoomSpeed = 1.35;
+    this.controls.dampingFactor = 0.135;
+    this.controls.rotateSpeed = 1.0;
+    this.controls.panSpeed = 1.35;
+    this.controls.zoomSpeed = 1.4;
     this.controls.minDistance = 1.1;
     this.controls.maxDistance = 7.5;
     this.controls.minPolarAngle = 0.6;
@@ -2129,6 +2132,25 @@ export class StationSceneEngine {
     this.updateFloatingOverlays();
   }
 
+  public setReportPinElements(
+    entries: Array<{ targetId: string; el: HTMLElement | null }>,
+  ): void {
+    this.reportPinEls.clear();
+    this.reportPinAnchors.clear();
+    for (const entry of entries) {
+      if (!entry.el || !entry.targetId) continue;
+      const anchor = this.computeEquipmentAnchorWorld(entry.targetId);
+      if (!anchor) {
+        entry.el.style.visibility = 'hidden';
+        continue;
+      }
+      anchor.y += 0.65;
+      this.reportPinEls.set(entry.targetId, entry.el);
+      this.reportPinAnchors.set(entry.targetId, anchor);
+    }
+    this.updateFloatingOverlays();
+  }
+
   public setCalibrationAnchorId(equipmentId: string | null): void {
     this.calibrationAnchorWorld = equipmentId
       ? this.computeEquipmentAnchorWorld(equipmentId)
@@ -2288,6 +2310,34 @@ export class StationSceneEngine {
       true,
     );
     this.positionOverlayElement(this.ruhrStepOverlayEl, this.ruhrStepAnchorWorld, true);
+
+    const showPins =
+      this.stationEntered &&
+      !this.insideElecBuilding &&
+      !this.insidePlcBuilding &&
+      !this.insidePowerStation;
+    const vw = this.renderer.domElement.clientWidth || window.innerWidth;
+    const vh = this.renderer.domElement.clientHeight || window.innerHeight;
+    for (const [targetId, el] of this.reportPinEls) {
+      const anchor = this.reportPinAnchors.get(targetId);
+      if (!showPins || !anchor) {
+        el.style.visibility = 'hidden';
+        continue;
+      }
+      _projVec.copy(anchor).project(this.camera);
+      if (_projVec.z < -1 || _projVec.z > 1) {
+        el.style.visibility = 'hidden';
+        continue;
+      }
+      const sx = (_projVec.x * 0.5 + 0.5) * vw;
+      const sy = (-_projVec.y * 0.5 + 0.5) * vh;
+      if (sx < -30 || sx > vw + 30 || sy < 48 || sy > vh + 20) {
+        el.style.visibility = 'hidden';
+        continue;
+      }
+      el.style.transform = `translate3d(${Math.round(sx)}px, ${Math.round(sy)}px, 0) translate(-50%, -100%)`;
+      el.style.visibility = 'visible';
+    }
   }
 
   public highlightEquipment(equipmentId: string | null, hitPoint?: THREE.Vector3): void {
@@ -2409,10 +2459,10 @@ export class StationSceneEngine {
 
   private applyOutdoorControlTuning(): void {
     this.controls.enableDamping = !this.isSoftwareGl;
-    this.controls.dampingFactor = 0.072;
-    this.controls.rotateSpeed = 0.72;
-    this.controls.panSpeed = 1.05;
-    this.controls.zoomSpeed = 1.1;
+    this.controls.dampingFactor = 0.135;
+    this.controls.rotateSpeed = 0.95;
+    this.controls.panSpeed = 1.3;
+    this.controls.zoomSpeed = 1.35;
     this.controls.minDistance = 2.2;
     this.controls.maxDistance = 320;
     this.controls.minPolarAngle = 0.08;
@@ -2503,6 +2553,10 @@ export class StationSceneEngine {
 
   public resetCamera(): void {
     this.goToPreset('overview');
+  }
+
+  public setHighlightedFlow(fluid: FluidType | null): void {
+    this.flowVisualizer.setHighlightedFlow(fluid);
   }
 
   public setButtonAction(action: CameraButtonAction | null): void {
@@ -2888,13 +2942,15 @@ export class StationSceneEngine {
         lowCarryOver,
       );
       this.updateFaultBeacon(elapsed);
-      this.audio.updateAmbientAndAlarm(
-        this.camera.position,
-        this.tags,
-        this.simState,
-        this.stationEntered,
-        elapsed,
-      );
+      if (!this.isControlsDragging) {
+        this.audio.updateAmbientAndAlarm(
+          this.camera.position,
+          this.tags,
+          this.simState,
+          this.stationEntered,
+          elapsed,
+        );
+      }
 
       if (!this.isControlsDragging) {
         if (this.stationEntered && elapsed - this.lastUiSyncTime >= 1.1) {

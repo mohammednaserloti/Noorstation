@@ -98,7 +98,7 @@ export const ElectricalControlWindow: React.FC<ElectricalControlWindowProps> = (
   return (
     <div
       dir="rtl"
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/55 backdrop-blur-xs p-2 sm:p-4"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/78 p-2 sm:p-4"
       onClick={onClose}
     >
       <div

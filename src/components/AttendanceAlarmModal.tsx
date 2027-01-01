@@ -36,10 +36,13 @@ import {
   syncAttendanceNotifications,
   unlockAttendanceAudio,
 } from '../utils/attendanceAlarms';
+import type { DailyStationBrief } from '../services/sharedStationService';
 
 interface AttendanceAlarmModalProps {
   open: boolean;
   settings: AttendanceSettings;
+  dailyBrief?: DailyStationBrief | null;
+  onOpenSharedStation?: () => void;
   onSaveSettings: (next: AttendanceSettings) => void;
   onSavedToast?: (message: string, tone: 'ok' | 'warn') => void;
   onTestAlarmNow?: (label: string, timeStr: string, toneId: AttendanceToneId) => void;
@@ -56,6 +59,8 @@ const SHIFT_PRESETS: Array<{ label: string; workDays: number; restDays: number }
 export const AttendanceAlarmModal: React.FC<AttendanceAlarmModalProps> = ({
   open,
   settings,
+  dailyBrief = null,
+  onOpenSharedStation,
   onSaveSettings,
   onSavedToast,
   onTestAlarmNow,
@@ -323,6 +328,28 @@ export const AttendanceAlarmModal: React.FC<AttendanceAlarmModalProps> = ({
 
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto p-3.5 sm:p-4 space-y-3.5">
+          {onOpenSharedStation && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenSharedStation();
+              }}
+              className="flex w-full items-center justify-between gap-2 rounded-xl border border-sky-500/45 bg-sky-950/35 px-3 py-2 text-right hover:bg-sky-900/40 cursor-pointer transition-colors"
+            >
+              <div className="min-w-0">
+                <div className="text-[11px] font-black text-sky-200">ملخص اليوم بالمحطة المشتركة</div>
+                <div className="text-[10px] text-stone-300 truncate">
+                  {dailyBrief
+                    ? `أعطال مفتوحة: ${dailyBrief.openCount} · خارج الخدمة: ${dailyBrief.outOfServiceCount} · إصلاحات: ${dailyBrief.resolvedCount}`
+                    : 'اضغط لمراجعة آخر البلاغات والتعديلات وتسليم الشفت'}
+                </div>
+              </div>
+              <span className="shrink-0 rounded-lg bg-sky-600 px-2.5 py-1 text-[10px] font-bold text-white">
+                فتح التقرير
+              </span>
+            </button>
+          )}
           {/* Live Status Summary */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <div className="rounded-xl border border-stone-800 bg-stone-900 p-3 flex items-center gap-2.5">

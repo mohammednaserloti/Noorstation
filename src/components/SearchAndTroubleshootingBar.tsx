@@ -546,7 +546,7 @@ export const SearchAndTroubleshootingBar: React.FC<SearchAndTroubleshootingBarPr
           aria-label="بحث والمشاكل التشغيلية"
         >
           <Search className="h-4 w-4 text-sky-400 shrink-0" />
-          <span className="hidden sm:inline">بحث والمشاكل</span>
+          <span className="hidden sm:inline">بحث</span>
         </button>
       </div>
 

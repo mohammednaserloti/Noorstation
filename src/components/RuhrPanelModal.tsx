@@ -109,7 +109,7 @@ export const RuhrPanelModal: React.FC<RuhrPanelModalProps> = ({
   return (
     <div
       dir="rtl"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-2 sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-2 sm:p-4"
       onClick={onClose}
     >
       <div

@@ -120,7 +120,7 @@ export const OperatingStepsGuideModal: React.FC<OperatingStepsGuideModalProps> =
   return (
     <div
       dir="rtl"
-      className="pointer-events-auto fixed inset-0 z-[70] flex items-center justify-center bg-black/70 backdrop-blur-xs p-2.5 sm:p-4"
+      className="pointer-events-auto fixed inset-0 z-[70] flex items-center justify-center bg-black/85 p-2.5 sm:p-4"
       onClick={onClose}
     >
       <div

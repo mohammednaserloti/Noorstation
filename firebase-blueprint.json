@@ -148,6 +148,385 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "StationLogEntry": {
+      "title": "StationLogEntry",
+      "description": "Shared live station log item (fault, out-of-service/isolated equipment, change, or resolved) for shift awareness and daily reports. Contains no PII.",
+      "type": "object",
+      "properties": {
+        "authorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "shift": {
+          "type": "string",
+          "enum": ["A", "B", "C", "D", "day"]
+        },
+        "category": {
+          "type": "string",
+          "enum": ["fault", "out_of_service", "change", "resolved"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "confirmed", "out_of_service", "resolved"]
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["low", "medium", "high", "critical"]
+        },
+        "equipmentId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "equipmentName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "details": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "dayKey": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
+        "updatedByName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "authorUid",
+        "authorName",
+        "shift",
+        "category",
+        "status",
+        "severity",
+        "equipmentId",
+        "equipmentName",
+        "title",
+        "details",
+        "dayKey",
+        "updatedByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ShiftHandoverEntry": {
+      "title": "ShiftHandoverEntry",
+      "description": "Shared daily shift handover note with acknowledgement by the incoming shift. Contains no PII.",
+      "type": "object",
+      "properties": {
+        "authorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "shift": {
+          "type": "string",
+          "enum": ["A", "B", "C", "D", "day"]
+        },
+        "dayKey": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "openIssuesCount": {
+          "type": "integer"
+        },
+        "acknowledged": {
+          "type": "boolean"
+        },
+        "acknowledgedByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "acknowledgedByName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "authorUid",
+        "authorName",
+        "shift",
+        "dayKey",
+        "summary",
+        "openIssuesCount",
+        "acknowledged",
+        "acknowledgedByUid",
+        "acknowledgedByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FieldLessonEntry": {
+      "title": "FieldLessonEntry",
+      "description": "Shared Field Lessons library record archiving solved real-world issues (problem, cause, solution). Contains no PII.",
+      "type": "object",
+      "properties": {
+        "authorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "shift": {
+          "type": "string",
+          "enum": ["A", "B", "C", "D", "day"]
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "equipmentId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "problem": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "cause": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "solution": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "authorUid",
+        "authorName",
+        "shift",
+        "unit",
+        "equipmentId",
+        "problem",
+        "cause",
+        "solution",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Team shift ranking and progress record per verified operator. Contains NO email or PII.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "shift": {
+          "type": "string",
+          "enum": ["A", "B", "C", "D", "day"]
+        },
+        "challengeBestScore": {
+          "type": "integer"
+        },
+        "totalRounds": {
+          "type": "integer"
+        },
+        "reportsCount": {
+          "type": "integer"
+        },
+        "lessonsCount": {
+          "type": "integer"
+        },
+        "badgesCount": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "displayName",
+        "shift",
+        "challengeBestScore",
+        "totalRounds",
+        "reportsCount",
+        "lessonsCount",
+        "badgesCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ReportAccessEntry": {
+      "title": "ReportAccessEntry",
+      "description": "Authorized email registry controlled exclusively by the owner admin for adding/managing station reports and shift handovers.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 254,
+          "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["shift_supervisor", "report_supervisor", "section_head", "department_head", "station_manager"]
+        },
+        "assignedShift": {
+          "type": "string",
+          "enum": ["A", "B", "C", "D", "all"]
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "addedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "email",
+        "role",
+        "assignedShift",
+        "label",
+        "addedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DailyProductionReport": {
+      "title": "DailyProductionReport",
+      "description": "Shared daily oil station wells & total production report keyed by operational dayKey (07:00->07:00).",
+      "type": "object",
+      "properties": {
+        "dayKey": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
+        "activeWellsCount": {
+          "type": "integer"
+        },
+        "wells": {
+          "type": "array",
+          "maxItems": 24,
+          "description": "Per-well pressure and production entries for wells currently online."
+        },
+        "totalProduction": {
+          "type": "number"
+        },
+        "productionUnit": {
+          "type": "string",
+          "enum": ["bpd", "m3d", "kbpd"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "updatedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "dayKey",
+        "activeWellsCount",
+        "wells",
+        "totalProduction",
+        "productionUnit",
+        "notes",
+        "updatedByUid",
+        "updatedByName",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -162,6 +541,34 @@
     "/users/{userId}/challengeStats/{statsId}": {
       "schema": { "$ref": "#/entities/ChallengeStats" },
       "description": "Verified-owner best Challenge Mode scores document (challengeStats/best)."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Role lookup marker documents for approved supervisors/admins (managed only in Firebase Console)."
+    },
+    "/reportAccess/{emailId}": {
+      "schema": { "$ref": "#/entities/ReportAccessEntry" },
+      "description": "Owner-managed whitelist of shift supervisors and station manager emails allowed to create/manage station reports and handovers."
+    },
+    "/dailyProductionReports/{dayKey}": {
+      "schema": { "$ref": "#/entities/DailyProductionReport" },
+      "description": "Daily station active wells, wellhead pressures, per-well production, and total station production."
+    },
+    "/stationLogs/{logId}": {
+      "schema": { "$ref": "#/entities/StationLogEntry" },
+      "description": "Shared real-world station log entries across shifts for live status awareness and daily reports."
+    },
+    "/shiftHandovers/{handoverId}": {
+      "schema": { "$ref": "#/entities/ShiftHandoverEntry" },
+      "description": "Daily shift handover summaries with incoming-shift acknowledgement."
+    },
+    "/lessons/{lessonId}": {
+      "schema": { "$ref": "#/entities/FieldLessonEntry" },
+      "description": "Shared Field Lessons library archiving solved real-world station faults."
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "PII-free operator & shift ranking board for Challenge Mode and shared contributions."
     }
   }
 }

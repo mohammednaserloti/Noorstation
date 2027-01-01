@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
   GoogleAuthProvider,
@@ -11,6 +11,7 @@ import {
 } from 'firebase/auth';
 import {
   AlertCircle,
+  Award,
   CheckCircle2,
   Cloud,
   CloudDownload,
@@ -22,9 +23,17 @@ import {
   RefreshCw,
   ShieldCheck,
   Trash2,
+  Trophy,
   X,
 } from 'lucide-react';
-import { auth } from '../firebase';
+import { auth, ChallengeStatsDoc } from '../firebase';
+import { computeOperatorBadges } from '../data/badgesAndTips';
+import {
+  fetchLeaderboard,
+  fetchMyContributionCounts,
+  LeaderboardRecord,
+  SHIFT_LABELS,
+} from '../services/sharedStationService';
 import { checkForUpdatesNow, OtaCheckStatus, OtaUpdateInfo } from '../utils/otaUpdater';
 
 interface AccountAuthModalProps {
@@ -42,6 +51,8 @@ interface AccountAuthModalProps {
   onUserRefreshed: (user: User | null) => void;
   onUpdateFound?: (info: OtaUpdateInfo) => void;
   onOpenUpdates?: () => void;
+  challengeStats?: ChallengeStatsDoc | null;
+  completedProcedures?: string[];
 }
 
 function translateAuthError(error: unknown): string {
@@ -73,6 +84,9 @@ function translateAuthError(error: unknown): string {
       return 'تم إغلاق نافذة تسجيل الدخول قبل إتمام العملية.';
     case 'auth/operation-not-allowed':
       return 'تسجيل الدخول بالإيميل وكلمة المرور غير مفعّل بعد في Firebase Console (Authentication ← Sign-in method ← Email/Password). يمكنك تفعيله من هناك أو الدخول عبر Google الآن.';
+    case 'auth/api-key-not-valid.-please-pass-a-valid-api-key.':
+    case 'auth/api-key-not-valid':
+      return 'مفتاح Firebase API الحالي غير صالح أو محذوف في مشروع inductive-garage-91w5c — يجب تحديثه من إعدادات المشروع في Firebase Console.';
     default:
       return error instanceof Error && error.message
         ? error.message
@@ -95,8 +109,11 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
   onUserRefreshed,
   onUpdateFound,
   onOpenUpdates,
+  challengeStats = null,
+  completedProcedures = [],
 }) => {
   const [mode, setMode] = useState<'login' | 'signup' | 'reset'>('login');
+  const [accountTab, setAccountTab] = useState<'account' | 'badges' | 'leaderboard'>('account');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -105,8 +122,40 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
   const [feedback, setFeedback] = useState<{ kind: 'error' | 'success'; text: string } | null>(
     null,
   );
+  const [contribCounts, setContribCounts] = useState({ reports: 0, lessons: 0 });
+  const [leaderboard, setLeaderboard] = useState<LeaderboardRecord[]>([]);
+  const [loadingBoard, setLoadingBoard] = useState(false);
+
+  useEffect(() => {
+    if (!open || !user || !emailVerified) return;
+    let active = true;
+    void fetchMyContributionCounts(user).then((c) => {
+      if (active) setContribCounts(c);
+    });
+    if (accountTab === 'leaderboard') {
+      setLoadingBoard(true);
+      void fetchLeaderboard()
+        .then((rows) => {
+          if (active) setLeaderboard(rows);
+        })
+        .finally(() => {
+          if (active) setLoadingBoard(false);
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [open, user, emailVerified, accountTab]);
 
   if (!open) return null;
+
+  const badges = computeOperatorBadges({
+    challengeStats,
+    completedProcedures,
+    reportsCount: contribCounts.reports,
+    lessonsCount: contribCounts.lessons,
+  });
+  const earnedBadgesCount = badges.filter((b) => b.earned).length;
 
   const formattedLastSave = lastSavedAtMs
     ? new Date(lastSavedAtMs).toLocaleString('ar-IQ', {
@@ -441,6 +490,139 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
           </div>
         ) : (
           <div className="space-y-4">
+            <div className="grid grid-cols-3 gap-1 rounded-xl bg-stone-950/80 p-1 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => setAccountTab('account')}
+                className={`min-h-[34px] rounded-lg cursor-pointer transition-colors ${
+                  accountTab === 'account' ? 'bg-sky-600 text-white' : 'text-stone-400 hover:text-stone-100'
+                }`}
+              >
+                الحساب
+              </button>
+              <button
+                type="button"
+                onClick={() => setAccountTab('badges')}
+                className={`flex min-h-[34px] items-center justify-center gap-1 rounded-lg cursor-pointer transition-colors ${
+                  accountTab === 'badges' ? 'bg-amber-500 text-stone-950' : 'text-stone-400 hover:text-stone-100'
+                }`}
+              >
+                <Award className="h-3.5 w-3.5" />
+                <span>الشارات ({earnedBadgesCount})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAccountTab('leaderboard')}
+                className={`flex min-h-[34px] items-center justify-center gap-1 rounded-lg cursor-pointer transition-colors ${
+                  accountTab === 'leaderboard' ? 'bg-emerald-600 text-white' : 'text-stone-400 hover:text-stone-100'
+                }`}
+              >
+                <Trophy className="h-3.5 w-3.5" />
+                <span>الشفتات</span>
+              </button>
+            </div>
+
+            {accountTab === 'badges' && (
+              <div className="space-y-2">
+                <div className="text-[11px] text-stone-400">
+                  حققت <strong className="text-amber-300">{earnedBadgesCount}</strong> من {badges.length} شارة تحفيزية داخل حسابك.
+                </div>
+                <div className="grid grid-cols-1 gap-2">
+                  {badges.map((b) => (
+                    <div
+                      key={b.id}
+                      className={`flex items-center justify-between gap-2 rounded-xl border p-2.5 ${
+                        b.earned
+                          ? 'border-amber-500/60 bg-amber-950/30'
+                          : 'border-stone-800 bg-stone-950/70 opacity-75'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Award
+                          className={`h-5 w-5 shrink-0 ${b.earned ? 'text-amber-400' : 'text-stone-600'}`}
+                        />
+                        <div className="min-w-0">
+                          <div className="text-xs font-black text-white truncate">{b.titleAr}</div>
+                          <div className="text-[10px] text-stone-400">{b.descAr}</div>
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-md px-2 py-0.5 font-mono-num text-[10px] font-bold ${
+                          b.earned
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-stone-800 text-stone-400'
+                        }`}
+                      >
+                        {b.earned ? 'مكتسبة' : b.progressText}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {accountTab === 'leaderboard' && (
+              <div className="space-y-2">
+                {!emailVerified ? (
+                  <div className="rounded-xl border border-amber-500/40 bg-amber-950/30 p-3 text-xs text-amber-200">
+                    فعّل بريدك الإلكتروني أولاً حتى تشوف ترتيب الشفتات وتشارك نقاطك.
+                  </div>
+                ) : loadingBoard ? (
+                  <div className="flex items-center justify-center gap-2 py-8 text-xs text-stone-400">
+                    <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+                    <span>جاري تحميل ترتيب الشفتات...</span>
+                  </div>
+                ) : leaderboard.length === 0 ? (
+                  <div className="rounded-xl border border-stone-800 bg-stone-950/60 p-6 text-center text-xs text-stone-400">
+                    لا توجد نقاط مسجلة بعد — أكمل جولة تحدي أو أضف بلاغاً بالمحطة المشتركة لتظهر أولاً!
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {leaderboard.map((row, idx) => (
+                      <div
+                        key={row.ownerId}
+                        className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                          row.ownerId === user.uid
+                            ? 'border-sky-500/70 bg-sky-950/35'
+                            : 'border-stone-800 bg-stone-950/75'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg font-mono-num text-[11px] font-black ${
+                              idx === 0
+                                ? 'bg-amber-400 text-stone-950'
+                                : idx === 1
+                                  ? 'bg-stone-300 text-stone-950'
+                                  : idx === 2
+                                    ? 'bg-amber-700 text-white'
+                                    : 'bg-stone-800 text-stone-300'
+                            }`}
+                          >
+                            {idx + 1}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="font-bold text-white truncate">{row.displayName}</div>
+                            <div className="text-[10px] text-stone-400">
+                              {SHIFT_LABELS[row.shift]} · بلاغات {row.reportsCount} · دروس {row.lessonsCount}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="text-left shrink-0">
+                          <div className="font-mono-num text-xs font-black text-emerald-300">
+                            {row.challengeBestScore}
+                          </div>
+                          <div className="text-[9px] text-stone-400">أعلى نتيجة</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {accountTab === 'account' && (
+            <>
             <div className="rounded-xl border border-stone-800 bg-stone-950/70 p-3 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="truncate text-xs font-bold text-stone-100" dir="ltr">
@@ -639,6 +821,8 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
                 <span>تسجيل الخروج</span>
               </button>
             </div>
+            </>
+            )}
           </div>
         )}
       </div>

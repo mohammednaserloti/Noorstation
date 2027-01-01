@@ -148,7 +148,7 @@ export interface AlarmComputedPreview {
 const STORAGE_KEY = 'noor_simu_attendance_alarms_v1';
 const ATTENDANCE_ID_BASE = 90000000;
 const ATTENDANCE_ID_END = 90009999;
-const MAX_SCHEDULED_NOTIFICATIONS = 64;
+const MAX_SCHEDULED_NOTIFICATIONS = 120;
 const MAX_SCAN_DAYS = 180;
 const WEB_SW_PATH = './notifications-sw.js';
 
@@ -807,7 +807,7 @@ export async function cancelScheduledAttendanceNotifications(): Promise<void> {
 
 export async function syncAttendanceNotifications(
   settings: AttendanceSettings,
-  options?: { requestPermission?: boolean },
+  options?: { requestPermission?: boolean; onlyIfLowPending?: boolean },
 ): Promise<AttendanceSyncResult> {
   const clean = saveAttendanceSettings(settings);
   const upcoming = clean.masterEnabled ? buildUpcomingAttendanceOccurrences(clean) : [];
@@ -856,6 +856,26 @@ export async function syncAttendanceNotifications(
     androidSound: tone.androidSound ?? '(device default)',
     timeZone: tz,
   });
+
+  if (options?.onlyIfLowPending && clean.masterEnabled && upcoming.length > 0 && permission === 'granted') {
+    try {
+      const pending = await LocalNotifications.getPending();
+      const attPendingCount = pending.notifications.filter(
+        (n) => n.id >= ATTENDANCE_ID_BASE && n.id <= ATTENDANCE_ID_END,
+      ).length;
+      if (attPendingCount >= Math.min(24, upcoming.length)) {
+        return {
+          scheduledCount: attPendingCount,
+          permission,
+          exactAlarm,
+          nextOccurrence,
+          isNative: true,
+        };
+      }
+    } catch {
+      // Proceed with full sync if getPending fails
+    }
+  }
 
   await cancelScheduledAttendanceNotifications();
 

@@ -1113,7 +1113,7 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
     <div
       dir="rtl"
       onClick={onClose}
-      className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-stone-950/80 backdrop-blur-sm p-2 sm:p-4"
+      className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-stone-950/90 p-2 sm:p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -1846,7 +1846,7 @@ export const PlcProcessModal: React.FC<PlcProcessModalProps> = ({
             e.stopPropagation();
             setActiveHelp(null);
           }}
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-stone-950/75 p-4 backdrop-blur-[2px]"
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-stone-950/88 p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
